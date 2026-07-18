@@ -1,10 +1,17 @@
 from pathlib import Path
+import sys
 from typing import Any, Dict, List, Optional, Type
 
 from sqlalchemy import JSON, Column, func
 from sqlmodel import Field, SQLModel, Session, create_engine, select
 
-BASE_DIR = Path(__file__).parent
+# Use the backend folder when running from source,
+# and the executable folder when running as a packaged EXE.
+if getattr(sys, "frozen", False):
+    BASE_DIR = Path(sys.executable).parent
+else:
+    BASE_DIR = Path(__file__).parent
+
 DB_DIR = BASE_DIR / "database"
 DB_DIR.mkdir(exist_ok=True)
 

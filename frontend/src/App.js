@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import '@/App.css';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import axios from 'axios';
 import { Toaster } from 'sonner';
 import { SessionProvider } from './contexts/SessionContext';
@@ -58,7 +58,7 @@ function App() {
   return (
     <div className="App">
       <SessionProvider>
-        <BrowserRouter>
+        <HashRouter>
           <Routes>
             {!setupCompleted ? (
               <>
@@ -93,7 +93,7 @@ function App() {
               </>
             )}
           </Routes>
-        </BrowserRouter>
+        </HashRouter>
         <Toaster position="top-center" richColors />
       </SessionProvider>
     </div>
