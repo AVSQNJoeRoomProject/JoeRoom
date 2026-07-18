@@ -1,0 +1,606 @@
+import React, { useState, useEffect, useRef } from 'react';
+import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
+import { ArrowLeft, Plus, Edit, Trash2, Unlock, Upload, User, X, FileUp, Download } from 'lucide-react';
+import { toast } from 'sonner';
+import { compressImageToBase64 } from '../utils/imageUtils';
+
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+const API = `${BACKEND_URL}/api`;
+
+const EmployeeManagement = () => {
+  const [employees, setEmployees] = useState([]);
+  const [showModal, setShowModal] = useState(false);
+  const [editingEmployee, setEditingEmployee] = useState(null);
+  const [formData, setFormData] = useState({
+    service_number: '',
+    first_name: '',
+    last_name: '',
+    display_name: '',
+    balance: '0',
+    active: true,
+    photo: null
+  });
+  const fileInputRef = useRef(null);
+  const csvInputRef = useRef(null);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [csvPreview, setCsvPreview] = useState(null);
+  const [importResult, setImportResult] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    loadEmployees();
+  }, []);
+
+  const loadEmployees = async () => {
+    try {
+      const response = await axios.get(`${API}/employees`);
+      setEmployees(response.data);
+    } catch (error) {
+      toast.error('Failed to load employees');
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const data = {
+        ...formData,
+        balance: parseFloat(formData.balance)
+      };
+
+      if (editingEmployee) {
+        await axios.put(`${API}/employees/${editingEmployee.id}`, data);
+        toast.success('Employee updated');
+      } else {
+        await axios.post(`${API}/employees`, data);
+        toast.success('Employee created');
+      }
+
+      setShowModal(false);
+      setEditingEmployee(null);
+      resetForm();
+      loadEmployees();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || 'Operation failed');
+    }
+  };
+
+  const handleEdit = (employee) => {
+    setEditingEmployee(employee);
+    setFormData({
+      service_number: employee.service_number,
+      first_name: employee.first_name,
+      last_name: employee.last_name,
+      display_name: employee.display_name,
+      balance: employee.balance.toString(),
+      active: employee.active,
+      photo: employee.photo || null
+    });
+    setShowModal(true);
+  };
+
+  const handleDelete = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this employee?')) return;
+    try {
+      await axios.delete(`${API}/employees/${id}`);
+      toast.success('Employee deleted');
+      loadEmployees();
+    } catch (error) {
+      toast.error('Failed to delete employee');
+    }
+  };
+
+  const handleRemoveBlacklist = async (id) => {
+    try {
+      await axios.post(`${API}/employees/${id}/remove-blacklist`);
+      toast.success('Blacklist removed');
+      loadEmployees();
+    } catch (error) {
+      toast.error('Failed to remove blacklist');
+    }
+  };
+
+  const resetForm = () => {
+    setFormData({
+      service_number: '',
+      first_name: '',
+      last_name: '',
+      display_name: '',
+      balance: '0',
+      active: true,
+      photo: null
+    });
+  };
+
+  const handlePhotoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Image too large. Max 5MB.');
+      return;
+    }
+    try {
+      const base64 = await compressImageToBase64(file, 400, 0.75);
+      setFormData({ ...formData, photo: base64 });
+      toast.success('Photo added');
+    } catch (err) {
+      toast.error('Failed to process image');
+    }
+  };
+
+  const clearPhoto = () => {
+    setFormData({ ...formData, photo: null });
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const downloadCsvTemplate = () => {
+    const csv = 'service_number,first_name,last_name,display_name,balance,active\nEMP001,John,Doe,John D,0,true\nEMP002,Jane,Smith,Jane S,0,true\n,Sam,No-Number,Sam,0,true';
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'employees_template.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCsvFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportResult(null);
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const text = event.target.result;
+        const rows = text.split(/\r?\n/).filter(r => r.trim());
+        if (rows.length < 2) {
+          toast.error('CSV must have header and at least one row');
+          return;
+        }
+        const headers = rows[0].split(',').map(h => h.trim().toLowerCase());
+        const parsed = [];
+        for (let i = 1; i < rows.length; i++) {
+          const cells = rows[i].split(',').map(c => c.trim());
+          const row = {};
+          headers.forEach((h, idx) => { row[h] = cells[idx] || ''; });
+          if (!row.first_name && !row.last_name) continue;
+          parsed.push({
+            service_number: row.service_number || '',
+            first_name: row.first_name || '',
+            last_name: row.last_name || '',
+            display_name: row.display_name || `${row.first_name} ${row.last_name}`,
+            balance: parseFloat(row.balance) || 0,
+            active: row.active === 'false' ? false : true
+          });
+        }
+        setCsvPreview(parsed);
+      } catch (err) {
+        toast.error('Failed to parse CSV file');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const commitImport = async () => {
+    if (!csvPreview || csvPreview.length === 0) return;
+    setImporting(true);
+    try {
+      const response = await axios.post(`${API}/employees/bulk-import`, {
+        employees: csvPreview
+      });
+      setImportResult(response.data);
+      loadEmployees();
+      toast.success(response.data.message);
+    } catch (error) {
+      toast.error('Import failed');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const closeImportModal = () => {
+    setShowImportModal(false);
+    setCsvPreview(null);
+    setImportResult(null);
+    if (csvInputRef.current) csvInputRef.current.value = '';
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 p-8">
+      <div className="max-w-7xl mx-auto">
+        <button
+          onClick={() => navigate('/committee-dashboard')}
+          className="mb-6 flex items-center gap-2 text-slate-600 hover:text-slate-900 text-lg font-semibold"
+        >
+          <ArrowLeft className="w-6 h-6" />
+          Back to Dashboard
+        </button>
+
+        <div className="flex items-center justify-between mb-8 flex-wrap gap-4">
+          <h1 className="text-5xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Employee Management</h1>
+          <div className="flex gap-3 flex-wrap">
+            <button
+              data-testid="import-csv-btn"
+              onClick={() => setShowImportModal(true)}
+              className="h-16 px-6 bg-blue-600 hover:bg-blue-700 text-white text-lg font-semibold rounded-2xl active:scale-95 transition-all flex items-center gap-3"
+            >
+              <FileUp className="w-6 h-6" />
+              Import CSV
+            </button>
+            <button
+              data-testid="add-employee-btn"
+              onClick={() => {
+                setEditingEmployee(null);
+                resetForm();
+                setShowModal(true);
+              }}
+              className="h-16 px-8 bg-emerald-600 hover:bg-emerald-700 text-white text-lg font-semibold rounded-2xl active:scale-95 transition-all flex items-center gap-3"
+            >
+              <Plus className="w-6 h-6" />
+              Add Employee
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr>
+                  <th className="px-4 py-4 text-left text-sm font-bold text-slate-700 uppercase">Photo</th>
+                  <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Service No.</th>
+                  <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Name</th>
+                  <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Display Name</th>
+                  <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Balance</th>
+                  <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Status</th>
+                  <th className="px-6 py-4 text-right text-sm font-bold text-slate-700 uppercase">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {employees.map(employee => (
+                  <tr key={employee.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-4">
+                      {employee.photo ? (
+                        <img src={employee.photo} alt={employee.display_name} className="w-12 h-12 rounded-full object-cover border-2 border-slate-200" />
+                      ) : (
+                        <div className="w-12 h-12 rounded-full bg-slate-100 border-2 border-slate-200 flex items-center justify-center">
+                          <User className="w-6 h-6 text-slate-400" />
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-6 py-4 text-slate-900 font-medium">{employee.service_number}</td>
+                    <td className="px-6 py-4 text-slate-900">{employee.first_name} {employee.last_name}</td>
+                    <td className="px-6 py-4 text-slate-900 font-medium">{employee.display_name}</td>
+                    <td className="px-6 py-4">
+                      <span className={`font-semibold ${employee.balance > 50 ? 'text-red-600' : 'text-slate-900'}`}>
+                        ${employee.balance.toFixed(2)}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4">
+                      <div className="flex flex-col gap-1">
+                        <span className={`px-3 py-1 rounded-full text-sm font-medium ${employee.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
+                          {employee.active ? 'Active' : 'Inactive'}
+                        </span>
+                        {employee.blacklisted && (
+                          <span className="px-3 py-1 rounded-full text-sm font-medium bg-red-100 text-red-700">
+                            Blacklisted
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-6 py-4 text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        {employee.blacklisted && (
+                          <button
+                            data-testid={`remove-blacklist-${employee.id}`}
+                            onClick={() => handleRemoveBlacklist(employee.id)}
+                            className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-green-100 text-green-600 active:scale-95 transition-all"
+                            title="Remove Blacklist"
+                          >
+                            <Unlock className="w-5 h-5" />
+                          </button>
+                        )}
+                        <button
+                          data-testid={`edit-employee-${employee.id}`}
+                          onClick={() => handleEdit(employee)}
+                          className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-blue-100 text-blue-600 active:scale-95 transition-all"
+                        >
+                          <Edit className="w-5 h-5" />
+                        </button>
+                        <button
+                          data-testid={`delete-employee-${employee.id}`}
+                          onClick={() => handleDelete(employee.id)}
+                          className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-red-100 text-red-600 active:scale-95 transition-all"
+                        >
+                          <Trash2 className="w-5 h-5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Modal */}
+      {showModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-8 z-50">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full p-8 max-h-[90vh] overflow-y-auto">
+            <h2 className="text-3xl font-bold text-slate-900 mb-6" style={{fontFamily: 'Outfit'}}>
+              {editingEmployee ? 'Edit Employee' : 'Add Employee'}
+            </h2>
+            <form onSubmit={handleSubmit} className="space-y-6">
+              {/* Photo Upload - Optional */}
+              <div>
+                <label className="block text-lg font-semibold text-slate-700 mb-2">
+                  Photo <span className="text-sm text-slate-500 font-normal">(Optional)</span>
+                </label>
+                <div className="flex items-center gap-4">
+                  <div className="w-24 h-24 rounded-full bg-slate-100 border-2 border-slate-200 overflow-hidden flex items-center justify-center flex-shrink-0">
+                    {formData.photo ? (
+                      <img src={formData.photo} alt="Preview" className="w-full h-full object-cover" />
+                    ) : (
+                      <User className="w-10 h-10 text-slate-400" />
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      data-testid="upload-photo-btn"
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="h-12 px-6 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl active:scale-95 transition-all flex items-center gap-2"
+                    >
+                      <Upload className="w-5 h-5" />
+                      {formData.photo ? 'Change' : 'Upload'}
+                    </button>
+                    {formData.photo && (
+                      <button
+                        data-testid="remove-photo-btn"
+                        type="button"
+                        onClick={clearPhoto}
+                        className="h-12 px-4 bg-red-100 hover:bg-red-200 text-red-700 font-semibold rounded-xl active:scale-95 transition-all"
+                      >
+                        <X className="w-5 h-5" />
+                      </button>
+                    )}
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePhotoUpload}
+                      className="hidden"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-lg font-semibold text-slate-700 mb-2">
+                  Service Number <span className="text-sm text-slate-500 font-normal">(Optional)</span>
+                </label>
+                <input
+                  data-testid="employee-service-number-input"
+                  type="text"
+                  value={formData.service_number}
+                  onChange={(e) => setFormData({...formData, service_number: e.target.value})}
+                  className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-lg font-semibold text-slate-700 mb-2">First Name</label>
+                  <input
+                    data-testid="employee-first-name-input"
+                    type="text"
+                    required
+                    value={formData.first_name}
+                    onChange={(e) => setFormData({...formData, first_name: e.target.value})}
+                    className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-lg font-semibold text-slate-700 mb-2">Last Name</label>
+                  <input
+                    data-testid="employee-last-name-input"
+                    type="text"
+                    required
+                    value={formData.last_name}
+                    onChange={(e) => setFormData({...formData, last_name: e.target.value})}
+                    className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-lg font-semibold text-slate-700 mb-2">Display Name</label>
+                <input
+                  data-testid="employee-display-name-input"
+                  type="text"
+                  required
+                  value={formData.display_name}
+                  onChange={(e) => setFormData({...formData, display_name: e.target.value})}
+                  className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-lg font-semibold text-slate-700 mb-2">Balance</label>
+                <input
+                  data-testid="employee-balance-input"
+                  type="number"
+                  step="0.01"
+                  required
+                  value={formData.balance}
+                  onChange={(e) => setFormData({...formData, balance: e.target.value})}
+                  className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div className="flex items-center gap-3">
+                <input
+                  data-testid="employee-active-checkbox"
+                  type="checkbox"
+                  checked={formData.active}
+                  onChange={(e) => setFormData({...formData, active: e.target.checked})}
+                  className="w-6 h-6 rounded border-2 border-slate-300"
+                />
+                <label className="text-lg font-semibold text-slate-700">Active</label>
+              </div>
+              <div className="flex items-center gap-4 pt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowModal(false);
+                    setEditingEmployee(null);
+                    resetForm();
+                  }}
+                  className="flex-1 h-14 border-2 border-slate-300 text-slate-700 font-semibold rounded-xl active:scale-95 transition-all"
+                >
+                  Cancel
+                </button>
+                <button
+                  data-testid="save-employee-btn"
+                  type="submit"
+                  className="flex-1 h-14 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl active:scale-95 transition-all"
+                >
+                  {editingEmployee ? 'Update' : 'Create'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CSV Import Modal */}
+      {showImportModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-8 z-50">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full p-8 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-6">
+              <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Bulk Import Employees</h2>
+              <button onClick={closeImportModal} className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-slate-100">
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+
+            <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6 text-sm text-blue-800">
+              <p className="font-semibold mb-2">CSV Format:</p>
+              <p className="mb-3">Required columns: <code className="bg-blue-100 px-2 py-0.5 rounded">first_name</code>, <code className="bg-blue-100 px-2 py-0.5 rounded">last_name</code></p>
+              <p className="mb-3">Optional columns: <code className="bg-blue-100 px-2 py-0.5 rounded">service_number</code>, <code className="bg-blue-100 px-2 py-0.5 rounded">display_name</code>, <code className="bg-blue-100 px-2 py-0.5 rounded">balance</code>, <code className="bg-blue-100 px-2 py-0.5 rounded">active</code></p>
+              <button
+                data-testid="download-csv-template-btn"
+                onClick={downloadCsvTemplate}
+                className="mt-2 inline-flex items-center gap-2 text-blue-700 hover:text-blue-900 font-semibold underline"
+              >
+                <Download className="w-4 h-4" />
+                Download Template
+              </button>
+            </div>
+
+            {!csvPreview && !importResult && (
+              <div>
+                <label className="block text-lg font-semibold text-slate-700 mb-3">Select CSV File</label>
+                <button
+                  data-testid="csv-file-select-btn"
+                  onClick={() => csvInputRef.current?.click()}
+                  className="w-full h-32 border-2 border-dashed border-slate-300 hover:border-emerald-500 rounded-2xl flex flex-col items-center justify-center gap-2 text-slate-600 hover:text-emerald-600 transition-all active:scale-98"
+                >
+                  <FileUp className="w-10 h-10" />
+                  <span className="font-semibold">Click to choose CSV file</span>
+                </button>
+                <input
+                  ref={csvInputRef}
+                  data-testid="csv-file-input"
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={handleCsvFile}
+                  className="hidden"
+                />
+              </div>
+            )}
+
+            {csvPreview && !importResult && (
+              <div>
+                <div className="mb-4 flex items-center justify-between">
+                  <div className="text-lg font-semibold text-slate-900">Preview: {csvPreview.length} employees</div>
+                  <button
+                    onClick={() => { setCsvPreview(null); if (csvInputRef.current) csvInputRef.current.value = ''; }}
+                    className="text-sm text-slate-600 hover:text-slate-900 underline"
+                  >
+                    Choose different file
+                  </button>
+                </div>
+                <div className="max-h-80 overflow-y-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-sm">
+                    <thead className="bg-slate-50 sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-bold text-slate-700">Service #</th>
+                        <th className="px-3 py-2 text-left font-bold text-slate-700">First Name</th>
+                        <th className="px-3 py-2 text-left font-bold text-slate-700">Last Name</th>
+                        <th className="px-3 py-2 text-left font-bold text-slate-700">Display Name</th>
+                        <th className="px-3 py-2 text-left font-bold text-slate-700">Balance</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {csvPreview.map((emp, idx) => (
+                        <tr key={idx} className="border-t border-slate-100">
+                          <td className="px-3 py-2 text-slate-700">{emp.service_number || '—'}</td>
+                          <td className="px-3 py-2 text-slate-900">{emp.first_name}</td>
+                          <td className="px-3 py-2 text-slate-900">{emp.last_name}</td>
+                          <td className="px-3 py-2 text-slate-700">{emp.display_name}</td>
+                          <td className="px-3 py-2 text-slate-700">${emp.balance.toFixed(2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="flex gap-3 mt-6">
+                  <button
+                    onClick={closeImportModal}
+                    className="flex-1 h-14 border-2 border-slate-300 text-slate-700 font-semibold rounded-xl active:scale-95"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    data-testid="commit-csv-import-btn"
+                    onClick={commitImport}
+                    disabled={importing}
+                    className="flex-1 h-14 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl active:scale-95 disabled:opacity-50"
+                  >
+                    {importing ? 'Importing...' : `Import ${csvPreview.length} Employees`}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {importResult && (
+              <div>
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-6 mb-4">
+                  <h3 className="text-xl font-bold text-emerald-900 mb-3">Import Complete</h3>
+                  <p className="text-emerald-800"><strong>Added:</strong> {importResult.added} employees</p>
+                  <p className="text-emerald-800"><strong>Skipped:</strong> {importResult.skipped} (duplicates or errors)</p>
+                </div>
+                {importResult.errors && importResult.errors.length > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4 max-h-40 overflow-y-auto">
+                    <h4 className="font-bold text-amber-900 mb-2">Errors:</h4>
+                    <ul className="text-sm text-amber-800 space-y-1">
+                      {importResult.errors.map((err, idx) => <li key={idx}>• {err}</li>)}
+                    </ul>
+                  </div>
+                )}
+                <button
+                  onClick={closeImportModal}
+                  className="w-full h-14 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl active:scale-95"
+                >
+                  Close
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default EmployeeManagement;

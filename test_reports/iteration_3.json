@@ -1,0 +1,30 @@
+{
+  "summary": "Iteration 3 - Retest of SalesReports tab-switch crash fix. FIX VERIFIED: The dataType-state-gated rendering approach in SalesReports.js correctly prevents rendering stale data with the new tab template. Cycled through all 4 tabs (By Employee -> By Item -> By Category -> Popular Items) twice, plus rapid-fire switching with only 80ms between clicks (mid-load). Zero page errors, zero 'Cannot read properties of undefined' crashes. All rows render correctly with proper schema per active tab (13 employee, 15 item, 3 category, 4 popular rows). Regression tests: Settings thresholds load/save, OrderManagement edit/delete buttons + modal open, BillingExport balance-reset warning banner - all passing.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/iteration_2.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "SalesReports.js fix (dataType state) is clean and correct: setDataType(null) before fetch, setDataType(type) after success, and each tbody row-map is gated on `dataType === reportType`. This eliminates the schema-mismatch crash without needing a full render freeze during loading.",
+    "Historical order data still shows TEST_A/TEST_B/BillOne/BillTwo employee names in Sales Reports (from iteration 2 seed data). This is expected because those orders were saved before those employees were cleaned up; not a bug, but committee may want to purge historical test orders. Suggest a cleanup script or `DELETE /api/orders?prefix=TEST_` endpoint if desired.",
+    "Minor DOM warning in OrderManagement edit modal (`<span> cannot be a child of <option>`) - this is caused by the preview environment's code instrumentation (x-source-* attributes injected around dynamic text), NOT by app source. Source at line 230 correctly uses plain text: `<option>{emp.display_name} ({emp.service_number})</option>`. Safe to ignore."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "n/a (not retested this iteration)", "frontend": "100% (fix + regression)"},
+  "test_credentials": "Committee PIN: 0717",
+  "seed_data_creation": "None - re-used existing seed. No new employees or orders created.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "SalesReports crash is fully resolved. All 4 tabs cycle safely including under rapid-fire switching. Regression on Settings/OrderManagement/BillingExport still green. No further action items. If iteration 4 focuses on new features, backend tests in /app/backend/tests/backend_test.py can be re-run via `pytest /app/backend/tests/ -v --junitxml=/app/test_reports/pytest/iteration_N.xml`.",
+  "rca of the issue": "Root cause was previously identified in iteration 2: React re-rendered the tbody with the OLD `data` array using the NEW `reportType` template when a tab switch triggered a re-render before the API response arrived. Fix (verified): introduce a separate `dataType` state that is set to null when a load starts and only set to the fetched type after successful response. Each tbody row map now checks `dataType === reportType && reportType === '...'` so React never renders rows whose schema doesn't match the active template. Verified with rapid tab switching (80ms intervals mid-load) - no crash."
+}

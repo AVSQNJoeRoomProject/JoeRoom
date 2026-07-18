@@ -1,0 +1,44 @@
+{
+  "summary": "Tested 7 amendments to Joe Room Manager (iteration 2). Backend: all 13 endpoint tests pass sequentially (settings thresholds, order edit/delete, sales reports w/ dates, popular items, warning-status, committee blacklist, billing export balance reset, auto-blacklist logic). Frontend: Settings version + threshold save works; Order Management page shows edit/delete buttons and edit modal opens; BillingExport shows balance reset warning; Employee warning modal appears at login for >$40 balance >14 days. FOUND CRITICAL FRONTEND BUG: SalesReports page crashes with 'Cannot read properties of undefined (reading toFixed)' when switching tabs (race between tab switch and API reload - stale data rendered with new template).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "SalesReports.js",
+        "issue": "Uncaught TypeError: Cannot read properties of undefined (reading 'toFixed') when switching between tabs (e.g., By Employee -> By Item). React renders new tab's template with stale rows from previous tab (e.g., by-employee rows have total_amount but no revenue -> row.revenue.toFixed(2) crashes). The runtime error overlay covers the whole page.",
+        "selector": "[data-testid='report-tab-by-item'] then table rows",
+        "priority": "HIGH",
+        "reproduce": "1) Navigate to /sales-reports (default By Employee loads). 2) Click 'By Item' tab (or By Category, or Popular Items) -> crash. Fix: on setReportType, clear data state (setData([])) before/while loading, or gate rendering on !loading."
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/iteration_2.xml"
+  ],
+  "action_items": [
+    "Fix SalesReports.js tab-switch crash: on setReportType, reset data to [] before loading OR conditionally render rows only when data schema matches reportType (guard with row.revenue !== undefined etc.)."
+  ],
+  "critical_code_review_comments": [
+    "SalesReports.js: reportType-based conditional rendering references stale data during tab switches. Add setData([]) at start of loadReport or gate rendering while loading.",
+    "pytest.ini forces -n 2 loadscope; the billing export test resets ALL employee balances, causing intermittent failures in parallel classes. TestBillingExportResetsBalances should ideally live in an isolated worker or use unique employees only. Currently the test PASSES because loadscope keeps classes on same worker but different classes run concurrently. Recommend consolidating destructive tests or serializing via -n 0.",
+    "Auto-blacklist relies on balance_exceeded_since only being set when balance FIRST crosses warning threshold. In check_and_update_blacklist, if balance jumps directly above blacklist_threshold without prior warning, balance_exceeded_since is set - good. Verified working.",
+    "reverse_order_effects: does not restore balance_exceeded_since if balance drops below threshold after reversal - it relies on check_and_update_blacklist which correctly clears exceeded_since when balance <= warning threshold. Correct.",
+    "billing_export resets balances to 0 for ALL employees (including committee-blacklisted). committee_blacklisted flag is preserved (good). balance_exceeded_since cleared (good)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (new file with 13 pytest tests)"
+  ],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "88% (7/8 flows; SalesReports tab switch crashes)"},
+  "test_credentials": "Committee PIN: 0717 (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "Created TEST_A, TEST_B, TEST_BILL_1, TEST_BILL_2 employees during backend tests; cleaned up post-run. Reset Michael/Sarah/Jason balances to $0 (side effect of billing_export reset test). Backend tests are idempotent.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "All backend amendments verified. The frontend SalesReports crash is the only critical issue. After fix, retest by opening /sales-reports and cycling through all 4 tabs. Test data was reset - Michael/Sarah/Jason all at $0 balance now. To retest warning modal, set an employee balance > $40 with balance_exceeded_since > 14 days ago via MongoDB update.",
+  "rca of the issue": "SalesReports.js maintains a single `data` state array. When reportType changes via setReportType, useEffect fires loadReport which sets loading=true and awaits API. However React re-renders immediately with the OLD data array using the NEW reportType template. by-employee rows have fields {order_date, employee_name, total_amount, order_id} while by-item template expects {revenue, item_name, quantity}. Accessing row.revenue.toFixed on undefined throws. Fix: setData([]) at start of loadReport OR render `data` only when `!loading` OR clear data in the tab-click handler."
+}

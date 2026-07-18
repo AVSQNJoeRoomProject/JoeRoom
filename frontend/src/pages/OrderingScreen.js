@@ -1,0 +1,282 @@
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
+import { useSession } from '../contexts/SessionContext';
+import { ShoppingCart, Trash2, Plus, Minus, X, LayoutGrid, ArrowUpDown } from 'lucide-react';
+import { toast } from 'sonner';
+
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+const API = `${BACKEND_URL}/api`;
+
+const ALL_ITEMS_KEY = '__all__';
+
+const CATEGORIES = [
+  'Chocolate',
+  'Muesli Bars, Nuts, Chips, Noodles, Soup and Rice',
+  'Biscuits and Cookies',
+  'Misc',
+  'Drinks (Non Alcoholic)',
+  'Drinks (Alcoholic)',
+  'Freezer Items'
+];
+
+const OrderingScreen = () => {
+  const { currentEmployee, cart, addToCart, removeFromCart, updateQuantity, clearCart, cartTotal, updateActivity, resetSession } = useSession();
+  const [menuItems, setMenuItems] = useState([]);
+  const [selectedCategory, setSelectedCategory] = useState(ALL_ITEMS_KEY);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState('name'); // 'name', 'price-asc', 'price-desc'
+  const [loading, setLoading] = useState(true);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!currentEmployee) {
+      navigate('/employee-select');
+      return;
+    }
+    loadMenuItems();
+  }, [currentEmployee, navigate]);
+
+  const loadMenuItems = async () => {
+    try {
+      const response = await axios.get(`${API}/menu-items?active_only=true`);
+      setMenuItems(response.data);
+    } catch (error) {
+      console.error('Failed to load menu items:', error);
+      toast.error('Failed to load menu items');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const filteredItems = menuItems
+    .filter(item => {
+      const matchesCategory = selectedCategory === ALL_ITEMS_KEY || item.category === selectedCategory;
+      const matchesSearch = searchQuery === '' || item.name.toLowerCase().includes(searchQuery.toLowerCase());
+      return matchesCategory && matchesSearch;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'price-asc') return a.price - b.price;
+      if (sortBy === 'price-desc') return b.price - a.price;
+      return a.name.localeCompare(b.name);
+    });
+
+  const handleSubmitOrder = async () => {
+    if (cart.length === 0) {
+      toast.error('Your cart is empty');
+      return;
+    }
+
+    try {
+      const orderData = {
+        employee_id: currentEmployee.id,
+        items: cart.map(item => ({
+          menu_item_id: item.id,
+          quantity: item.quantity
+        }))
+      };
+
+      await axios.post(`${API}/orders`, orderData);
+      navigate('/order-confirmation');
+    } catch (error) {
+      console.error('Failed to submit order:', error);
+      toast.error(error.response?.data?.detail || 'Failed to submit order');
+    }
+  };
+
+  if (!currentEmployee) return null;
+
+  return (
+    <div className="h-screen overflow-hidden bg-slate-50 grid grid-cols-12" onTouchStart={updateActivity} onClick={updateActivity}>
+      {/* Categories Pane */}
+      <div className="col-span-3 h-full overflow-y-auto border-r border-slate-200 bg-white p-4 space-y-4">
+        <div className="mb-6">
+          <h2 className="text-2xl font-bold text-slate-900 mb-2" style={{fontFamily: 'Outfit'}}>Categories</h2>
+        </div>
+        <button
+          data-testid="category-btn-all-items"
+          onClick={() => {
+            setSelectedCategory(ALL_ITEMS_KEY);
+            setSearchQuery('');
+          }}
+          className={`h-16 w-full flex items-center justify-start px-6 rounded-xl font-semibold text-lg border-2 transition-all active:scale-95 ${
+            selectedCategory === ALL_ITEMS_KEY
+              ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+              : 'border-transparent bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }`}
+        >
+          <LayoutGrid className="w-5 h-5 mr-3 flex-shrink-0" />
+          All Items
+        </button>
+        {CATEGORIES.map(category => (
+          <button
+            key={category}
+            data-testid={`category-btn-${category.toLowerCase().replace(/[^a-z0-9]/g, '-')}`}
+            onClick={() => {
+              setSelectedCategory(category);
+              setSearchQuery('');
+            }}
+            className={`h-16 w-full flex items-center justify-start px-6 rounded-xl font-medium text-lg border-2 transition-all active:scale-95 ${
+              selectedCategory === category
+                ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+                : 'border-transparent bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            {category}
+          </button>
+        ))}
+      </div>
+
+      {/* Menu Items Pane */}
+      <div className="col-span-6 h-full overflow-y-auto bg-slate-50 p-6">
+        <div className="mb-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>
+                {currentEmployee.display_name}
+              </h2>
+              <p className="text-lg text-slate-600">Balance: ${currentEmployee.balance.toFixed(2)}</p>
+            </div>
+            <button
+              data-testid="cancel-order-btn"
+              onClick={resetSession}
+              className="h-14 px-6 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded-xl active:scale-95 transition-all"
+            >
+              Cancel
+            </button>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <input
+              data-testid="menu-search-input"
+              type="text"
+              placeholder="Search menu items..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="flex-1 h-16 px-6 text-lg border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+            />
+            <div className="relative">
+              <select
+                data-testid="menu-sort-select"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="h-16 pl-12 pr-8 text-lg border-2 border-slate-300 rounded-xl bg-white focus:outline-none focus:border-emerald-500 font-medium cursor-pointer appearance-none"
+              >
+                <option value="name">Sort: Name (A-Z)</option>
+                <option value="price-asc">Sort: Price (Low → High)</option>
+                <option value="price-desc">Sort: Price (High → Low)</option>
+              </select>
+              <ArrowUpDown className="w-5 h-5 text-slate-500 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="text-center py-20 text-xl text-slate-500">Loading menu...</div>
+        ) : filteredItems.length === 0 ? (
+          <div className="text-center py-20 text-xl text-slate-500">No items found</div>
+        ) : (
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-6">
+            {filteredItems.map(item => (
+              <button
+                key={item.id}
+                data-testid={`menu-item-${item.id}`}
+                onClick={() => addToCart(item)}
+                disabled={item.current_stock === 0}
+                className="bg-white rounded-2xl border-2 border-slate-200 p-6 text-left transition-all active:scale-98 hover:shadow-md hover:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <div className="text-xl font-semibold text-slate-900 mb-1">{item.name}</div>
+                {selectedCategory === ALL_ITEMS_KEY && (
+                  <div className="text-xs text-slate-500 uppercase tracking-wide mb-2 truncate">{item.category}</div>
+                )}
+                <div className="text-2xl font-bold text-emerald-600">${item.price.toFixed(2)}</div>
+                <div className="text-sm text-slate-500 mt-2">
+                  {item.current_stock === 0 ? 'Out of stock' : `${item.current_stock} in stock`}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Cart Pane */}
+      <div className="col-span-3 h-full bg-white border-l border-slate-200 flex flex-col shadow-lg">
+        <div className="p-6 border-b border-slate-200">
+          <div className="flex items-center gap-3 mb-2">
+            <ShoppingCart className="w-8 h-8 text-emerald-600" strokeWidth={2.5} />
+            <h2 className="text-2xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Your Order</h2>
+          </div>
+          <p className="text-slate-600">{cart.length} item(s)</p>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+          {cart.length === 0 ? (
+            <div className="text-center py-12 text-slate-500">Your cart is empty</div>
+          ) : (
+            cart.map(item => (
+              <div key={item.id} data-testid={`cart-item-${item.id}`} className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                <div className="flex items-start justify-between mb-3">
+                  <div className="flex-1">
+                    <div className="font-semibold text-slate-900">{item.name}</div>
+                    <div className="text-emerald-600 font-bold">${item.price.toFixed(2)}</div>
+                  </div>
+                  <button
+                    data-testid={`remove-cart-item-${item.id}`}
+                    onClick={() => removeFromCart(item.id)}
+                    className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-red-100 text-red-600 active:scale-95 transition-all"
+                  >
+                    <X className="w-5 h-5" strokeWidth={2.5} />
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    data-testid={`decrease-qty-${item.id}`}
+                    onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                    className="w-10 h-10 flex items-center justify-center bg-slate-200 hover:bg-slate-300 rounded-lg active:scale-95 transition-all"
+                  >
+                    <Minus className="w-5 h-5" strokeWidth={2.5} />
+                  </button>
+                  <div className="flex-1 text-center font-bold text-lg">{item.quantity}</div>
+                  <button
+                    data-testid={`increase-qty-${item.id}`}
+                    onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                    className="w-10 h-10 flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg active:scale-95 transition-all"
+                  >
+                    <Plus className="w-5 h-5" strokeWidth={2.5} />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="mt-auto p-6 bg-slate-50 border-t border-slate-200 space-y-4">
+          {cart.length > 0 && (
+            <button
+              data-testid="clear-cart-btn"
+              onClick={clearCart}
+              className="w-full h-14 border-2 border-slate-300 hover:border-red-500 text-slate-700 hover:text-red-600 font-semibold rounded-xl active:scale-95 transition-all flex items-center justify-center gap-2"
+            >
+              <Trash2 className="w-5 h-5" />
+              Clear Cart
+            </button>
+          )}
+          <div className="flex items-center justify-between text-xl font-bold text-slate-900 mb-4">
+            <span>Total:</span>
+            <span className="text-3xl text-emerald-600">${cartTotal.toFixed(2)}</span>
+          </div>
+          <button
+            data-testid="submit-order-btn"
+            onClick={handleSubmitOrder}
+            disabled={cart.length === 0}
+            className="w-full h-20 bg-emerald-600 hover:bg-emerald-700 text-white text-2xl font-bold rounded-2xl shadow-lg active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Submit Order
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default OrderingScreen;

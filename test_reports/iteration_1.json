@@ -1,0 +1,24 @@
+{
+  "summary": "Smoke-tested Joe Room Manager MVP end-to-end. Backend endpoints (setup/status, employees, menu-items, orders, committee/login, reports/dashboard, inventory/low-stock, PUT employee) all return correct responses. Order placement correctly reduces stock, updates balance, and auto-blacklist triggers at balance>$50 (verified by setting Sarah to $55 and receiving 'Employee is blacklisted' on order attempt). Frontend end-to-end flow verified: employee-select loads with 3 employees and balances, search filters correctly, clicking Jason navigates to /ordering, categories render, adding Mars Bar populates cart, Submit Order navigates to /order-confirmation showing 'Thank you, Jason!'. Committee PIN 0717 via touch numpad opens dashboard showing 6 stat cards (Orders Waiting=2, Total Sales=$5, Low Stock=0, Blacklisted=0, Active Employees=3, Last Export=Never).",
+  "tested_scope": ["frontend", "backend", "integration"],
+  "passed": [
+    "GET /api/setup/status returns setup_completed=true",
+    "GET /api/employees returns 3 test employees with correct balances",
+    "GET /api/menu-items returns menu with stock levels",
+    "POST /api/committee/login accepts 0717, rejects invalid PIN",
+    "POST /api/orders creates order, reduces stock, updates balance",
+    "Blacklist auto-trigger when balance>$50 (Sarah test)",
+    "Order rejected with 'Employee is blacklisted' for blacklisted user",
+    "GET /api/reports/dashboard returns full stats payload",
+    "Frontend employee-select: search + click flow",
+    "Frontend ordering: category tabs, add to cart, submit order",
+    "Order confirmation shows first name ('Thank you, Jason!')",
+    "Committee login numpad PIN 0717 -> dashboard stats visible"
+  ],
+  "failed": [],
+  "action_items": [],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "retest_needed": false,
+  "full_testing_deferred": true,
+  "notes": "Deferred to full testing pass: menu manager CRUD, employee CRUD, inventory adjust with reasons, billing Excel export, sales reports by employee/item/category, PIN update in settings, 60-second inactivity timeout, setup wizard (already completed so cannot retest without DB reset)."
+}

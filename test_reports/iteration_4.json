@@ -1,0 +1,25 @@
+{
+  "summary": "Iteration 4 - Testing 3 new amendments (Employee photo upload, redesigned Inventory quick-adjust + reason modal, Print/Export shopping list). Backend: 7/7 pytest cases passed (Employee photo create/update/get, inventory adjust with optional/empty/provided reason, xlsx export with proper Content-Disposition + valid workbook contents). Frontend: All 15 UI checkpoints passed (Photo column in Employee table, User-icon fallback for empty photos, Upload modal with (Optional) label, image preview + Remove button after upload, employee created with photo shown as round avatar in table, Inventory redesign: -/+ buttons + custom numeric input accepting negative, pending state shows Save/Cancel/+Note, delta indicator below projected stock, Cancel clears pending, reason modal opens with input, save with BLANK reason works and history stores default 'Restock', Shopping List tab shows Print+Export buttons, Export downloads a 5195-byte 'Shopping List.xlsx', Inventory Reports Low Stock tab shows Print+Export, Export downloads 'Low Stock Report.xlsx').",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_iteration_4.py",
+    "/app/test_reports/pytest/iteration_4.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py Inventory adjust: action label is 'restock' if quantity_change > 0 else 'adjustment'. For quantity_change == 0 it will still record as 'adjustment' with a Stock adjustment reason and 0 delta - probably harmless, but consider rejecting 0 deltas (400) to avoid noise records.",
+    "Inventory.js printShoppingList uses window.open + document.write with unescaped item.name/category - if a menu item name ever contains raw HTML/quotes it would render/break the print template. Consider escaping strings (basic HTML entity encoder). Same applies to InventoryReports.js printLowStock.",
+    "imageUtils.js compressImageToBase64 defaults quality=0.7 but EmployeeManagement passes 0.75. Ensure this stays in sync with problem-statement contract (max 400px, JPEG 0.75). Minor: the second aspect-ratio branch uses > (strictly greater than) so a perfectly square image at exactly maxSize skips downscale but that's fine.",
+    "Frontend Inventory.js: pendingAdjustments is not persisted across route changes - fine for now, but users may lose in-flight deltas if they navigate away. Consider a warning-on-unload if pending deltas exist.",
+    "Server export endpoint always returns 200 with an empty data section (headers + title only) even when there are no low-stock items. Frontend does check shoppingList.length === 0 to disable the button, so end-user is protected, but the endpoint itself could 404 for empty-list to be strict. Non-blocking."
+  ],
+  "updated_files": ["/app/backend/tests/test_iteration_4.py"],
+  "success_rate": {"backend": "100% (7/7)", "frontend": "100% (15/15)"},
+  "test_credentials": "Committee PIN: 0717",
+  "seed_data_creation": "Test-only: created & deleted employee UI_TEST_1 (with a 1x1 PNG photo) via UI; adjusted Kit Kat stock down to force low-stock scenario during export tests and reverted afterwards. Small stock swings on Smiths Chips due to inventory adjust tests, always reverted to original values.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Iteration 4 amendments fully verified. Existing seed employees now show as Darren ($0) and Jason ($60) - Jason/Sarah/Michael names from earlier iterations were replaced (data drift observed but expected since committee has full CRUD). Inventory items: Coca Cola/Kit Kat/Mars Bar/Meat Pie/Smiths Chips/Tim Tams. Low-stock helper: adjust Kit Kat by -((current-reorder)+2). Shopping List xlsx has title row 1, blank row 2, header row 3, data from row 4. Backend pytest file at /app/backend/tests/test_iteration_4.py; junit at /app/test_reports/pytest/iteration_4.xml.",
+  "rca of the issue": "N/A - no issues detected."
+}
