@@ -1,21 +1,27 @@
-import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { useNavigate } from 'react-router-dom';
-import { Search, User, Settings, AlertTriangle, X } from 'lucide-react';
-import { useSession } from '../contexts/SessionContext';
+import EmployeeCard from "../components/ui/EmployeeCard";
+import React, { useEffect, useMemo, useState } from "react";
+import axios from "axios";
+import { useNavigate } from "react-router-dom";
+import { Search, Settings, AlertTriangle, Users } from "lucide-react";
+import { useSession } from "../contexts/SessionContext";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
 const EmployeeSelect = () => {
-  const [employees, setEmployees] = useState([]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [blacklistedEmployee, setBlacklistedEmployee] = useState(null);
-  const [warningData, setWarningData] = useState(null);
-  const [pendingEmployee, setPendingEmployee] = useState(null);
-  const { selectEmployee } = useSession();
   const navigate = useNavigate();
+  const { selectEmployee } = useSession();
+
+  const [employees, setEmployees] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const [blacklistedEmployee, setBlacklistedEmployee] = useState(null);
+
+  const [warningData, setWarningData] = useState(null);
+
+  const [pendingEmployee, setPendingEmployee] = useState(null);
 
   useEffect(() => {
     loadEmployees();
@@ -24,9 +30,10 @@ const EmployeeSelect = () => {
   const loadEmployees = async () => {
     try {
       const response = await axios.get(`${API}/employees?active_only=true`);
+
       setEmployees(response.data);
     } catch (error) {
-      console.error('Failed to load employees:', error);
+      console.error("Failed to load employees", error);
     } finally {
       setLoading(false);
     }
@@ -38,135 +45,205 @@ const EmployeeSelect = () => {
       return;
     }
 
-    // Check for warning status
     try {
-      const response = await axios.get(`${API}/employees/${employee.id}/warning-status`);
+      const response = await axios.get(
+        `${API}/employees/${employee.id}/warning-status`,
+      );
+
       if (response.data.show_warning) {
         setWarningData(response.data);
         setPendingEmployee(employee);
         return;
       }
     } catch (error) {
-      console.error('Failed to check warning status');
+      console.error("Failed to check warning status");
     }
 
     selectEmployee(employee);
-    navigate('/ordering');
+    navigate("/ordering");
   };
 
   const proceedWithWarning = () => {
-    if (pendingEmployee) {
-      selectEmployee(pendingEmployee);
-      navigate('/ordering');
-    }
+    if (!pendingEmployee) return;
+
+    selectEmployee(pendingEmployee);
+    navigate("/ordering");
   };
 
-  const filteredEmployees = employees.filter(emp =>
-    emp.display_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    emp.first_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    emp.last_name.toLowerCase().includes(searchQuery.toLowerCase())
+  const filteredEmployees = useMemo(() => {
+    const query = searchQuery.toLowerCase().trim();
+
+    if (!query) return employees;
+
+    return employees.filter((employee) => {
+      return (
+        employee.display_name.toLowerCase().includes(query) ||
+        employee.first_name.toLowerCase().includes(query) ||
+        employee.last_name.toLowerCase().includes(query)
+      );
+    });
+  }, [employees, searchQuery]);
+
+  const LoadingCard = () => (
+    <div className="h-44 animate-pulse rounded-3xl border border-slate-200 bg-white p-5">
+      <div className="flex items-center gap-4">
+        <div className="h-14 w-14 rounded-full bg-slate-200" />
+
+        <div className="flex-1">
+          <div className="h-5 w-36 rounded bg-slate-200" />
+          <div className="mt-3 h-4 w-24 rounded bg-slate-100" />
+        </div>
+      </div>
+
+      <div className="my-5 border-t border-slate-100" />
+
+      <div className="h-8 w-28 rounded bg-slate-200" />
+    </div>
+  );
+
+  const EmptyState = () => (
+    <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300 bg-white py-24">
+      <Search className="mb-6 h-12 w-12 text-slate-300" />
+
+      <h2
+        className="text-2xl font-bold text-slate-900"
+        style={{ fontFamily: "Outfit" }}
+      >
+        No employees found
+      </h2>
+
+      <p className="mt-2 text-slate-500">
+        Try searching by your first or last name.
+      </p>
+    </div>
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
-      <div className="max-w-7xl mx-auto">
+    <div className="min-h-screen bg-slate-100">
+      <div className="mx-auto flex min-h-screen max-w-screen-2xl flex-col px-6 py-6 lg:px-10">
         {/* Header */}
-        <div className="flex items-center justify-between mb-8">
+
+        <header className="mb-8 flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h1 className="text-5xl font-bold text-slate-900 mb-2" style={{fontFamily: 'Outfit'}}>
-              Joe Room Manager
+            <p className="text-sm font-semibold uppercase tracking-[0.3em] text-emerald-600">
+              JoeRoom
+            </p>
+
+            <h1
+              className="mt-2 text-5xl font-bold text-slate-900"
+              style={{ fontFamily: "Outfit" }}
+            >
+              Welcome!
             </h1>
-            <p className="text-xl text-slate-600" style={{fontFamily: 'DM Sans'}}>
-              Select your name to start ordering
+
+            <p
+              className="mt-2 text-xl text-slate-500"
+              style={{ fontFamily: "DM Sans" }}
+            >
+              Who are you ordering as today?
             </p>
           </div>
+
           <button
             data-testid="committee-login-btn"
-            onClick={() => navigate('/committee-login')}
-            className="h-16 px-8 bg-slate-700 hover:bg-slate-800 text-white text-lg font-semibold rounded-2xl shadow-lg active:scale-95 transition-all flex items-center gap-3"
+            onClick={() => navigate("/committee-login")}
+            className="flex h-12 items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 font-medium text-slate-700 transition hover:bg-slate-50 active:scale-95"
           >
-            <Settings className="w-6 h-6" />
-            Committee Login
+            <Settings size={18} />
+            Committee
           </button>
-        </div>
+        </header>
 
-        {/* Search Bar */}
-        <div className="mb-8">
+        {/* Search */}
+
+        <div className="sticky top-0 z-30 mb-8 rounded-3xl bg-slate-100 pb-5">
           <div className="relative">
-            <Search className="absolute left-6 top-1/2 -translate-y-1/2 w-8 h-8 text-slate-400" strokeWidth={2.5} />
+            <Search
+              className="absolute left-6 top-1/2 -translate-y-1/2 text-slate-400"
+              size={24}
+            />
+
             <input
               data-testid="employee-search-input"
               type="text"
-              placeholder="Search for your name..."
+              placeholder="Search your name..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full h-20 pl-20 pr-8 text-2xl border-2 border-slate-300 rounded-2xl focus:outline-none focus:border-emerald-500"
+              className="h-16 w-full rounded-3xl border border-slate-300 bg-white pl-16 pr-6 text-lg shadow-sm transition focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-100"
             />
+          </div>
+
+          <div className="mt-4 flex items-center">
+            <div className="inline-flex items-center gap-3 rounded-full border border-slate-200 bg-white px-4 py-2 shadow-sm">
+              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100">
+                <Users size={18} className="text-emerald-700" />
+              </div>
+
+              <div>
+                <p className="text-sm font-semibold text-slate-800">
+                  {filteredEmployees.length} Employees
+                </p>
+
+                <p className="text-xs text-slate-500">Tap your card to begin</p>
+              </div>
+            </div>
           </div>
         </div>
 
         {/* Employee Grid */}
-        {loading ? (
-          <div className="text-center py-20 text-xl text-slate-500">Loading employees...</div>
-        ) : filteredEmployees.length === 0 ? (
-          <div className="text-center py-20 text-xl text-slate-500">No employees found</div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredEmployees.map((employee) => (
-              <button
+
+        <div
+          className="grid gap-5 pb-8"
+          style={{
+            gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))",
+          }}
+        >
+          {loading ? (
+            Array.from({ length: 8 }).map((_, index) => (
+              <LoadingCard key={index} />
+            ))
+          ) : filteredEmployees.length === 0 ? (
+            <div className="col-span-full">
+              <EmptyState />
+            </div>
+          ) : (
+            filteredEmployees.map((employee) => (
+              <EmployeeCard
                 key={employee.id}
-                data-testid={`employee-card-${employee.id}`}
+                employee={employee}
                 onClick={() => handleEmployeeSelect(employee)}
-                className={`h-24 px-6 flex items-center justify-between bg-white border-2 rounded-2xl shadow-sm transition-all active:scale-98 ${
-                  employee.blacklisted
-                    ? 'border-red-300 bg-red-50 opacity-60'
-                    : 'border-slate-200 hover:border-emerald-500 hover:shadow-md'
-                }`}
-              >
-                <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 rounded-full bg-emerald-100 flex items-center justify-center overflow-hidden">
-                    {employee.photo ? (
-                      <img src={employee.photo} alt={employee.display_name} className="w-full h-full object-cover" />
-                    ) : (
-                      <User className="w-7 h-7 text-emerald-700" strokeWidth={2.5} />
-                    )}
-                  </div>
-                  <div className="text-left">
-                    <div className="text-xl font-semibold text-slate-900">{employee.display_name}</div>
-                    {employee.blacklisted && (
-                      <div className="text-sm text-red-600 font-medium">Account Locked</div>
-                    )}
-                  </div>
-                </div>
-                <div className="text-lg font-bold text-slate-600">
-                  ${employee.balance.toFixed(2)}
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
+              />
+            ))
+          )}
+        </div>
       </div>
 
       {/* Blacklisted Modal */}
       {blacklistedEmployee && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-8 z-50">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-xl w-full p-8">
-            <div className="flex items-center justify-center mb-6">
-              <div className="w-20 h-20 rounded-full bg-red-100 flex items-center justify-center">
-                <AlertTriangle className="w-12 h-12 text-red-600" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6">
+          <div className="w-full max-w-lg rounded-3xl bg-white p-8 shadow-2xl">
+            <div className="mb-6 flex justify-center">
+              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-red-100">
+                <AlertTriangle className="h-10 w-10 text-red-600" />
               </div>
             </div>
-            <h2 className="text-3xl font-bold text-slate-900 text-center mb-4" style={{fontFamily: 'Outfit'}}>
+
+            <h2
+              className="mb-4 text-center text-3xl font-bold text-slate-900"
+              style={{ fontFamily: "Outfit" }}
+            >
               Account Suspended
             </h2>
-            <p className="text-lg text-slate-700 text-center mb-6">
-              Your Joe Room account has been suspended because your outstanding balance exceeds the threshold.
-              Please contact the committee after payment has been received.
+
+            <p className="mb-8 text-center text-lg text-slate-600">
+              Your outstanding balance has exceeded the allowed threshold.
+              Please contact the committee once payment has been made.
             </p>
+
             <button
               data-testid="close-blacklist-modal-btn"
               onClick={() => setBlacklistedEmployee(null)}
-              className="w-full h-14 bg-slate-700 hover:bg-slate-800 text-white font-semibold rounded-xl active:scale-95"
+              className="h-14 w-full rounded-2xl bg-slate-800 font-semibold text-white transition hover:bg-slate-900 active:scale-95"
             >
               OK
             </button>
@@ -176,38 +253,57 @@ const EmployeeSelect = () => {
 
       {/* Warning Modal */}
       {warningData && pendingEmployee && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-8 z-50">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-xl w-full p-8">
-            <div className="flex items-center justify-center mb-6">
-              <div className="w-20 h-20 rounded-full bg-amber-100 flex items-center justify-center">
-                <AlertTriangle className="w-12 h-12 text-amber-600" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6">
+          <div className="w-full max-w-lg rounded-3xl bg-white p-8 shadow-2xl">
+            <div className="mb-6 flex justify-center">
+              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-amber-100">
+                <AlertTriangle className="h-10 w-10 text-amber-600" />
               </div>
             </div>
-            <h2 className="text-3xl font-bold text-slate-900 text-center mb-4" style={{fontFamily: 'Outfit'}}>
+
+            <h2
+              className="mb-4 text-center text-3xl font-bold text-slate-900"
+              style={{ fontFamily: "Outfit" }}
+            >
               Balance Warning
             </h2>
-            <p className="text-lg text-slate-700 text-center mb-4">
-              Hi <strong>{pendingEmployee.first_name}</strong>, your outstanding balance is
-              <strong className="text-amber-700"> ${warningData.balance.toFixed(2)}</strong>.
+
+            <p className="text-center text-lg text-slate-700">
+              Hi <strong>{pendingEmployee.first_name}</strong>,
             </p>
-            <p className="text-lg text-slate-700 text-center mb-6">
-              It has been over ${warningData.threshold.toFixed(0)} for {warningData.days_over_threshold} days.
-              Please arrange payment to avoid account suspension.
+
+            <p className="mt-2 text-center text-lg text-slate-600">
+              Your outstanding balance is
+              <strong className="text-amber-600">
+                {" "}
+                ${warningData.balance.toFixed(2)}
+              </strong>
+              .
             </p>
-            <div className="flex gap-4">
+
+            <p className="mt-4 text-center text-slate-500">
+              It has remained above ${warningData.threshold.toFixed(0)} for{" "}
+              {warningData.days_over_threshold} days.
+            </p>
+
+            <div className="mt-8 flex gap-4">
               <button
                 data-testid="cancel-warning-btn"
-                onClick={() => { setWarningData(null); setPendingEmployee(null); }}
-                className="flex-1 h-14 border-2 border-slate-300 text-slate-700 font-semibold rounded-xl active:scale-95"
+                onClick={() => {
+                  setWarningData(null);
+                  setPendingEmployee(null);
+                }}
+                className="h-14 flex-1 rounded-2xl border border-slate-300 bg-white font-semibold text-slate-700 transition hover:bg-slate-50"
               >
                 Cancel
               </button>
+
               <button
                 data-testid="acknowledge-warning-btn"
                 onClick={proceedWithWarning}
-                className="flex-1 h-14 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl active:scale-95"
+                className="h-14 flex-1 rounded-2xl bg-emerald-600 font-semibold text-white transition hover:bg-emerald-700 active:scale-95"
               >
-                Continue Ordering
+                Continue
               </button>
             </div>
           </div>

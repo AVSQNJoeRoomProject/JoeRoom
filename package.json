@@ -8,9 +8,10 @@
   "scripts": {
     "frontend": "cd frontend && npm start",
     "electron": "electron .",
-    "dev": "concurrently \"npm run frontend\" \"npm run electron\"",
+    "electron:dev": "wait-on http://localhost:3000 && electron .",
+    "dev": "concurrently \"npm run frontend\" \"npm run electron:dev\"",
     "dist": "electron-builder"
-  },
+},
 
   "build": {
     "appId": "com.joeroom.desktop",

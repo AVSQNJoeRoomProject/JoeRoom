@@ -40,7 +40,7 @@ function waitForBackend(callback) {
     tryConnect();
 }
 
-function createWindow() {
+async function createWindow() {
     const win = new BrowserWindow({
         width: 1400,
         height: 900,
@@ -51,9 +51,14 @@ function createWindow() {
         }
     });
 
-    win.loadFile(
-        path.join(__dirname, "..", "frontend", "build", "index.html")
-    );
+    if (app.isPackaged) {
+        win.loadFile(
+            path.join(__dirname, "..", "frontend", "build", "index.html")
+        );
+    } else {
+        await win.loadURL("http://localhost:3000");
+        win.webContents.openDevTools();
+    }
 }
 
 app.whenReady().then(() => {
