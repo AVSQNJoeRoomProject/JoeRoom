@@ -6,7 +6,7 @@ import { CheckCircle } from 'lucide-react';
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
-const SetupWizard = () => {
+const SetupWizard = ({ onSetupComplete }) => {
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [loading, setLoading] = useState(false);
@@ -19,7 +19,7 @@ const SetupWizard = () => {
       setError('');
     }
   };
-
+  
   const handleSubmit = async () => {
     if (pin.length !== 4) {
       setError('PIN must be 4 digits');
@@ -33,6 +33,7 @@ const SetupWizard = () => {
     setLoading(true);
     try {
       await axios.post(`${API}/setup`, { committee_pin: pin });
+      onSetupComplete();
       navigate('/employee-select');
     } catch (err) {
       setError(err.response?.data?.detail || 'Setup failed');

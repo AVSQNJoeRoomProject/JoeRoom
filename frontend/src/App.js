@@ -62,7 +62,14 @@ function App() {
           <Routes>
             {!setupCompleted ? (
               <>
-                <Route path="/setup" element={<SetupWizard />} />
+                <Route
+                  path="/setup"
+                  element={
+                    <SetupWizard
+                      onSetupComplete={() => setSetupCompleted(true)}
+                    />
+                  }
+                />
                 <Route path="*" element={<Navigate to="/setup" replace />} />
               </>
             ) : (

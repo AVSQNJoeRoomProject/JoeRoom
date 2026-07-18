@@ -1,6 +1,8 @@
 from pathlib import Path
-from sqlmodel import SQLModel, Field, Session, create_engine
-from typing import Optional
+from typing import Any, Dict, List, Optional, Type
+
+from sqlalchemy import JSON, Column, func
+from sqlmodel import Field, SQLModel, Session, create_engine, select
 
 BASE_DIR = Path(__file__).parent
 DB_DIR = BASE_DIR / "database"
@@ -8,10 +10,16 @@ DB_DIR.mkdir(exist_ok=True)
 
 DATABASE_URL = f"sqlite:///{DB_DIR / 'JoeRoom.db'}"
 
-engine = create_engine(DATABASE_URL, echo=False)
+engine = create_engine(
+    DATABASE_URL,
+    echo=False,
+    connect_args={"check_same_thread": False},
+)
 
 
 class SettingsDB(SQLModel, table=True):
+    __tablename__ = "settings"
+
     id: Optional[int] = Field(default=None, primary_key=True)
     committee_pin: str
     setup_completed: bool = False
@@ -23,9 +31,217 @@ class SettingsDB(SQLModel, table=True):
     blacklist_days_threshold: int = 28
 
 
+class EmployeeDB(SQLModel, table=True):
+    __tablename__ = "employees"
+
+    id: str = Field(primary_key=True)
+    service_number: str = ""
+    first_name: str
+    last_name: str
+    display_name: str
+    balance: float = 0.0
+    active: bool = True
+    blacklisted: bool = False
+    balance_exceeded_since: Optional[str] = None
+    committee_blacklisted: bool = False
+    photo: Optional[str] = None
+
+
+class MenuItemDB(SQLModel, table=True):
+    __tablename__ = "menu_items"
+
+    id: str = Field(primary_key=True)
+    name: str
+    category: str
+    price: float
+    current_stock: int
+    reorder_level: int
+    active: bool = True
+
+
+class OrderDB(SQLModel, table=True):
+    __tablename__ = "orders"
+
+    id: str = Field(primary_key=True)
+    employee_id: str
+    employee_name: str
+    order_date: str
+    items: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    total_amount: float
+    exported: bool = False
+    export_date: Optional[str] = None
+
+
+class InventoryHistoryDB(SQLModel, table=True):
+    __tablename__ = "inventory_history"
+
+    id: str = Field(primary_key=True)
+    menu_item_id: str
+    menu_item_name: str
+    action: str
+    quantity_change: int
+    reason: str
+    date: str
+
+
+class ExportHistoryDB(SQLModel, table=True):
+    __tablename__ = "export_history"
+
+    id: str = Field(primary_key=True)
+    export_date: str
+    start_date: str
+    end_date: str
+    total_orders: int
+    total_amount: float
+
+
 def create_db_and_tables():
     SQLModel.metadata.create_all(engine)
 
 
 def get_session():
     return Session(engine)
+
+
+class SQLiteCursor:
+    def __init__(self, collection, query: Optional[Dict[str, Any]] = None):
+        self.collection = collection
+        self.query = query or {}
+        self.sort_field: Optional[str] = None
+        self.sort_direction = 1
+
+    def sort(self, field: str, direction: int):
+        self.sort_field = field
+        self.sort_direction = direction
+        return self
+
+    async def to_list(self, _length: Optional[int] = None):
+        with get_session() as session:
+            statement = self.collection._apply_query(select(self.collection.model), self.query)
+            if self.sort_field:
+                column = getattr(self.collection.model, self.sort_field)
+                statement = statement.order_by(
+                    column.desc() if self.sort_direction < 0 else column.asc()
+                )
+            if _length is not None:
+                statement = statement.limit(_length)
+            records = session.exec(statement).all()
+            return [self.collection._to_document(record) for record in records]
+
+
+class SQLiteCollection:
+    def __init__(self, model: Type[SQLModel]):
+        self.model = model
+
+    def _apply_query(self, statement, query: Dict[str, Any]):
+        for field, expected in query.items():
+            column = getattr(self.model, field)
+            if isinstance(expected, dict):
+                for operator, value in expected.items():
+                    if operator == "$gte":
+                        statement = statement.where(column >= value)
+                    elif operator == "$lte":
+                        statement = statement.where(column <= value)
+                    elif operator == "$in":
+                        statement = statement.where(column.in_(value))
+            else:
+                statement = statement.where(column == expected)
+        return statement
+
+    def _to_document(self, record: SQLModel) -> Dict[str, Any]:
+        document = record.model_dump()
+        if self.model is SettingsDB:
+            document.pop("id", None)
+        return document
+
+    def _apply_update(self, record: SQLModel, update: Dict[str, Dict[str, Any]]):
+        for field, value in update.get("$set", {}).items():
+            setattr(record, field, value)
+        for field, value in update.get("$inc", {}).items():
+            setattr(record, field, getattr(record, field) + value)
+
+    async def find_one(
+        self,
+        query: Optional[Dict[str, Any]] = None,
+        _projection: Optional[Dict[str, int]] = None,
+    ):
+        with get_session() as session:
+            statement = self._apply_query(select(self.model), query or {})
+            record = session.exec(statement).first()
+            return self._to_document(record) if record else None
+
+    def find(
+        self,
+        query: Optional[Dict[str, Any]] = None,
+        _projection: Optional[Dict[str, int]] = None,
+    ):
+        return SQLiteCursor(self, query)
+
+    async def insert_one(self, document: Dict[str, Any]):
+        with get_session() as session:
+            record = self.model(**document)
+            session.add(record)
+            session.commit()
+
+    async def update_one(self, query: Dict[str, Any], update: Dict[str, Dict[str, Any]]):
+        with get_session() as session:
+            statement = self._apply_query(select(self.model), query)
+            record = session.exec(statement).first()
+            if record:
+                self._apply_update(record, update)
+                session.add(record)
+                session.commit()
+
+    async def update_many(self, query: Dict[str, Any], update: Dict[str, Dict[str, Any]]):
+        with get_session() as session:
+            statement = self._apply_query(select(self.model), query)
+            records = session.exec(statement).all()
+            for record in records:
+                self._apply_update(record, update)
+                session.add(record)
+            session.commit()
+
+    async def delete_one(self, query: Dict[str, Any]):
+        with get_session() as session:
+            statement = self._apply_query(select(self.model), query)
+            record = session.exec(statement).first()
+            if not record:
+                return DeleteResult(0)
+            session.delete(record)
+            session.commit()
+            return DeleteResult(1)
+
+    async def delete_many(self, query: Dict[str, Any]):
+        with get_session() as session:
+            statement = self._apply_query(select(self.model), query)
+            records = session.exec(statement).all()
+            for record in records:
+                session.delete(record)
+            session.commit()
+            return DeleteResult(len(records))
+
+    async def count_documents(self, query: Optional[Dict[str, Any]] = None):
+        with get_session() as session:
+            statement = self._apply_query(select(func.count()).select_from(self.model), query or {})
+            return session.exec(statement).one()
+
+
+class DeleteResult:
+    def __init__(self, deleted_count: int):
+        self.deleted_count = deleted_count
+
+
+class SQLiteDatabase:
+    def __init__(self):
+        self.settings = SQLiteCollection(SettingsDB)
+        self.employees = SQLiteCollection(EmployeeDB)
+        self.menu_items = SQLiteCollection(MenuItemDB)
+        self.orders = SQLiteCollection(OrderDB)
+        self.inventory_history = SQLiteCollection(InventoryHistoryDB)
+        self.export_history = SQLiteCollection(ExportHistoryDB)
+
+
+db = SQLiteDatabase()

@@ -7,16 +7,27 @@ auto-blacklist logic.
 import os
 import pytest
 import requests
+import sqlite3
+from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from motor.motor_asyncio import AsyncIOMotorClient
-import asyncio
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://workplace-cafe.preview.emergentagent.com").rstrip("/")
 API = f"{BASE_URL}/api"
 
 # Direct DB access is needed to age the balance_exceeded_since field for auto-blacklist test
-MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
-DB_NAME = os.environ.get("DB_NAME", "test_database")
+DATABASE_PATH = Path(os.environ.get(
+    "JOEROOM_DATABASE_PATH",
+    Path(__file__).resolve().parent.parent / "database" / "JoeRoom.db"
+))
+
+
+def update_employee_in_database(employee_id, values):
+    assignments = ", ".join(f"{field} = ?" for field in values)
+    with sqlite3.connect(DATABASE_PATH) as connection:
+        connection.execute(
+            f"UPDATE employees SET {assignments} WHERE id = ?",
+            [*values.values(), employee_id],
+        )
 
 
 @pytest.fixture(scope="session")
@@ -300,21 +311,14 @@ class TestWarningAndBlacklist:
         assert r.json()["show_warning"] is False
 
     def test_warning_status_true_when_balance_over_threshold_and_days_exceeded(self, session, employees_by_name):
-        """Age balance_exceeded_since to > warning_days_threshold via direct DB update."""
+        """Age balance_exceeded_since to > warning_days_threshold via direct SQLite update."""
         emp = employees_by_name.get("Michael") or list(employees_by_name.values())[0]
-
-        async def _run():
-            client = AsyncIOMotorClient(MONGO_URL)
-            db = client[DB_NAME]
-            # Set balance > 40 and balance_exceeded_since to 20 days ago
-            past = (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()
-            await db.employees.update_one(
-                {"id": emp["id"]},
-                {"$set": {"balance": 60.0, "balance_exceeded_since": past, "blacklisted": False}}
-            )
-            client.close()
-
-        asyncio.get_event_loop().run_until_complete(_run())
+        # Set balance > 40 and balance_exceeded_since to 20 days ago
+        past = (datetime.now(timezone.utc) - timedelta(days=20)).isoformat()
+        update_employee_in_database(
+            emp["id"],
+            {"balance": 60.0, "balance_exceeded_since": past, "blacklisted": False},
+        )
 
         r = session.get(f"{API}/employees/{emp['id']}/warning-status")
         assert r.status_code == 200
@@ -338,24 +342,23 @@ class TestWarningAndBlacklist:
         session.post(f"{API}/employees/{emp['id']}/remove-blacklist")
 
     def test_auto_blacklist_when_balance_over_and_days_exceeded(self, session):
-        """Directly age balance_exceeded_since in DB, then trigger check via PUT balance."""
+        """Directly age balance_exceeded_since in SQLite, then trigger check via PUT balance."""
         # Use TEST_B
         emps = session.get(f"{API}/employees").json()
         emp = next((e for e in emps if e["service_number"] == "TEST_B"), None)
         assert emp is not None
 
-        # Set balance > 100 and balance_exceeded_since to 35 days ago via direct DB
-        async def _age():
-            client = AsyncIOMotorClient(MONGO_URL)
-            db = client[DB_NAME]
-            past = (datetime.now(timezone.utc) - timedelta(days=35)).isoformat()
-            await db.employees.update_one(
-                {"id": emp["id"]},
-                {"$set": {"balance": 120.0, "balance_exceeded_since": past, "blacklisted": False, "committee_blacklisted": False}}
-            )
-            client.close()
-
-        asyncio.get_event_loop().run_until_complete(_age())
+        # Set balance > 100 and balance_exceeded_since to 35 days ago via direct SQLite update
+        past = (datetime.now(timezone.utc) - timedelta(days=35)).isoformat()
+        update_employee_in_database(
+            emp["id"],
+            {
+                "balance": 120.0,
+                "balance_exceeded_since": past,
+                "blacklisted": False,
+                "committee_blacklisted": False,
+            },
+        )
 
         # Trigger check_and_update_blacklist by PUT balance (same value)
         r = session.put(f"{API}/employees/{emp['id']}", json={"balance": 120.0})
