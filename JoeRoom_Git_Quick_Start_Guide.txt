@@ -1,0 +1,150 @@
+JoeRoom Git – 5 Minute Guide
+
+What is Git?
+
+Think of Git as a save game system for the JoeRoom project.
+
+Every time you finish a feature or fix a bug, you create a checkpoint
+(called a commit). If something breaks later, you can go back to any
+previous checkpoint.
+
+------------------------------------------------------------------------
+
+Daily Workflow
+
+1. Open the project folder
+
+Open PowerShell or Command Prompt in the JoeRoom folder.
+
+------------------------------------------------------------------------
+
+2. Download the latest changes
+
+    git pull
+
+Do this before you start working.
+
+------------------------------------------------------------------------
+
+3. Make your changes
+
+Edit the code, test the application, and make sure everything works.
+
+------------------------------------------------------------------------
+
+4. Check what changed
+
+    git status
+
+Git will show which files have changed.
+
+------------------------------------------------------------------------
+
+5. Save your changes
+
+    git add .
+
+The . means “everything that changed.”
+
+------------------------------------------------------------------------
+
+6. Create a checkpoint
+
+    git commit -m "Describe what you changed"
+
+Examples:
+
+    git commit -m "Added billing export"
+    git commit -m "Fixed employee login"
+    git commit -m "Updated inventory report"
+
+Write a short, clear description.
+
+------------------------------------------------------------------------
+
+7. Upload your work
+
+    git push
+
+Now everyone else can download your changes.
+
+------------------------------------------------------------------------
+
+Daily Routine
+
+    git pull
+    git status
+    git add .
+    git commit -m "Describe what you changed"
+    git push
+
+That’s all most committee members will ever need.
+
+------------------------------------------------------------------------
+
+If Something Goes Wrong
+
+See what’s changed:
+
+    git status
+
+View previous checkpoints:
+
+    git log --oneline
+
+Restore one file:
+
+    git restore filename
+
+Restore all uncommitted changes (WARNING: deletes unsaved work):
+
+    git restore .
+
+------------------------------------------------------------------------
+
+Rules for the Committee
+
+✓ Always run git pull before starting work.
+
+✓ Test your changes before committing.
+
+✓ Commit often.
+
+✓ Write meaningful commit messages.
+
+✓ Push your changes when you’re finished.
+
+✗ Don’t edit the same files as someone else without talking to them.
+
+✗ Don’t commit passwords or .env files.
+
+✗ Never use git push --force unless everyone understands why.
+
+------------------------------------------------------------------------
+
+Examples
+
+Morning:
+
+    git pull
+
+Finish a feature:
+
+    git add .
+    git commit -m "Added new menu items"
+    git push
+
+Bug fix:
+
+    git add .
+    git commit -m "Fixed billing export totals"
+    git push
+
+------------------------------------------------------------------------
+
+If you remember only one workflow, remember this:
+
+    git pull
+    git add .
+    git commit -m "Describe what you changed"
+    git push
