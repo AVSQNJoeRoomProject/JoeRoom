@@ -4,6 +4,8 @@ import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { Search, Settings, AlertTriangle, Users } from "lucide-react";
 import { useSession } from "../contexts/SessionContext";
+import AppHeader from "../components/layout/AppHeader";
+import PageContainer from "../components/layout/PageContainer";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -119,40 +121,39 @@ const EmployeeSelect = () => {
   );
 
   return (
-    <div className="min-h-screen bg-slate-100">
-      <div className="mx-auto flex min-h-screen max-w-screen-2xl flex-col px-6 py-6 lg:px-10">
+    <>
+      <PageContainer>
         {/* Header */}
 
-        <header className="mb-8 flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.3em] text-emerald-600">
-              JoeRoom
-            </p>
-
-            <h1
-              className="mt-2 text-5xl font-bold text-slate-900"
-              style={{ fontFamily: "Outfit" }}
+        <AppHeader
+          title="Employee Selection"
+          actions={
+            <button
+              data-testid="committee-login-btn"
+              onClick={() => navigate("/committee-login")}
+              className="flex h-12 items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 font-medium text-slate-700 transition hover:bg-slate-50 active:scale-95"
             >
-              Welcome!
-            </h1>
+              <Settings size={18} />
+              Committee
+            </button>
+          }
+        />
 
-            <p
-              className="mt-2 text-xl text-slate-500"
-              style={{ fontFamily: "DM Sans" }}
-            >
-              Who are you ordering as today?
-            </p>
-          </div>
-
-          <button
-            data-testid="committee-login-btn"
-            onClick={() => navigate("/committee-login")}
-            className="flex h-12 items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 font-medium text-slate-700 transition hover:bg-slate-50 active:scale-95"
+        <div className="mb-8">
+          <h1
+            className="text-5xl font-bold text-slate-900"
+            style={{ fontFamily: "Outfit" }}
           >
-            <Settings size={18} />
-            Committee
-          </button>
-        </header>
+            Welcome!
+          </h1>
+
+          <p
+            className="mt-2 text-xl text-slate-500"
+            style={{ fontFamily: "DM Sans" }}
+          >
+            Who are you ordering as today?
+          </p>
+        </div>
 
         {/* Search */}
 
@@ -195,7 +196,7 @@ const EmployeeSelect = () => {
         <div
           className="grid gap-5 pb-8"
           style={{
-            gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))",
+            gridTemplateColumns: "repeat(auto-fit,minmax(270px,1fr))",
           }}
         >
           {loading ? (
@@ -216,7 +217,7 @@ const EmployeeSelect = () => {
             ))
           )}
         </div>
-      </div>
+      </PageContainer>
 
       {/* Blacklisted Modal */}
       {blacklistedEmployee && (
@@ -309,7 +310,7 @@ const EmployeeSelect = () => {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 };
 

@@ -444,6 +444,43 @@ async def get_employee_warning_status(employee_id: str):
 # MENU ITEMS
 # =====================
 
+@api_router.get("/reports/sales/popular-items")
+async def get_popular_items(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 20,
+):
+    """Return the most popular items ranked by quantity sold."""
+    query = {}
+    if start_date and end_date:
+        query["order_date"] = {"$gte": start_date, "$lte": end_date}
+
+    orders = await db.orders.find(query, {"_id": 0}).to_list(10000)
+
+    item_stats = {}
+    for order in orders:
+        for item in order["items"]:
+            key = item["menu_item_id"]
+            if key not in item_stats:
+                item_stats[key] = {
+                    "item_name": item["menu_item_name"],
+                    "total_quantity": 0,
+                    "total_revenue": 0.0,
+                    "order_count": 0
+                }
+
+            item_stats[key]["total_quantity"] += item["quantity"]
+            item_stats[key]["total_revenue"] += item["price_at_time"] * item["quantity"]
+            item_stats[key]["order_count"] += 1
+
+    ranked = sorted(
+        item_stats.values(),
+        key=lambda x: x["total_quantity"],
+        reverse=True
+    )
+
+    return ranked[:limit]
+
 @api_router.get("/menu-items", response_model=List[MenuItem])
 async def get_menu_items(active_only: bool = False, category: Optional[str] = None):
     query = {}
@@ -454,6 +491,54 @@ async def get_menu_items(active_only: bool = False, category: Optional[str] = No
     
     menu_items = await db.menu_items.find(query, {"_id": 0}).sort("name", 1).to_list(1000)
     return menu_items
+
+@api_router.get("/menu-items/popular", response_model=List[MenuItem])
+async def get_popular_menu_items():
+    """Return the 6 most popular menu items since the last billing export."""
+
+    settings = await db.settings.find_one({}, {"_id": 0})
+
+    query = {}
+
+    if settings and settings.get("last_billing_export_date"):
+        query["order_date"] = {
+            "$gte": settings["last_billing_export_date"]
+        }
+
+    orders = await db.orders.find(query, {"_id": 0}).to_list(10000)
+
+    item_counts = {}
+
+    for order in orders:
+        for item in order["items"]:
+            item_id = item["menu_item_id"]
+
+            if item_id not in item_counts:
+                item_counts[item_id] = 0
+
+            item_counts[item_id] += item["quantity"]
+
+    ranked_ids = sorted(
+        item_counts,
+        key=item_counts.get,
+        reverse=True
+    )[:6]
+
+    popular_items = []
+
+    for item_id in ranked_ids:
+        menu_item = await db.menu_items.find_one(
+            {
+                "id": item_id,
+                "active": True
+            },
+            {"_id": 0}
+        )
+
+        if menu_item:
+            popular_items.append(menu_item)
+
+    return popular_items
 
 @api_router.get("/menu-items/{item_id}", response_model=MenuItem)
 async def get_menu_item(item_id: str):
@@ -906,33 +991,6 @@ async def get_sales_by_category(start_date: Optional[str] = None, end_date: Opti
             category_sales[category]["total_revenue"] += item["price_at_time"] * item["quantity"]
     
     return list(category_sales.values())
-
-@api_router.get("/reports/sales/popular-items")
-async def get_popular_items(start_date: Optional[str] = None, end_date: Optional[str] = None, limit: int = 20):
-    """Return the most popular items ranked by quantity sold."""
-    query = {}
-    if start_date and end_date:
-        query["order_date"] = {"$gte": start_date, "$lte": end_date}
-
-    orders = await db.orders.find(query, {"_id": 0}).to_list(10000)
-
-    item_stats = {}
-    for order in orders:
-        for item in order["items"]:
-            key = item["menu_item_id"]
-            if key not in item_stats:
-                item_stats[key] = {
-                    "item_name": item["menu_item_name"],
-                    "total_quantity": 0,
-                    "total_revenue": 0.0,
-                    "order_count": 0
-                }
-            item_stats[key]["total_quantity"] += item["quantity"]
-            item_stats[key]["total_revenue"] += item["price_at_time"] * item["quantity"]
-            item_stats[key]["order_count"] += 1
-
-    ranked = sorted(item_stats.values(), key=lambda x: x["total_quantity"], reverse=True)
-    return ranked[:limit]
 
 # =====================
 # BILLING EXPORT

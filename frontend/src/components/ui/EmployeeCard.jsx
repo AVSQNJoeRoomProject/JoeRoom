@@ -67,7 +67,7 @@ const EmployeeCard = ({ employee, onClick }) => {
       <div className="flex h-full flex-col justify-between">
         {/* Top Row */}
         <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2">
             <div className="relative shrink-0">
               <div
                 className={`absolute inset-0 rounded-full bg-gradient-to-br ${getAvatarColor(
@@ -75,39 +75,44 @@ const EmployeeCard = ({ employee, onClick }) => {
                 )} opacity-30 blur-md transition-all duration-300 group-hover:scale-125 group-hover:opacity-60`}
               />
 
-              <div
-                className={`relative flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarColor(
-                  employee.display_name,
-                )} text-lg font-bold text-white ring-2 ring-white transition-all duration-300 group-hover:scale-110`}
-              >
-                {initials}
-              </div>
+              {employee.photo ? (
+                <img
+                  src={employee.photo}
+                  alt={employee.display_name}
+                  className="relative h-12 w-12 rounded-full object-cover ring-2 ring-white transition-all duration-300 group-hover:scale-110"
+                />
+              ) : (
+                <div
+                  className={`relative flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-br ${getAvatarColor(
+                    employee.display_name,
+                  )} text-lg font-bold text-white ring-2 ring-white transition-all duration-300 group-hover:scale-110`}
+                >
+                  {initials}
+                </div>
+              )}
             </div>
 
-            <div className="min-w-0">
-              <h2 className="text-xl font-bold leading-tight text-slate-900 break-words">
-                {employee.display_name}
+            <div className="min-w-0 flex-1">
+              <h2
+                className="truncate text-xl font-bold text-slate-900"
+                style={{ fontFamily: "Outfit" }}
+              >
+                {employee.first_name}
               </h2>
 
-              {employee.blacklisted ? (
-                <span className="mt-1 inline-flex rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-red-700">
+              <p className="truncate text-sm text-slate-500">
+                {employee.last_name}
+              </p>
+
+              {employee.blacklisted && (
+                <span className="mt-2 inline-flex rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold uppercase tracking-wide text-red-700">
                   Suspended
                 </span>
-              ) : (
-                <p className="mt-2 text-sm text-slate-500">
-                  {employee.balance < 0
-                    ? "Prepaid balance available"
-                    : employee.balance === 0
-                      ? "No outstanding balance"
-                      : employee.balance > 100
-                        ? "Payment overdue"
-                        : "Outstanding balance"}
-                </p>
               )}
             </div>
           </div>
 
-          <div className="shrink-0 text-right">
+          <div className="w-24 shrink-0 text-right">
             <span
               className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
                 getBalanceStatus(employee.balance).className
@@ -117,7 +122,7 @@ const EmployeeCard = ({ employee, onClick }) => {
             </span>
 
             <p
-              className={`mt-2 text-2xl font-bold ${getBalanceColor(
+              className={`mt-2 text-xl font-bold ${getBalanceColor(
                 employee.balance,
               )}`}
             >
