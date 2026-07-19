@@ -2,7 +2,7 @@ from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Type
 
-from sqlalchemy import JSON, Column, func
+from sqlalchemy import JSON, Column, func, inspect, text
 from sqlmodel import Field, SQLModel, Session, create_engine, select
 
 # Use the backend folder when running from source,
@@ -60,6 +60,7 @@ class MenuItemDB(SQLModel, table=True):
     id: str = Field(primary_key=True)
     name: str
     category: str
+    price_group: str = ""
     price: float
     current_stock: int
     reorder_level: int
@@ -107,6 +108,27 @@ class ExportHistoryDB(SQLModel, table=True):
 
 def create_db_and_tables():
     SQLModel.metadata.create_all(engine)
+
+    # SQLModel creates missing tables but does not add fields to existing ones.
+    # Keep the existing menu database compatible with the price-group API model.
+    existing_columns = {
+        column["name"] for column in inspect(engine).get_columns("menu_items")
+    }
+    with engine.begin() as connection:
+        if "price_group" not in existing_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE menu_items "
+                    "ADD COLUMN price_group VARCHAR NOT NULL DEFAULT ''"
+                )
+            )
+        connection.execute(
+            text(
+                "UPDATE menu_items "
+                "SET price_group = '$' || printf('%.2f', price) "
+                "WHERE price_group IS NULL OR price_group = ''"
+            )
+        )
 
 
 def get_session():
