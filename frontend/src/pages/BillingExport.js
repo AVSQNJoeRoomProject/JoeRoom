@@ -46,6 +46,7 @@ const BillingExport = () => {
       document.body.appendChild(link);
       link.click();
       link.remove();
+      window.URL.revokeObjectURL(url);
 
       toast.success('Billing export downloaded successfully');
       

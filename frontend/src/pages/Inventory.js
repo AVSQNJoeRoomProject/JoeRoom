@@ -111,6 +111,7 @@ const Inventory = () => {
       document.body.appendChild(link);
       link.click();
       link.remove();
+      window.URL.revokeObjectURL(url);
       toast.success('Shopping list downloaded');
     } catch (error) {
       toast.error(error.response?.status === 404 ? 'No low stock items to export' : 'Export failed');

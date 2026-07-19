@@ -93,7 +93,7 @@ class MenuItem(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
     category: str
-    price_group: str = ""
+    price_group: str
     price: float
     current_stock: int
     reorder_level: int
@@ -118,7 +118,7 @@ class MenuItemUpdate(BaseModel):
 
 class OrderItemInput(BaseModel):
     menu_item_id: str
-    quantity: int
+    quantity: int = Field(gt=0)
 
 class OrderCreate(BaseModel):
     employee_id: str
@@ -297,6 +297,7 @@ async def bulk_import_employees(request: BulkEmployeeImportRequest):
     added = 0
     skipped = 0
     errors = []
+    imported_service_numbers = set()
     for idx, emp in enumerate(request.employees):
         try:
             if not emp.first_name or not emp.last_name:
@@ -306,6 +307,9 @@ async def bulk_import_employees(request: BulkEmployeeImportRequest):
 
             # Check duplicate by service_number if provided
             if emp.service_number:
+                if emp.service_number in imported_service_numbers:
+                    skipped += 1
+                    continue
                 existing = await db.employees.find_one({"service_number": emp.service_number})
                 if existing:
                     skipped += 1
@@ -321,6 +325,8 @@ async def bulk_import_employees(request: BulkEmployeeImportRequest):
                 active=emp.active
             )
             await db.employees.insert_one(employee_obj.model_dump())
+            if emp.service_number:
+                imported_service_numbers.add(emp.service_number)
             added += 1
         except Exception as e:
             errors.append(f"Row {idx + 1}: {str(e)}")
@@ -702,9 +708,6 @@ async def edit_order(order_id: str, edit: OrderEditRequest):
     if order.get("exported"):
         raise HTTPException(status_code=400, detail="Cannot edit an already exported order")
 
-    # Reverse old order effects
-    await reverse_order_effects(order)
-
     # Determine new employee and items
     new_employee_id = edit.employee_id or order["employee_id"]
     new_items_input = edit.items if edit.items is not None else [
@@ -716,6 +719,32 @@ async def edit_order(order_id: str, edit: OrderEditRequest):
     new_employee = await db.employees.find_one({"id": new_employee_id}, {"_id": 0})
     if not new_employee:
         raise HTTPException(status_code=404, detail="New employee not found")
+
+    # Validate the replacement before reversing the saved order. Stock from the
+    # existing order will be restored, so include it in the availability check.
+    restored_quantities = {}
+    for item in order.get("items", []):
+        item_id = item["menu_item_id"]
+        restored_quantities[item_id] = restored_quantities.get(item_id, 0) + item["quantity"]
+
+    requested_quantities = {}
+    for item_input in new_items_input:
+        menu_item = await db.menu_items.find_one({"id": item_input.menu_item_id}, {"_id": 0})
+        if not menu_item:
+            raise HTTPException(status_code=404, detail=f"Menu item {item_input.menu_item_id} not found")
+
+        requested_quantities[item_input.menu_item_id] = (
+            requested_quantities.get(item_input.menu_item_id, 0) + item_input.quantity
+        )
+        available_quantity = (
+            menu_item["current_stock"]
+            + restored_quantities.get(item_input.menu_item_id, 0)
+        )
+        if available_quantity < requested_quantities[item_input.menu_item_id]:
+            raise HTTPException(status_code=400, detail=f"Insufficient stock for {menu_item['name']}")
+
+    # Reverse the saved order only after the replacement is known to be valid.
+    await reverse_order_effects(order)
 
     # Apply new order effects
     new_items = []
@@ -844,6 +873,8 @@ async def export_shopping_list():
     """Export low stock shopping list as Excel."""
     all_items = await db.menu_items.find({"active": True}, {"_id": 0}).sort("category", 1).to_list(1000)
     low_stock = [i for i in all_items if i["current_stock"] < i["reorder_level"]]
+    if not low_stock:
+        raise HTTPException(status_code=404, detail="No low stock items to export")
 
     wb = Workbook()
     ws = wb.active

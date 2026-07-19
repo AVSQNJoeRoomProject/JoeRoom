@@ -38,6 +38,7 @@ def a_menu_item(client):
     payload = {
         "name": "TEST_it5_temp",
         "category": "Misc",
+        "price_group": "$1.50",
         "price": 1.5,
         "current_stock": 500,
         "reorder_level": 5,

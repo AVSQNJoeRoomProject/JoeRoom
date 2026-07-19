@@ -28,7 +28,18 @@ const CATEGORIES = [
   "Drinks (Alcoholic)",
   "Freezer Items",
 ];
-const PRICE_GROUPS = ["$1.00", "$1.50", "$2.00", "$2.50", "$3.00", "$5.00"];
+const PRICE_GROUPS = [
+  "$0.50",
+  "$1.00",
+  "$1.50",
+  "$2.00",
+  "$2.50",
+  "$3.00",
+  "$3.50",
+  "$4.00",
+  "$4.50",
+  "$5.00",
+];
 
 const OrderingScreen = () => {
   const {

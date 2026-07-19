@@ -48,7 +48,7 @@ git clone https://github.com/AVSQNJoeRoomProject/JoeRoom.git
 ``` bash
 cd backend
 venv\Scripts\activate
-uvicorn server:app --reload --host 0.0.0.0 --port 8001
+uvicorn server:app --reload --host 0.0.0.0 --port 8000
 ```
 
 ### Start the frontend

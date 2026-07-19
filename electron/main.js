@@ -4,6 +4,8 @@ const path = require("path");
 const http = require("http");
 
 let backendProcess;
+let backendStartTimer;
+let isQuitting = false;
 
 function getBackendPath() {
   if (app.isPackaged) {
@@ -33,7 +35,7 @@ function startBackend() {
 
     backendProcess = spawn(
       pythonExe,
-      ["-m", "uvicorn", "server:app", "--reload"],
+      ["-m", "uvicorn", "server:app"],
       {
         cwd: path.join(__dirname, "..", "backend"),
         windowsHide: true,
@@ -41,20 +43,39 @@ function startBackend() {
       },
     );
   }
+
+  backendProcess.once("error", (error) => {
+    console.error("Failed to start the backend:", error);
+    app.quit();
+  });
 }
 
 function waitForBackend(callback) {
   const tryConnect = () => {
+    if (isQuitting) return;
+
     http
-      .get("http://127.0.0.1:8000/docs", () => {
-        callback();
+      .get("http://127.0.0.1:8000/docs", (response) => {
+        response.resume();
+        if (!isQuitting) callback();
       })
       .on("error", () => {
-        setTimeout(tryConnect, 500);
+        if (!isQuitting) {
+          backendStartTimer = setTimeout(tryConnect, 500);
+        }
       });
   };
 
   tryConnect();
+}
+
+function stopBackend() {
+  isQuitting = true;
+  clearTimeout(backendStartTimer);
+
+  if (backendProcess && !backendProcess.killed) {
+    backendProcess.kill();
+  }
 }
 
 async function createWindow() {
@@ -82,11 +103,11 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => {
-  if (backendProcess) {
-    backendProcess.kill();
-  }
+  stopBackend();
 
   if (process.platform !== "darwin") {
     app.quit();
   }
 });
+
+app.on("before-quit", stopBackend);
