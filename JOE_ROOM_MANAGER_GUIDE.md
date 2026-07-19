@@ -44,6 +44,7 @@ View key statistics:
 
 #### Employee Management
 - Add/edit/delete employees
+- Import employee names directly from a Joe Bill Manager `.xlsx` or `.xlsm` workbook; military ranks and civilian names are preserved exactly
 - View balances
 - Remove blacklist status (when payment received)
 - Activate/deactivate employees
@@ -54,11 +55,12 @@ View key statistics:
 - View shopping list (items needing restock)
 - Track inventory history
 
-#### Billing Export
-- Generate Excel workbook for any date range
-- Exports orders grouped by employee and price
-- Automatically marks orders as exported
-- Downloads as "Billing Export.xlsx"
+#### Billing Cycles
+- Freeze every waiting order into a Joe Cabinet tick-transfer workbook
+- The frozen transfer is kept permanently and can be downloaded again at any time
+- Continue accepting purchases while the committee completes the Master workbook; those purchases belong to the next cycle
+- Upload the completed Master workbook and preview the `Print BILLS` `TOTAL` values before applying them
+- The final app balance is the official Master total plus purchases made after the cycle was frozen; a negative total remains a credit
 
 #### Reports
 - **Sales Reports**: View by employee, by item, or by category
@@ -96,13 +98,12 @@ View key statistics:
 7. Freezer Items
 
 ## Fortnightly Workflow
-1. Committee logs in
-2. Go to "Billing Export"
-3. Select date range (usually last 14 days)
-4. Generate export
-5. Download Excel file
-6. Transfer data to master billing workbook
-7. Orders are marked as exported
+1. Committee logs in and opens **Billing Cycles**.
+2. Freeze all waiting orders and download the tick-transfer workbook. It lists every active employee alphabetically, including people with zero ticks.
+3. Copy the `$0.50`–`$4.50` tick columns as one block into the matching tick columns in the current Joe Bill Manager cycle sheet, run **Print Bill Cycle**, then email the single generated bills spreadsheet as usual.
+4. Save the completed Master workbook and upload it back to JoeRoom.
+5. Check the name/total preview. Unknown, duplicate, or missing names block the import.
+6. Apply the final totals. JoeRoom keeps later purchases in the next cycle and retains both frozen and final workbook snapshots.
 
 ## Touch-Friendly Design
 - Large buttons (minimum 56px height)

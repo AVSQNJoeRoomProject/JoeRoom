@@ -88,7 +88,7 @@ const CommitteeDashboard = () => {
   }
 
   return (
-    <div className="h-screen overflow-y-auto bg-slate-50 p-5 md:p-8">
+    <div className="h-dvh overflow-y-auto bg-slate-50 p-5 md:p-8">
       <div className="max-w-7xl mx-auto">
         {/* Header */}
         <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -122,14 +122,14 @@ const CommitteeDashboard = () => {
             icon={ShoppingBag}
             title="Orders Waiting"
             value={stats.orders_waiting}
-            subtitle="For billing export"
+            subtitle="For the next billing cycle"
             color="emerald"
           />
           <StatCard
             icon={FileSpreadsheet}
             title="Total Sales"
             value={`$${stats.total_sales}`}
-            subtitle="Since last export"
+            subtitle="Waiting to be frozen"
             color="emerald"
           />
           <StatCard
@@ -181,7 +181,7 @@ const CommitteeDashboard = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
             <ActionButton
               icon={FileSpreadsheet}
-              title="Billing Export"
+              title="Billing Cycles"
               testId="billing-export-btn"
               onClick={() => navigate("/billing-export")}
               color="emerald"
@@ -230,9 +230,9 @@ const CommitteeDashboard = () => {
             />
             <ActionButton
               icon={Calendar}
-              title="Export History"
+              title="Cycle History"
               testId="export-history-btn"
-              onClick={() => navigate("/export-history")}
+              onClick={() => navigate("/billing-export")}
               color="slate"
             />
             <ActionButton

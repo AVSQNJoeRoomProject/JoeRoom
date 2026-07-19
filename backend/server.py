@@ -1,16 +1,19 @@
 from database import create_db_and_tables, db
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter, File, HTTPException, UploadFile
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
 import logging
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import uuid
 from datetime import datetime, timezone, timedelta
+from decimal import Decimal, InvalidOperation
 from openpyxl import Workbook
-from openpyxl.styles import Font, Alignment
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl import load_workbook
 import io
 from fastapi.responses import StreamingResponse
 
@@ -169,10 +172,121 @@ class ExportHistory(BaseModel):
     end_date: str
     total_orders: int
     total_amount: float
+    cycle_name: Optional[str] = None
 
 class BillingExportRequest(BaseModel):
     start_date: str
     end_date: str
+    cycle_name: Optional[str] = Field(default=None, max_length=100)
+
+class BillingCycleFreezeRequest(BaseModel):
+    cycle_name: Optional[str] = Field(default=None, max_length=100)
+
+
+def _normalise_name(value: Any) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def _find_print_bills_columns(sheet) -> Tuple[int, int, int]:
+    """Locate the actual data header, not a decorative grouping header."""
+    candidates = []
+    for row_number, row in enumerate(
+        sheet.iter_rows(min_row=1, max_row=min(sheet.max_row, 80), values_only=True),
+        start=1,
+    ):
+        headers = [_normalise_name(value) for value in row]
+        name_column = next(
+            (index for index, header in enumerate(headers)
+             if header in {"name", "employee", "employee name", "full name"}),
+            None,
+        )
+        total_column = next(
+            (index for index, header in enumerate(headers) if header == "total"),
+            None,
+        )
+        if name_column is None or total_column is None:
+            continue
+
+        # Joe Bill Manager has a display row above its true column labels. The
+        # true row also contains Status and the bill-detail column headings.
+        score = 0
+        if "status" in headers:
+            score += 3
+        if "past b/c" in headers or "balance carried" in headers:
+            score += 2
+        if "sub total" in headers:
+            score += 1
+        candidates.append((score, row_number, name_column, total_column))
+
+    if not candidates:
+        raise HTTPException(
+            status_code=422,
+            detail="Could not find both a Name column and the TOTAL column on Print BILLS.",
+        )
+    _, row_number, name_column, total_column = max(candidates)
+    return row_number, name_column, total_column
+
+
+def _employee_name_parts(display_name: str) -> Tuple[str, str]:
+    """Keep the Master display name intact while providing JoeRoom name fields."""
+    comma_parts = [part.strip() for part in display_name.split(",") if part.strip()]
+    if len(comma_parts) >= 2:
+        return comma_parts[1].split()[0], comma_parts[0]
+    word_parts = display_name.split()
+    if len(word_parts) == 1:
+        return word_parts[0], word_parts[0]
+    return word_parts[0], " ".join(word_parts[1:])
+
+
+def _first_name_key(display_name: str) -> str:
+    first_name, _ = _employee_name_parts(display_name)
+    return _normalise_name(first_name)
+
+
+def _read_master_employee_names(contents: bytes, filename: str) -> Tuple[str, List[str], List[str]]:
+    """Read roster names from the Master workbook's Print BILLS data table."""
+    if not filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=422, detail="Upload the Master workbook as an .xlsx or .xlsm file.")
+    try:
+        workbook = load_workbook(io.BytesIO(contents), read_only=True, data_only=True)
+    except Exception as error:
+        raise HTTPException(status_code=422, detail="The uploaded file is not a readable Excel workbook.") from error
+
+    sheet = next(
+        (candidate for candidate in workbook.worksheets if _normalise_name(candidate.title) == "print bills"),
+        None,
+    )
+    if not sheet:
+        workbook.close()
+        raise HTTPException(status_code=422, detail="The workbook must include a sheet named 'Print BILLS'.")
+
+    header_row, name_column, _ = _find_print_bills_columns(sheet)
+    names = []
+    duplicates = []
+    seen = set()
+    empty_rows = 0
+    for row in sheet.iter_rows(min_row=header_row + 1, values_only=True):
+        name_value = row[name_column] if name_column < len(row) else None
+        if name_value in (None, ""):
+            empty_rows += 1
+            if names and empty_rows >= 4:
+                break
+            continue
+        empty_rows = 0
+        display_name = " ".join(str(name_value).split())
+        normalised = _normalise_name(display_name)
+        if normalised in {"name", "total", "-"}:
+            continue
+        if normalised in seen:
+            duplicates.append(display_name)
+            continue
+        seen.add(normalised)
+        names.append(display_name)
+
+    workbook.close()
+    if not names:
+        raise HTTPException(status_code=422, detail="Print BILLS did not contain any employee names.")
+    return sheet.title, names, sorted(set(duplicates))
 
 # =====================
 # SETUP & SETTINGS
@@ -337,6 +451,74 @@ async def bulk_import_employees(request: BulkEmployeeImportRequest):
         "skipped": skipped,
         "errors": errors,
         "message": f"Imported {added} employees, skipped {skipped}"
+    }
+
+
+@api_router.post("/employees/import-master-preview")
+async def preview_master_employee_import(file: UploadFile = File(...)):
+    """Preview names from the supplied Joe Bill Manager workbook before adding them."""
+    filename = file.filename or "Joe Bill Manager.xlsm"
+    contents = await file.read()
+    source_sheet, names, workbook_duplicates = _read_master_employee_names(contents, filename)
+    existing_employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
+    existing_names = {_normalise_name(employee["display_name"]) for employee in existing_employees}
+
+    employees = []
+    for display_name in names:
+        first_name, last_name = _employee_name_parts(display_name)
+        employees.append({
+            "service_number": "",
+            "first_name": first_name,
+            "last_name": last_name,
+            "display_name": display_name,
+            "status": "already_exists" if _normalise_name(display_name) in existing_names else "new",
+        })
+
+    return {
+        "source_filename": filename,
+        "source_sheet": source_sheet,
+        "employees": employees,
+        "new_count": sum(employee["status"] == "new" for employee in employees),
+        "already_exists_count": sum(employee["status"] == "already_exists" for employee in employees),
+        "duplicate_names": workbook_duplicates,
+    }
+
+
+@api_router.post("/employees/import-master")
+async def import_master_employees(file: UploadFile = File(...)):
+    """Import unique Master workbook names with blank service numbers and zero balances."""
+    filename = file.filename or "Joe Bill Manager.xlsm"
+    contents = await file.read()
+    _, names, workbook_duplicates = _read_master_employee_names(contents, filename)
+    existing_employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
+    existing_names = {_normalise_name(employee["display_name"]) for employee in existing_employees}
+
+    added = 0
+    skipped = 0
+    errors = [f"Duplicate in workbook: {name}" for name in workbook_duplicates]
+    for display_name in names:
+        normalised = _normalise_name(display_name)
+        if normalised in existing_names:
+            skipped += 1
+            continue
+        first_name, last_name = _employee_name_parts(display_name)
+        employee = Employee(
+            service_number="",
+            first_name=first_name,
+            last_name=last_name,
+            display_name=display_name,
+            balance=0.0,
+            active=True,
+        )
+        await db.employees.insert_one(employee.model_dump())
+        existing_names.add(normalised)
+        added += 1
+
+    return {
+        "added": added,
+        "skipped": skipped + len(workbook_duplicates),
+        "errors": errors,
+        "message": f"Imported {added} employees from Print BILLS, skipped {skipped + len(workbook_duplicates)}",
     }
 
 @api_router.put("/employees/{employee_id}", response_model=Employee)
@@ -679,7 +861,9 @@ async def reverse_order_effects(order: dict):
     # Reduce employee balance
     employee = await db.employees.find_one({"id": order["employee_id"]}, {"_id": 0})
     if employee:
-        new_balance = max(0.0, employee.get("balance", 0.0) - order.get("total_amount", 0.0))
+        # Balances can now legitimately be negative when the Master workbook
+        # returns a credit/surplus. Reversing a later order must preserve it.
+        new_balance = employee.get("balance", 0.0) - order.get("total_amount", 0.0)
         await db.employees.update_one(
             {"id": order["employee_id"]},
             {"$set": {"balance": new_balance}}
@@ -1026,123 +1210,602 @@ async def get_sales_by_category(start_date: Optional[str] = None, end_date: Opti
     return list(category_sales.values())
 
 # =====================
-# BILLING EXPORT
+# BILLING CYCLES
 # =====================
+
+TICK_PRICES = tuple(Decimal(value) for value in (
+    "0.50", "1.00", "1.50", "2.00", "2.50", "3.00", "3.50", "4.00", "4.50"
+))
+TICK_HEADERS = [f"${price:.2f}" for price in TICK_PRICES]
+
+
+def _parse_iso_datetime(value: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=422, detail=f"Invalid billing date: {value}") from error
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def _to_money(value: Any) -> Decimal:
+    try:
+        return Decimal(str(value)).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError, TypeError) as error:
+        raise ValueError(f"{value!r} is not a valid money value") from error
+
+
+def _parse_total_cell(value: Any) -> Decimal:
+    if isinstance(value, bool) or value is None:
+        raise ValueError("TOTAL is blank or not numeric")
+    if isinstance(value, (int, float, Decimal)):
+        return _to_money(value)
+
+    text_value = str(value).strip()
+    if not text_value:
+        raise ValueError("TOTAL is blank or not numeric")
+    negative = text_value.startswith("(") and text_value.endswith(")")
+    cleaned = text_value.replace("$", "").replace(",", "").replace(" ", "")
+    if negative:
+        cleaned = f"-{cleaned[1:-1]}"
+    return _to_money(cleaned)
+
+
+def _safe_cycle_filename(start_date: str, end_date: str) -> str:
+    return f"Joe Cabinet Tick Transfer - {start_date} to {end_date}.xlsx"
+
+
+def _serialize_cycle(cycle: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a cycle record without the binary snapshots stored in SQLite."""
+    return {
+        "id": cycle["id"],
+        "cycle_name": cycle["cycle_name"],
+        "start_date": cycle["start_date"],
+        "end_date": cycle["end_date"],
+        "frozen_at": cycle["frozen_at"],
+        "status": cycle["status"],
+        "total_orders": cycle["total_orders"],
+        "total_amount": cycle["total_amount"],
+        "employee_count": len(cycle.get("employee_snapshot", [])),
+        "transfer_filename": cycle["transfer_filename"],
+        "final_bills_filename": cycle.get("final_bills_filename"),
+        "reconciled_at": cycle.get("reconciled_at"),
+        "final_total_count": len(cycle.get("final_totals", [])),
+    }
+
+
+async def _frozen_cycle() -> Optional[Dict[str, Any]]:
+    cycles = await db.billing_cycles.find({"status": "frozen"}, {"_id": 0}).to_list(10)
+    if not cycles:
+        return None
+    return max(cycles, key=lambda cycle: _parse_iso_datetime(cycle["frozen_at"]))
+
+
+async def _build_tick_transfer_data(orders: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
+    """Build a full, alphabetised Joe Cabinet tick block and immutable order audit."""
+    employee_billing: Dict[str, Dict[str, Any]] = {}
+    order_snapshot: List[Dict[str, Any]] = []
+    missing_employees: List[str] = []
+    unsupported_items: List[str] = []
+
+    def add_employee_row(employee: Dict[str, Any]) -> Dict[str, Any]:
+        """Add a zero-tick row once so it aligns with Joe Bill Manager's name list."""
+        employee_id = employee["id"]
+        if employee_id not in employee_billing:
+            employee_billing[employee_id] = {
+                "employee_id": employee_id,
+                "service_number": employee.get("service_number", ""),
+                "employee_name": employee["display_name"],
+                "order_total": Decimal("0.00"),
+                "ticks": {price: 0 for price in TICK_PRICES},
+            }
+        return employee_billing[employee_id]
+
+    # Include every active person, even if they have no purchase this cycle.
+    # Joe Bill Manager uses an alphabetical, one-row-per-person tick table, so
+    # this makes columns $0.50–$4.50 safe to copy and paste as a single block.
+    employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
+    employees_by_id = {employee["id"]: employee for employee in employees}
+    for employee in employees:
+        if employee.get("active", True):
+            add_employee_row(employee)
+
+    for order in orders:
+        employee_id = order["employee_id"]
+        employee = employees_by_id.get(employee_id)
+        if not employee:
+            missing_employees.append(order.get("employee_name", employee_id))
+            continue
+
+        # An inactive person with a waiting order still needs their purchase
+        # transferred and reconciled; otherwise zero-tick inactive people are
+        # intentionally omitted from the paste-ready block.
+        billing_row = add_employee_row(employee)
+        billing_row["order_total"] += _to_money(order.get("total_amount", 0))
+        for item in order.get("items", []):
+            price = _to_money(item.get("price_at_time"))
+            quantity = item.get("quantity", 0)
+            tick_price = price
+            tick_quantity = quantity
+            if price == Decimal("5.00"):
+                tick_price = Decimal("2.50")
+                tick_quantity = quantity * 2
+            elif price not in TICK_PRICES:
+                unsupported_items.append(
+                    f"{item.get('menu_item_name', 'Unnamed item')} (${price:.2f})"
+                )
+                continue
+
+            billing_row["ticks"][tick_price] += tick_quantity
+            order_snapshot.append({
+                "order_date": order["order_date"],
+                "service_number": billing_row["service_number"],
+                "employee_name": billing_row["employee_name"],
+                "item_name": item.get("menu_item_name", ""),
+                "unit_price": float(price),
+                "quantity": quantity,
+                "tick_price": float(tick_price),
+                "tick_quantity": tick_quantity,
+                "line_total": float(price * quantity),
+            })
+
+    if missing_employees:
+        names = ", ".join(sorted(set(missing_employees)))
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot freeze this cycle because these ordered employees no longer exist: {names}.",
+        )
+    if unsupported_items:
+        items = ", ".join(sorted(set(unsupported_items)))
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Tick-transfer exports support $0.50 to $5.00 items; every $5.00 item "
+                f"is represented as two $2.50 ticks. Update these items before freezing: {items}."
+            ),
+        )
+
+    duplicate_names = {}
+    for billing_row in employee_billing.values():
+        duplicate_names.setdefault(_normalise_name(billing_row["employee_name"]), []).append(
+            billing_row["employee_name"]
+        )
+    clashes = [names[0] for names in duplicate_names.values() if len(names) > 1]
+    if clashes:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Cannot freeze a cycle with duplicate employee names because Print BILLS imports "
+                f"by name. Rename these employees first: {', '.join(sorted(clashes))}."
+            ),
+        )
+
+    return employee_billing, order_snapshot
+
+
+def _create_tick_transfer_workbook(
+    employee_billing: Dict[str, Dict[str, Any]],
+    order_snapshot: List[Dict[str, Any]],
+    cycle_name: str,
+    start_date: str,
+    end_date: str,
+) -> bytes:
+    """Create a paste-ready tick sheet without modifying the Master workbook."""
+    workbook = Workbook()
+    ticks_sheet = workbook.active
+    ticks_sheet.title = "Tick Transfer"
+    ticks_sheet.freeze_panes = "A2"
+    ticks_sheet.sheet_view.showGridLines = False
+
+    headers = ["Service Number", "Employee Name"] + TICK_HEADERS
+    ticks_sheet.append(headers)
+    for cell in ticks_sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.alignment = Alignment(horizontal="center")
+        cell.fill = PatternFill("solid", fgColor="0F766E")
+    ticks_sheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(employee_billing) + 1}"
+
+    for billing_row in sorted(employee_billing.values(), key=lambda row: _normalise_name(row["employee_name"])):
+        ticks_sheet.append([
+            billing_row["service_number"],
+            billing_row["employee_name"],
+            *[billing_row["ticks"][price] for price in TICK_PRICES],
+        ])
+
+    ticks_sheet.column_dimensions["A"].width = 18
+    ticks_sheet.column_dimensions["B"].width = 28
+    for column in range(3, len(headers) + 1):
+        ticks_sheet.column_dimensions[get_column_letter(column)].width = 11
+        for row in range(2, len(employee_billing) + 2):
+            ticks_sheet.cell(row=row, column=column).alignment = Alignment(horizontal="center")
+
+    audit_sheet = workbook.create_sheet("Cycle Snapshot")
+    audit_sheet.sheet_view.showGridLines = False
+    audit_sheet.append(["Frozen Joe Cabinet Billing Cycle"])
+    audit_sheet["A1"].font = Font(bold=True, size=14, color="FFFFFF")
+    audit_sheet["A1"].fill = PatternFill("solid", fgColor="0F766E")
+    audit_sheet.merge_cells("A1:I1")
+    audit_sheet.append(["Cycle", cycle_name])
+    audit_sheet.append(["Orders included", len(order_snapshot)])
+    audit_sheet.append(["Period", f"{start_date} to {end_date}"])
+    audit_sheet.append([])
+    audit_headers = [
+        "Order Date", "Service Number", "Employee Name", "Item", "Unit Price",
+        "Quantity", "Tick Price", "Tick Quantity", "Line Total",
+    ]
+    audit_sheet.append(audit_headers)
+    for cell in audit_sheet[6]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="334155")
+        cell.alignment = Alignment(horizontal="center")
+    for row in order_snapshot:
+        audit_sheet.append([
+            row["order_date"], row["service_number"], row["employee_name"], row["item_name"],
+            row["unit_price"], row["quantity"], row["tick_price"], row["tick_quantity"], row["line_total"],
+        ])
+    audit_sheet.freeze_panes = "A7"
+    audit_sheet.auto_filter.ref = f"A6:I{len(order_snapshot) + 6}"
+    for column, width in {"A": 27, "B": 18, "C": 28, "D": 28, "E": 13, "F": 10, "G": 13, "H": 14, "I": 13}.items():
+        audit_sheet.column_dimensions[column].width = width
+    for row in range(7, len(order_snapshot) + 7):
+        audit_sheet.cell(row=row, column=5).number_format = '$#,##0.00'
+        audit_sheet.cell(row=row, column=7).number_format = '$#,##0.00'
+        audit_sheet.cell(row=row, column=9).number_format = '$#,##0.00'
+
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+async def _open_order_amounts() -> Dict[str, Decimal]:
+    amounts: Dict[str, Decimal] = {}
+    open_orders = await db.orders.find({"exported": False}, {"_id": 0}).to_list(10000)
+    for order in open_orders:
+        employee_id = order["employee_id"]
+        amounts[employee_id] = amounts.get(employee_id, Decimal("0.00")) + _to_money(order["total_amount"])
+    return amounts
+
+
+async def _parse_print_bills_upload(contents: bytes, filename: str) -> Dict[str, Any]:
+    if not filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=422, detail="Upload the Master workbook as an .xlsx or .xlsm file.")
+    try:
+        workbook = load_workbook(io.BytesIO(contents), read_only=True, data_only=True)
+    except Exception as error:
+        raise HTTPException(status_code=422, detail="The uploaded file is not a readable Excel workbook.") from error
+
+    sheet = next((
+        candidate for candidate in workbook.worksheets
+        if _normalise_name(candidate.title).replace(" ", "") == "printbills"
+    ), None)
+    if not sheet:
+        raise HTTPException(status_code=422, detail="The workbook must include a sheet named 'Print BILLS'.")
+
+    header_row, name_column, total_column = _find_print_bills_columns(sheet)
+
+    parsed_rows: List[Dict[str, Any]] = []
+    invalid_rows: List[str] = []
+    empty_rows = 0
+    for row_number, row in enumerate(sheet.iter_rows(min_row=header_row + 1, values_only=True), start=header_row + 1):
+        name_value = row[name_column] if name_column < len(row) else None
+        total_value = row[total_column] if total_column < len(row) else None
+        if name_value in (None, "") and total_value in (None, ""):
+            empty_rows += 1
+            if parsed_rows and empty_rows >= 4:
+                break
+            continue
+        empty_rows = 0
+        name = " ".join(str(name_value or "").split())
+        if not name or _normalise_name(name) in {"name", "total", "-"}:
+            continue
+        try:
+            total = _parse_total_cell(total_value)
+        except ValueError as error:
+            invalid_rows.append(f"Row {row_number} ({name}): {error}")
+            continue
+        parsed_rows.append({"row_number": row_number, "employee_name": name, "total": total})
+
+    if not parsed_rows and not invalid_rows:
+        raise HTTPException(status_code=422, detail="Print BILLS did not contain any employee TOTAL rows.")
+    workbook.close()
+    return {
+        "sheet_name": sheet.title,
+        "rows": parsed_rows,
+        "invalid_rows": invalid_rows,
+    }
+
+
+async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) -> Dict[str, Any]:
+    employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
+    employees_by_id = {employee["id"]: employee for employee in employees}
+    employees_by_name: Dict[str, List[Dict[str, Any]]] = {}
+    for employee in employees:
+        employees_by_name.setdefault(_normalise_name(employee["display_name"]), []).append(employee)
+    frozen_names: Dict[str, List[Dict[str, Any]]] = {}
+    for snapshot in cycle.get("employee_snapshot", []):
+        employee = employees_by_id.get(snapshot["employee_id"])
+        if employee:
+            frozen_names.setdefault(_normalise_name(snapshot["employee_name"]), []).append(employee)
+
+    duplicate_rows: List[str] = []
+    unknown_names: List[str] = []
+    ambiguous_names: List[str] = []
+    matched_rows: List[Dict[str, Any]] = []
+    seen_names = set()
+    open_amounts = await _open_order_amounts()
+
+    for row in parsed["rows"]:
+        normalised = _normalise_name(row["employee_name"])
+        if normalised in seen_names:
+            duplicate_rows.append(row["employee_name"])
+            continue
+        seen_names.add(normalised)
+        # Prefer the name frozen into this cycle. This lets a committee rename an
+        # employee after the transfer without making the returned Master bill fail.
+        matches = frozen_names.get(normalised) or employees_by_name.get(normalised, [])
+        if not matches:
+            unknown_names.append(row["employee_name"])
+            continue
+        if len(matches) > 1:
+            ambiguous_names.append(row["employee_name"])
+            continue
+        employee = matches[0]
+        official_total = row["total"]
+        post_export_amount = open_amounts.get(employee["id"], Decimal("0.00"))
+        matched_rows.append({
+            "employee_id": employee["id"],
+            "employee_name": employee["display_name"],
+            "official_total": float(official_total),
+            "post_export_amount": float(post_export_amount),
+            "resulting_balance": float(official_total + post_export_amount),
+        })
+
+    imported_ids = {row["employee_id"] for row in matched_rows}
+    missing_names = []
+    resolved_snapshot_names = []
+    for snapshot in cycle.get("employee_snapshot", []):
+        frozen_employee_id = snapshot["employee_id"]
+        frozen_name = snapshot["employee_name"]
+        if frozen_employee_id in imported_ids:
+            continue
+
+        # A committee may have replaced an old, incomplete employee record
+        # (for example "Jason") with its full Master name after the cycle was
+        # frozen. Preserve the immutable snapshot, but safely link it when the
+        # old record no longer exists and its first name identifies one person.
+        if frozen_employee_id not in employees_by_id:
+            exact_matches = [
+                row for row in matched_rows
+                if _normalise_name(row["employee_name"]) == _normalise_name(frozen_name)
+            ]
+            first_name_matches = [
+                row for row in matched_rows
+                if _first_name_key(row["employee_name"]) == _first_name_key(frozen_name)
+            ]
+            candidate_matches = exact_matches or first_name_matches
+            unique_candidates = {
+                row["employee_id"]: row for row in candidate_matches
+            }
+            if len(unique_candidates) == 1:
+                matched_row = next(iter(unique_candidates.values()))
+                resolved_snapshot_names.append({
+                    "frozen_name": frozen_name,
+                    "matched_name": matched_row["employee_name"],
+                })
+                continue
+
+        missing_names.append(frozen_name)
+
+    issues = {
+        "unknown_names": sorted(set(unknown_names)),
+        "duplicate_names": sorted(set(duplicate_rows)),
+        "ambiguous_names": sorted(set(ambiguous_names)),
+        "missing_cycle_names": sorted(missing_names),
+        "invalid_rows": parsed["invalid_rows"],
+    }
+    can_import = not any(issues.values()) and bool(matched_rows)
+    return {
+        "cycle_id": cycle["id"],
+        "sheet_name": parsed["sheet_name"],
+        "rows_found": len(parsed["rows"]),
+        "matched_rows": sorted(matched_rows, key=lambda row: _normalise_name(row["employee_name"])),
+        "resolved_snapshot_names": resolved_snapshot_names,
+        "issues": issues,
+        "can_import": can_import,
+    }
+
+
+@api_router.get("/billing/cycles/current")
+async def get_current_billing_cycle():
+    open_orders = await db.orders.find({"exported": False}, {"_id": 0}).to_list(10000)
+    pending_cycle = await _frozen_cycle()
+    today = datetime.now(timezone.utc).date()
+    if open_orders:
+        order_dates = [_parse_iso_datetime(order["order_date"]).date() for order in open_orders]
+        start_date = min(order_dates).isoformat()
+    else:
+        start_date = (today - timedelta(days=13)).isoformat()
+    return {
+        "start_date": start_date,
+        "end_date": today.isoformat(),
+        "orders_waiting": len(open_orders),
+        "total_amount": float(sum((_to_money(order["total_amount"]) for order in open_orders), Decimal("0.00"))),
+        "pending_frozen_cycle": _serialize_cycle(pending_cycle) if pending_cycle else None,
+        "can_freeze": pending_cycle is None and bool(open_orders),
+    }
+
+
+@api_router.get("/billing/cycles")
+async def get_billing_cycles():
+    cycles = await db.billing_cycles.find({}, {"_id": 0}).to_list(1000)
+    cycles.sort(key=lambda cycle: _parse_iso_datetime(cycle["frozen_at"]), reverse=True)
+    return [_serialize_cycle(cycle) for cycle in cycles]
+
+
+@api_router.post("/billing/cycles/freeze")
+async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
+    existing_frozen_cycle = await _frozen_cycle()
+    if existing_frozen_cycle:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"{existing_frozen_cycle['cycle_name']} is still awaiting its final Print BILLS import. "
+                "Import it before freezing the next cycle."
+            ),
+        )
+
+    orders = await db.orders.find({"exported": False}, {"_id": 0}).to_list(10000)
+    if not orders:
+        raise HTTPException(status_code=404, detail="There are no waiting orders to freeze into a billing cycle.")
+
+    employee_billing, order_snapshot = await _build_tick_transfer_data(orders)
+    order_dates = [_parse_iso_datetime(order["order_date"]).date() for order in orders]
+    start_date = min(order_dates).isoformat()
+    end_date = max(order_dates).isoformat()
+    cycle_name = (request.cycle_name or "").strip() or f"Billing cycle {start_date} to {end_date}"
+    frozen_at = datetime.now(timezone.utc).isoformat()
+    transfer_filename = _safe_cycle_filename(start_date, end_date)
+    transfer_snapshot = _create_tick_transfer_workbook(
+        employee_billing, order_snapshot, cycle_name, start_date, end_date
+    )
+    cycle_id = str(uuid.uuid4())
+    employee_snapshot = [
+        {
+            "employee_id": row["employee_id"],
+            "employee_name": row["employee_name"],
+            "service_number": row["service_number"],
+            "order_total": float(row["order_total"]),
+            "ticks": {f"${price:.2f}": row["ticks"][price] for price in TICK_PRICES},
+        }
+        for row in sorted(employee_billing.values(), key=lambda item: _normalise_name(item["employee_name"]))
+    ]
+    total_amount = sum((row["order_total"] for row in employee_billing.values()), Decimal("0.00"))
+    cycle = {
+        "id": cycle_id,
+        "cycle_name": cycle_name,
+        "start_date": start_date,
+        "end_date": end_date,
+        "frozen_at": frozen_at,
+        "status": "frozen",
+        "total_orders": len(orders),
+        "total_amount": float(total_amount),
+        "employee_snapshot": employee_snapshot,
+        "order_ids": [order["id"] for order in orders],
+        "transfer_snapshot": transfer_snapshot,
+        "transfer_filename": transfer_filename,
+        "final_bills_snapshot": None,
+        "final_bills_filename": None,
+        "final_totals": [],
+        "reconciled_at": None,
+    }
+    await db.billing_cycles.insert_one(cycle)
+    await db.orders.update_many(
+        {"id": {"$in": cycle["order_ids"]}},
+        {"$set": {"exported": True, "export_date": frozen_at}},
+    )
+    await db.settings.update_one({}, {"$set": {"last_billing_export_date": frozen_at}})
+
+    return StreamingResponse(
+        io.BytesIO(transfer_snapshot),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{transfer_filename}"',
+            "X-Billing-Cycle-ID": cycle_id,
+        },
+    )
+
+
+@api_router.get("/billing/cycles/{cycle_id}/transfer")
+async def download_cycle_transfer(cycle_id: str):
+    cycle = await db.billing_cycles.find_one({"id": cycle_id}, {"_id": 0})
+    if not cycle:
+        raise HTTPException(status_code=404, detail="Billing cycle not found.")
+    return StreamingResponse(
+        io.BytesIO(cycle["transfer_snapshot"]),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{cycle["transfer_filename"]}"'},
+    )
+
+
+@api_router.post("/billing/cycles/{cycle_id}/import-preview")
+async def preview_final_bills_import(cycle_id: str, file: UploadFile = File(...)):
+    cycle = await db.billing_cycles.find_one({"id": cycle_id}, {"_id": 0})
+    if not cycle:
+        raise HTTPException(status_code=404, detail="Billing cycle not found.")
+    if cycle["status"] != "frozen":
+        raise HTTPException(status_code=409, detail="This billing cycle has already been reconciled.")
+    filename = file.filename or "Print BILLS.xlsx"
+    contents = await file.read()
+    parsed = await _parse_print_bills_upload(contents, filename)
+    preview = await _validate_final_totals(cycle, parsed)
+    preview["source_filename"] = filename
+    return preview
+
+
+@api_router.post("/billing/cycles/{cycle_id}/reconcile")
+async def reconcile_billing_cycle(cycle_id: str, file: UploadFile = File(...)):
+    cycle = await db.billing_cycles.find_one({"id": cycle_id}, {"_id": 0})
+    if not cycle:
+        raise HTTPException(status_code=404, detail="Billing cycle not found.")
+    if cycle["status"] != "frozen":
+        raise HTTPException(status_code=409, detail="This billing cycle has already been reconciled.")
+
+    filename = file.filename or "Print BILLS.xlsx"
+    contents = await file.read()
+    parsed = await _parse_print_bills_upload(contents, filename)
+    validation = await _validate_final_totals(cycle, parsed)
+    if not validation["can_import"]:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Fix the Print BILLS import issues before applying final totals.",
+                "issues": validation["issues"],
+            },
+        )
+
+    for row in validation["matched_rows"]:
+        await db.employees.update_one(
+            {"id": row["employee_id"]},
+            {"$set": {"balance": row["resulting_balance"]}},
+        )
+        await check_and_update_blacklist(row["employee_id"])
+
+    reconciled_at = datetime.now(timezone.utc).isoformat()
+    await db.billing_cycles.update_one(
+        {"id": cycle_id},
+        {"$set": {
+            "status": "reconciled",
+            "final_bills_snapshot": contents,
+            "final_bills_filename": filename,
+            "final_totals": validation["matched_rows"],
+            "reconciled_at": reconciled_at,
+        }},
+    )
+    return {
+        "message": "Final Print BILLS totals imported. New purchases were retained in each balance.",
+        "cycle_id": cycle_id,
+        "reconciled_at": reconciled_at,
+        "updated_employees": len(validation["matched_rows"]),
+    }
+
+
+@api_router.get("/billing/cycles/{cycle_id}/final-bills")
+async def download_final_bills_snapshot(cycle_id: str):
+    cycle = await db.billing_cycles.find_one({"id": cycle_id}, {"_id": 0})
+    if not cycle:
+        raise HTTPException(status_code=404, detail="Billing cycle not found.")
+    if not cycle.get("final_bills_snapshot"):
+        raise HTTPException(status_code=404, detail="This cycle has no imported Print BILLS snapshot yet.")
+    return StreamingResponse(
+        io.BytesIO(cycle["final_bills_snapshot"]),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{cycle["final_bills_filename"]}"'},
+    )
+
 
 @api_router.post("/billing/export")
 async def export_billing(request: BillingExportRequest):
-    # Normalize end_date to include full day if user only sent midnight
-    start_date = request.start_date
-    end_date = request.end_date
-    # If end_date is just a date or ends at 00:00:00, extend to end of day
-    try:
-        end_dt = datetime.fromisoformat(end_date.replace('Z', '+00:00'))
-        if end_dt.hour == 0 and end_dt.minute == 0 and end_dt.second == 0:
-            end_dt = end_dt.replace(hour=23, minute=59, second=59, microsecond=999999)
-            end_date = end_dt.isoformat()
-    except Exception:
-        pass
-
-    # Get orders in date range that haven't been exported
-    orders = await db.orders.find({
-        "order_date": {"$gte": start_date, "$lte": end_date},
-        "exported": False
-    }, {"_id": 0}).to_list(10000)
-    
-    if not orders:
-        raise HTTPException(status_code=404, detail="No orders found for export in the selected date range")
-    
-    # Group by employee and price
-    employee_billing = {}
-    
-    for order in orders:
-        emp_id = order["employee_id"]
-        if emp_id not in employee_billing:
-            employee = await db.employees.find_one({"id": emp_id}, {"_id": 0})
-            employee_billing[emp_id] = {
-                "service_number": employee.get("service_number", "N/A") if employee else "DELETED",
-                "name": employee.get("display_name") if employee else order.get("employee_name", "Deleted Employee"),
-                "price_groups": {}
-            }
-        
-        for item in order["items"]:
-            price = item["price_at_time"]
-            quantity = item["quantity"]
-            
-            if price not in employee_billing[emp_id]["price_groups"]:
-                employee_billing[emp_id]["price_groups"][price] = 0
-            employee_billing[emp_id]["price_groups"][price] += quantity
-    
-    # Create Excel workbook
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Billing Export"
-    
-    # Define price groups
-    price_groups = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0]
-    
-    # Header row
-    headers = ["Service Number", "Employee Name"] + [f"${pg:.2f}" for pg in price_groups]
-    ws.append(headers)
-    
-    # Style header
-    for cell in ws[1]:
-        cell.font = Font(bold=True)
-        cell.alignment = Alignment(horizontal="center")
-    
-    # Data rows
-    for emp_data in employee_billing.values():
-        row = [emp_data["service_number"], emp_data["name"]]
-        for pg in price_groups:
-            row.append(emp_data["price_groups"].get(pg, 0))
-        ws.append(row)
-    
-    # Mark orders as exported
-    order_ids = [order["id"] for order in orders]
-    await db.orders.update_many(
-        {"id": {"$in": order_ids}},
-        {"$set": {"exported": True, "export_date": datetime.now(timezone.utc).isoformat()}}
-    )
-    
-    # Record export history
-    export_record = ExportHistory(
-        export_date=datetime.now(timezone.utc).isoformat(),
-        start_date=request.start_date,
-        end_date=request.end_date,
-        total_orders=len(orders),
-        total_amount=sum(order["total_amount"] for order in orders)
-    )
-    await db.export_history.insert_one(export_record.model_dump())
-    
-    # Update settings
-    await db.settings.update_one({}, {"$set": {"last_billing_export_date": datetime.now(timezone.utc).isoformat()}})
-    
-    # Reset all employee balances after billing export
-    # This clears the billing period balances so users start fresh
-    await db.employees.update_many(
-        {},
-        {"$set": {"balance": 0.0, "balance_exceeded_since": None}}
-    )
-    # Recompute blacklist status for each employee (auto-blacklist should clear;
-    # committee-imposed blacklist stays)
-    all_employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
-    for emp in all_employees:
-        committee_bl = emp.get("committee_blacklisted", False)
-        await db.employees.update_one(
-            {"id": emp["id"]},
-            {"$set": {"blacklisted": committee_bl}}
-        )
-    
-    # Save to BytesIO
-    excel_file = io.BytesIO()
-    wb.save(excel_file)
-    excel_file.seek(0)
-    
-    return StreamingResponse(
-        excel_file,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename=Billing Export.xlsx"}
-    )
+    """Compatibility route: freezes every waiting order; it never resets balances."""
+    return await freeze_billing_cycle(BillingCycleFreezeRequest(cycle_name=request.cycle_name))
 
 @api_router.get("/billing/history", response_model=List[ExportHistory])
 async def get_export_history():

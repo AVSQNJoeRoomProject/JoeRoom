@@ -1,8 +1,9 @@
 from pathlib import Path
+import os
 import sys
 from typing import Any, Dict, List, Optional, Type
 
-from sqlalchemy import JSON, Column, func, inspect, text
+from sqlalchemy import JSON, Column, LargeBinary, func, inspect, text
 from sqlmodel import Field, SQLModel, Session, create_engine, select
 
 # Use the backend folder when running from source,
@@ -15,7 +16,11 @@ else:
 DB_DIR = BASE_DIR / "database"
 DB_DIR.mkdir(exist_ok=True)
 
-DATABASE_URL = f"sqlite:///{DB_DIR / 'JoeRoom.db'}"
+# An explicit path keeps production data local while allowing isolated test
+# databases to be selected without changing application code.
+DATABASE_PATH = Path(os.environ.get("JOE_ROOM_DB_PATH", DB_DIR / "JoeRoom.db"))
+DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+DATABASE_URL = f"sqlite:///{DATABASE_PATH}"
 
 engine = create_engine(
     DATABASE_URL,
@@ -104,18 +109,57 @@ class ExportHistoryDB(SQLModel, table=True):
     end_date: str
     total_orders: int
     total_amount: float
+    cycle_name: Optional[str] = None
+
+
+class BillingCycleDB(SQLModel, table=True):
+    """Immutable records for a transferred Joe Cabinet billing cycle."""
+
+    __tablename__ = "billing_cycles"
+
+    id: str = Field(primary_key=True)
+    cycle_name: str
+    start_date: str
+    end_date: str
+    frozen_at: str
+    status: str = "frozen"
+    total_orders: int
+    total_amount: float
+    employee_snapshot: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    order_ids: List[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    transfer_snapshot: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
+    transfer_filename: str
+    final_bills_snapshot: Optional[bytes] = Field(
+        default=None,
+        sa_column=Column(LargeBinary, nullable=True),
+    )
+    final_bills_filename: Optional[str] = None
+    final_totals: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    reconciled_at: Optional[str] = None
 
 
 def create_db_and_tables():
     SQLModel.metadata.create_all(engine)
 
     # SQLModel creates missing tables but does not add fields to existing ones.
-    # Keep the existing menu database compatible with the price-group API model.
-    existing_columns = {
+    # Keep older local databases compatible with newer application features.
+    menu_columns = {
         column["name"] for column in inspect(engine).get_columns("menu_items")
     }
+    export_history_columns = {
+        column["name"] for column in inspect(engine).get_columns("export_history")
+    }
     with engine.begin() as connection:
-        if "price_group" not in existing_columns:
+        if "price_group" not in menu_columns:
             connection.execute(
                 text(
                     "ALTER TABLE menu_items "
@@ -129,6 +173,10 @@ def create_db_and_tables():
                 "WHERE price_group IS NULL OR price_group = ''"
             )
         )
+        if "cycle_name" not in export_history_columns:
+            connection.execute(
+                text("ALTER TABLE export_history ADD COLUMN cycle_name VARCHAR")
+            )
 
 
 def get_session():
@@ -271,6 +319,7 @@ class SQLiteDatabase:
         self.orders = SQLiteCollection(OrderDB)
         self.inventory_history = SQLiteCollection(InventoryHistoryDB)
         self.export_history = SQLiteCollection(ExportHistoryDB)
+        self.billing_cycles = SQLiteCollection(BillingCycleDB)
 
 
 db = SQLiteDatabase()

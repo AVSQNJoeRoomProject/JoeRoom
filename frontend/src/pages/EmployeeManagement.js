@@ -11,6 +11,7 @@ import {
   User,
   X,
   FileUp,
+  FileSpreadsheet,
   Download,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -34,10 +35,16 @@ const EmployeeManagement = () => {
   });
   const fileInputRef = useRef(null);
   const csvInputRef = useRef(null);
+  const masterWorkbookInputRef = useRef(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [csvPreview, setCsvPreview] = useState(null);
   const [importResult, setImportResult] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [showMasterImportModal, setShowMasterImportModal] = useState(false);
+  const [masterWorkbookFile, setMasterWorkbookFile] = useState(null);
+  const [masterWorkbookPreview, setMasterWorkbookPreview] = useState(null);
+  const [masterImportResult, setMasterImportResult] = useState(null);
+  const [masterImporting, setMasterImporting] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -223,8 +230,51 @@ const EmployeeManagement = () => {
     if (csvInputRef.current) csvInputRef.current.value = "";
   };
 
+  const handleMasterWorkbookFile = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setMasterWorkbookFile(file);
+    setMasterWorkbookPreview(null);
+    setMasterImportResult(null);
+    const formData = new FormData();
+    formData.append("file", file);
+    try {
+      const response = await axios.post(`${API}/employees/import-master-preview`, formData);
+      setMasterWorkbookPreview(response.data);
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Could not read the Master workbook");
+      setMasterWorkbookFile(null);
+      if (masterWorkbookInputRef.current) masterWorkbookInputRef.current.value = "";
+    }
+  };
+
+  const commitMasterWorkbookImport = async () => {
+    if (!masterWorkbookFile || !masterWorkbookPreview?.new_count) return;
+    setMasterImporting(true);
+    const formData = new FormData();
+    formData.append("file", masterWorkbookFile);
+    try {
+      const response = await axios.post(`${API}/employees/import-master`, formData);
+      setMasterImportResult(response.data);
+      loadEmployees();
+      toast.success(response.data.message);
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Master workbook import failed");
+    } finally {
+      setMasterImporting(false);
+    }
+  };
+
+  const closeMasterImportModal = () => {
+    setShowMasterImportModal(false);
+    setMasterWorkbookFile(null);
+    setMasterWorkbookPreview(null);
+    setMasterImportResult(null);
+    if (masterWorkbookInputRef.current) masterWorkbookInputRef.current.value = "";
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
+    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
       <div className="max-w-7xl mx-auto">
         <button
           onClick={() => navigate("/committee-dashboard")}
@@ -236,12 +286,20 @@ const EmployeeManagement = () => {
 
         <div className="flex items-center justify-between mb-8 flex-wrap gap-4">
           <h1
-            className="text-5xl font-bold text-slate-900"
+            className="text-3xl font-bold text-slate-900 sm:text-5xl"
             style={{ fontFamily: "Outfit" }}
           >
             Employee Management
           </h1>
           <div className="flex gap-3 flex-wrap">
+            <button
+              data-testid="import-master-workbook-btn"
+              onClick={() => setShowMasterImportModal(true)}
+              className="h-16 px-6 bg-indigo-600 hover:bg-indigo-700 text-white text-lg font-semibold rounded-2xl active:scale-95 transition-all flex items-center gap-3"
+            >
+              <FileSpreadsheet className="w-6 h-6" />
+              Import Master Workbook
+            </button>
             <button
               data-testid="import-csv-btn"
               onClick={() => setShowImportModal(true)}
@@ -265,7 +323,19 @@ const EmployeeManagement = () => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="space-y-3 md:hidden">
+          {employees.map((employee) => (
+            <div key={employee.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex items-center gap-3">
+                {employee.photo ? <img src={employee.photo} alt={employee.display_name} className="h-12 w-12 rounded-full border-2 border-slate-200 object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-slate-200 bg-slate-100"><User className="h-6 w-6 text-slate-400" /></div>}
+                <div className="min-w-0 flex-1"><div className="truncate font-bold text-slate-900">{employee.display_name}</div><div className="text-sm text-slate-500">{employee.service_number} · {employee.first_name} {employee.last_name}</div></div>
+              </div>
+              <div className="mt-3 flex items-center justify-between"><span className={`font-bold ${employee.balance > 50 ? "text-red-600" : "text-slate-900"}`}>${employee.balance.toFixed(2)}</span><div className="flex gap-1"><span className={`rounded-full px-3 py-1 text-sm font-medium ${employee.active ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{employee.active ? "Active" : "Inactive"}</span>{employee.blacklisted && <span className="rounded-full bg-red-100 px-3 py-1 text-sm font-medium text-red-700">Blacklisted</span>}</div></div>
+              <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">{employee.blacklisted && <button data-testid={`remove-blacklist-${employee.id}`} onClick={() => handleRemoveBlacklist(employee.id)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-green-600 hover:bg-green-100"><Unlock className="h-5 w-5" />Restore</button>}<button data-testid={`edit-employee-${employee.id}`} onClick={() => handleEdit(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-blue-600 hover:bg-blue-100"><Edit className="h-5 w-5" />Edit</button><button data-testid={`delete-employee-${employee.id}`} onClick={() => handleDelete(employee.id)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-red-600 hover:bg-red-100"><Trash2 className="h-5 w-5" />Delete</button></div>
+            </div>
+          ))}
+        </div>
+        <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead className="bg-slate-50 border-b border-slate-200">
@@ -755,6 +825,101 @@ const EmployeeManagement = () => {
                 >
                   Close
                 </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showMasterImportModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 sm:p-8">
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
+            <div className="mb-6 flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-bold text-slate-900 sm:text-3xl" style={{ fontFamily: "Outfit" }}>
+                  Import Joe Bill Manager Employees
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">Reads names from the Master workbook’s Print BILLS sheet. It does not edit the workbook.</p>
+              </div>
+              <button onClick={closeMasterImportModal} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg hover:bg-slate-100">
+                <X className="h-6 w-6" />
+              </button>
+            </div>
+
+            {!masterWorkbookPreview && !masterImportResult && (
+              <div>
+                <div className="mb-5 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
+                  Employee names, including military ranks, are preserved exactly for matching future Print BILLS totals. This Master copy has no service numbers, so imported service-number fields will be blank.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => masterWorkbookInputRef.current?.click()}
+                  className="flex h-36 w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 text-slate-600 transition-all hover:border-indigo-500 hover:text-indigo-700"
+                >
+                  <FileSpreadsheet className="h-10 w-10" />
+                  <span className="font-semibold">Choose Master .xlsx or .xlsm</span>
+                </button>
+                <input
+                  ref={masterWorkbookInputRef}
+                  data-testid="master-workbook-file-input"
+                  type="file"
+                  accept=".xlsx,.xlsm"
+                  onChange={handleMasterWorkbookFile}
+                  className="hidden"
+                />
+              </div>
+            )}
+
+            {masterWorkbookPreview && !masterImportResult && (
+              <div>
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-indigo-950">
+                  <div className="font-bold">{masterWorkbookFile?.name}</div>
+                  <div className="mt-1 text-sm">Source sheet: <strong>{masterWorkbookPreview.source_sheet}</strong> · {masterWorkbookPreview.new_count} new · {masterWorkbookPreview.already_exists_count} already in JoeRoom</div>
+                </div>
+                {masterWorkbookPreview.duplicate_names?.length > 0 && (
+                  <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                    <strong>Duplicates in Master:</strong> {masterWorkbookPreview.duplicate_names.join(", ")}. They will not be imported.
+                  </div>
+                )}
+                <div className="mt-4 max-h-80 overflow-y-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-slate-50 text-left text-slate-700">
+                      <tr><th className="px-4 py-3 font-bold">Master display name</th><th className="px-4 py-3 font-bold">First name</th><th className="px-4 py-3 font-bold">Last name</th><th className="px-4 py-3 font-bold">Action</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {masterWorkbookPreview.employees.map((employee) => (
+                        <tr key={employee.display_name}>
+                          <td className="px-4 py-3 font-medium text-slate-900">{employee.display_name}</td>
+                          <td className="px-4 py-3 text-slate-700">{employee.first_name}</td>
+                          <td className="px-4 py-3 text-slate-700">{employee.last_name}</td>
+                          <td className={`px-4 py-3 font-semibold ${employee.status === "new" ? "text-emerald-700" : "text-slate-500"}`}>{employee.status === "new" ? "Add" : "Skip"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row">
+                  <button onClick={closeMasterImportModal} className="h-12 flex-1 rounded-xl border-2 border-slate-300 font-semibold text-slate-700">Cancel</button>
+                  <button
+                    data-testid="commit-master-workbook-import-btn"
+                    onClick={commitMasterWorkbookImport}
+                    disabled={masterImporting || !masterWorkbookPreview.new_count}
+                    className="h-12 flex-1 rounded-xl bg-indigo-600 font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {masterImporting ? "Importing…" : `Import ${masterWorkbookPreview.new_count} Employees`}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {masterImportResult && (
+              <div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950">
+                  <h3 className="text-xl font-bold">Employee import complete</h3>
+                  <p className="mt-2"><strong>Added:</strong> {masterImportResult.added} employees</p>
+                  <p><strong>Skipped:</strong> {masterImportResult.skipped}</p>
+                </div>
+                <button onClick={closeMasterImportModal} className="mt-5 h-12 w-full rounded-xl bg-emerald-600 font-semibold text-white hover:bg-emerald-700">Close</button>
               </div>
             )}
           </div>
