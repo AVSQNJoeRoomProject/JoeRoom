@@ -93,6 +93,7 @@ class MenuItem(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
     category: str
+    price_group: str
     price: float
     current_stock: int
     reorder_level: int
@@ -101,14 +102,15 @@ class MenuItem(BaseModel):
 class MenuItemCreate(BaseModel):
     name: str
     category: str
+    price_group: str
     price: float
     current_stock: int
     reorder_level: int
     active: bool = True
-
 class MenuItemUpdate(BaseModel):
     name: Optional[str] = None
     category: Optional[str] = None
+    price_group: Optional[str] = None
     price: Optional[float] = None
     current_stock: Optional[int] = None
     reorder_level: Optional[int] = None

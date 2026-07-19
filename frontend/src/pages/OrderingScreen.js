@@ -28,6 +28,7 @@ const CATEGORIES = [
   "Drinks (Alcoholic)",
   "Freezer Items",
 ];
+const PRICE_GROUPS = ["$1.00", "$1.50", "$2.00", "$2.50", "$3.00", "$5.00"];
 
 const OrderingScreen = () => {
   const {
@@ -43,6 +44,7 @@ const OrderingScreen = () => {
   } = useSession();
   const [menuItems, setMenuItems] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState(ALL_ITEMS_KEY);
+  const [browseMode, setBrowseMode] = useState("category");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState("name"); // 'name', 'price-asc', 'price-desc'
   const [loading, setLoading] = useState(true);
@@ -85,7 +87,9 @@ const OrderingScreen = () => {
     .filter((item) => {
       const matchesCategory =
         selectedCategory === ALL_ITEMS_KEY ||
-        item.category === selectedCategory;
+        (browseMode === "category"
+          ? item.category === selectedCategory
+          : item.price_group === selectedCategory);
       const matchesSearch =
         searchQuery === "" ||
         item.name.toLowerCase().includes(searchQuery.toLowerCase());
@@ -140,7 +144,7 @@ const OrderingScreen = () => {
       updateQuantity(item.id, qty - 1);
     }
   };
-
+  const displayedGroups = browseMode === "category" ? CATEGORIES : PRICE_GROUPS;
   return (
     <>
       <div
@@ -163,16 +167,45 @@ const OrderingScreen = () => {
           />
         </div>
 
-        <div className="grid flex-1 grid-cols-12 overflow-hidden">
+        <div className="flex flex-1 overflow-hidden">
           {/* Categories Pane */}
-          <div className="col-span-3 h-full overflow-y-auto border-r border-slate-200 bg-white p-4 space-y-4">
+          <div className="w-[280px] flex-shrink-0 h-full overflow-y-auto border-r border-slate-200 bg-white p-4 space-y-4">
             <div className="mb-6">
               <h2
                 className="text-2xl font-bold text-slate-900 mb-2"
                 style={{ fontFamily: "Outfit" }}
               >
-                Categories
+                Browse Items By
               </h2>
+              <div className="mt-4 flex rounded-xl bg-slate-100 p-1">
+                <button
+                  onClick={() => {
+                    setBrowseMode("category");
+                    setSelectedCategory(ALL_ITEMS_KEY);
+                  }}
+                  className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
+                    browseMode === "category"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Item Type
+                </button>
+
+                <button
+                  onClick={() => {
+                    setBrowseMode("price");
+                    setSelectedCategory(ALL_ITEMS_KEY);
+                  }}
+                  className={`flex-1 rounded-lg py-2 text-sm font-semibold transition ${
+                    browseMode === "price"
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600"
+                  }`}
+                >
+                  Price Group
+                </button>
+              </div>
             </div>
             <button
               data-testid="category-btn-all-items"
@@ -180,7 +213,7 @@ const OrderingScreen = () => {
                 setSelectedCategory(ALL_ITEMS_KEY);
                 setSearchQuery("");
               }}
-              className={`h-16 w-full flex items-center justify-start px-6 rounded-xl font-semibold text-lg border-2 transition-all active:scale-95 ${
+              className={`min-h-[56px] w-full flex items-center justify-start px-5 py-3 rounded-xl font-semibold text-lg border-2 transition-all active:scale-95 ${
                 selectedCategory === ALL_ITEMS_KEY
                   ? "border-emerald-500 bg-emerald-50 text-emerald-900"
                   : "border-transparent bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -189,7 +222,7 @@ const OrderingScreen = () => {
               <LayoutGrid className="w-5 h-5 mr-3 flex-shrink-0" />
               All Items
             </button>
-            {CATEGORIES.map((category) => (
+            {displayedGroups.map((category) => (
               <button
                 key={category}
                 data-testid={`category-btn-${category.toLowerCase().replace(/[^a-z0-9]/g, "-")}`}
@@ -197,19 +230,19 @@ const OrderingScreen = () => {
                   setSelectedCategory(category);
                   setSearchQuery("");
                 }}
-                className={`h-16 w-full flex items-center justify-start px-6 rounded-xl font-medium text-lg border-2 transition-all active:scale-95 ${
+                className={`w-full min-h-[56px] px-5 py-3 rounded-xl font-medium text-lg border-2 transition-all active:scale-95 text-left leading-tight ${
                   selectedCategory === category
                     ? "border-emerald-500 bg-emerald-50 text-emerald-900"
                     : "border-transparent bg-slate-100 text-slate-700 hover:bg-slate-200"
                 }`}
               >
-                {category}
+                <span className="block whitespace-normal">{category}</span>
               </button>
             ))}
           </div>
 
           {/* Menu Items Pane */}
-          <div className="col-span-6 h-full overflow-y-auto bg-slate-50 p-6">
+          <div className="flex-1 h-full overflow-y-auto bg-slate-50 p-6">
             <div className="mb-6">
               <div className="mb-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
                 <div className="flex items-center gap-5">
@@ -258,7 +291,7 @@ const OrderingScreen = () => {
                   className="mb-3 text-xl font-bold text-slate-900"
                   style={{ fontFamily: "Outfit" }}
                 >
-                  ⭐ Quick Picks
+                  ⭐ Most Popular
                 </h3>
 
                 <div className="grid grid-cols-3 gap-3">
@@ -280,7 +313,7 @@ const OrderingScreen = () => {
                 </div>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="mb-8 flex items-center gap-3">
                 <input
                   data-testid="menu-search-input"
                   type="text"
@@ -392,7 +425,7 @@ const OrderingScreen = () => {
           </div>
 
           {/* Cart Pane */}
-          <div className="col-span-3 h-full bg-white border-l border-slate-200 flex flex-col shadow-lg">
+          <div className="w-[320px] flex-shrink-0 h-full bg-white border-l border-slate-100 flex flex-col">
             <div className="p-6 border-b border-slate-200">
               <div className="flex items-center gap-3 mb-2">
                 <ShoppingCart
@@ -411,8 +444,22 @@ const OrderingScreen = () => {
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
               {cart.length === 0 ? (
-                <div className="text-center py-12 text-slate-500">
-                  Your cart is empty
+                <div className="flex h-full flex-col items-center justify-center text-center">
+                  <ShoppingCart
+                    className="mb-6 h-16 w-16 text-slate-300"
+                    strokeWidth={1.8}
+                  />
+
+                  <h3
+                    className="text-xl font-semibold text-slate-700"
+                    style={{ fontFamily: "Outfit" }}
+                  >
+                    Your cart is empty
+                  </h3>
+
+                  <p className="mt-2 max-w-[220px] text-sm leading-6 text-slate-500">
+                    Add items from the menu to begin your order.
+                  </p>
                 </div>
               ) : (
                 cart.map((item) => (
