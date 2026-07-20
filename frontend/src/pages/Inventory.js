@@ -281,8 +281,25 @@ const Inventory = () => {
     );
   };
 
+  const StockCard = ({ item }) => {
+    const inputValue = deltaInputs[item.id] ?? '';
+    const delta = getDelta(item.id);
+    const projectedStock = item.current_stock + delta;
+    const isSaving = savingIds.has(item.id);
+    const hasPending = delta !== 0;
+    const isLow = item.current_stock < item.reorder_level;
+
+    return (
+      <div className={`rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ${hasPending ? 'ring-2 ring-emerald-200' : ''}`}>
+        <div className="flex items-start justify-between gap-3"><div><div className="font-bold text-slate-900">{item.name}</div><div className="text-sm text-slate-500">{item.category}</div></div><div className="text-right text-sm text-slate-500">Reorder at <span className="font-bold text-slate-900">{item.reorder_level}</span></div></div>
+        <div className="mt-4 flex items-center justify-between gap-2"><div className={`min-w-[70px] rounded-xl px-3 py-2 text-center text-xl font-bold ${hasPending ? projectedStock < item.reorder_level ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800' : isLow ? 'bg-red-50 text-red-700' : 'bg-slate-50 text-slate-900'}`}>{projectedStock}{hasPending && <div className="text-xs font-medium">({delta > 0 ? '+' : ''}{delta})</div>}</div><button data-testid={`stock-decrease-${item.id}`} onClick={() => incrementDelta(item.id, -1)} disabled={isSaving} className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-100 text-red-700 disabled:opacity-50"><Minus className="h-5 w-5" strokeWidth={3} /></button><input data-testid={`stock-delta-input-${item.id}`} type="text" inputMode="numeric" pattern="-?[0-9]*" placeholder="0" value={inputValue} onChange={(e) => { const val = e.target.value; if (val === '' || val === '-' || /^-?\d+$/.test(val)) setInputValue(item.id, val); }} className="h-12 w-20 rounded-xl border-2 border-slate-300 text-center font-semibold focus:border-emerald-500 focus:outline-none" /><button data-testid={`stock-increase-${item.id}`} onClick={() => incrementDelta(item.id, 1)} disabled={isSaving} className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 disabled:opacity-50"><Plus className="h-5 w-5" strokeWidth={3} /></button></div>
+        {hasPending ? <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3"><button data-testid={`stock-cancel-${item.id}`} onClick={() => cancelAdjustment(item.id)} className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-200 text-slate-700"><X className="h-5 w-5" /></button><button data-testid={`stock-save-quick-${item.id}`} onClick={() => commitAdjustment(item.id)} disabled={isSaving} className="flex h-10 items-center gap-2 rounded-lg bg-emerald-600 px-4 font-semibold text-white disabled:opacity-50"><Check className="h-5 w-5" />Save</button><button data-testid={`stock-save-with-reason-${item.id}`} onClick={() => openReasonModal(item.id)} disabled={isSaving} className="h-10 rounded-lg border-2 border-slate-300 px-3 text-sm font-medium text-slate-700 disabled:opacity-50">+ Note</button></div> : <div className="mt-3 text-right text-sm text-slate-400">No changes</div>}
+      </div>
+    );
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
+    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
       <div className="max-w-7xl mx-auto">
         <button
           onClick={() => navigate('/committee-dashboard')}
@@ -292,16 +309,16 @@ const Inventory = () => {
           Back to Dashboard
         </button>
 
-        <div className="flex items-center justify-between mb-8">
-          <h1 className="text-5xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Inventory Management</h1>
+        <div className="mb-6 flex items-center justify-between sm:mb-8">
+          <h1 className="text-3xl font-bold text-slate-900 sm:text-5xl" style={{fontFamily: 'Outfit'}}>Inventory Management</h1>
         </div>
 
         {/* Tabs */}
-        <div className="flex gap-4 mb-6 flex-wrap">
+        <div className="mb-6 flex flex-wrap gap-2 sm:gap-4">
           <button
             data-testid="tab-all-items"
             onClick={() => setActiveTab('all')}
-            className={`h-14 px-8 font-semibold rounded-xl transition-all ${activeTab === 'all' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
+            className={`h-12 px-4 text-sm font-semibold rounded-xl transition-all sm:h-14 sm:px-8 sm:text-base ${activeTab === 'all' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
           >
             <Package className="w-5 h-5 inline-block mr-2" />
             All Items ({menuItems.length})
@@ -309,7 +326,7 @@ const Inventory = () => {
           <button
             data-testid="tab-low-stock"
             onClick={() => setActiveTab('low-stock')}
-            className={`h-14 px-8 font-semibold rounded-xl transition-all ${activeTab === 'low-stock' ? 'bg-amber-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
+            className={`h-12 px-4 text-sm font-semibold rounded-xl transition-all sm:h-14 sm:px-8 sm:text-base ${activeTab === 'low-stock' ? 'bg-amber-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
           >
             <AlertTriangle className="w-5 h-5 inline-block mr-2" />
             Low Stock ({lowStockItems.length})
@@ -317,7 +334,7 @@ const Inventory = () => {
           <button
             data-testid="tab-shopping-list"
             onClick={() => setActiveTab('shopping-list')}
-            className={`h-14 px-8 font-semibold rounded-xl transition-all ${activeTab === 'shopping-list' ? 'bg-blue-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
+            className={`h-12 px-4 text-sm font-semibold rounded-xl transition-all sm:h-14 sm:px-8 sm:text-base ${activeTab === 'shopping-list' ? 'bg-blue-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
           >
             Shopping List ({shoppingList.length})
           </button>
@@ -368,7 +385,12 @@ const Inventory = () => {
             )}
           </div>
         ) : (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <>
+          <div className="space-y-3 md:hidden">
+            <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800"><strong>Quick Restock:</strong> Enter a positive or negative number, then tap Save.</div>
+            {displayItems.map(item => <StockCard key={item.id} item={item} />)}
+          </div>
+          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
             <div className="p-4 bg-blue-50 border-b border-blue-100 text-sm text-blue-800">
               <strong>Quick Restock:</strong> Type the amount to add (e.g., <code className="bg-white px-2 py-0.5 rounded">12</code>) or remove (e.g., <code className="bg-white px-2 py-0.5 rounded">-30</code>) directly, or use +/− buttons for one-at-a-time changes. Click Save to commit.
             </div>
@@ -388,6 +410,7 @@ const Inventory = () => {
               </table>
             </div>
           </div>
+          </>
         )}
       </div>
 

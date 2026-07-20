@@ -1,24 +1,29 @@
 from pathlib import Path
 import os
+import shutil
 import sys
 from typing import Any, Dict, List, Optional, Type
 
 from sqlalchemy import JSON, Column, LargeBinary, func, inspect, text
 from sqlmodel import Field, SQLModel, Session, create_engine, select
 
-# Use the backend folder when running from source,
-# and the executable folder when running as a packaged EXE.
-if getattr(sys, "frozen", False):
-    BASE_DIR = Path(sys.executable).parent
+# Source mode uses the project backend folder. Packaged mode uses Local AppData
+# so installers never overwrite the live roster/billing database. On the first
+# upgraded launch, copy the legacy database from the old resources folder.
+configured_db_path = os.environ.get("JOE_ROOM_DB_PATH")
+if configured_db_path:
+    DATABASE_PATH = Path(configured_db_path)
+elif getattr(sys, "frozen", False):
+    DB_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JoeRoom" / "database"
+    legacy_database_path = Path(sys.executable).parent / "database" / "JoeRoom.db"
+    DATABASE_PATH = DB_DIR / "JoeRoom.db"
+    if not DATABASE_PATH.exists() and legacy_database_path.exists():
+        DB_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(legacy_database_path, DATABASE_PATH)
 else:
-    BASE_DIR = Path(__file__).parent
+    DB_DIR = Path(__file__).parent / "database"
+    DATABASE_PATH = DB_DIR / "JoeRoom.db"
 
-DB_DIR = BASE_DIR / "database"
-DB_DIR.mkdir(exist_ok=True)
-
-# An explicit path keeps production data local while allowing isolated test
-# databases to be selected without changing application code.
-DATABASE_PATH = Path(os.environ.get("JOE_ROOM_DB_PATH", DB_DIR / "JoeRoom.db"))
 DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 DATABASE_URL = f"sqlite:///{DATABASE_PATH}"
 

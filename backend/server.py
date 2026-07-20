@@ -542,10 +542,11 @@ async def update_employee(employee_id: str, update: EmployeeUpdate):
 
 @api_router.delete("/employees/{employee_id}")
 async def delete_employee(employee_id: str):
-    result = await db.employees.delete_one({"id": employee_id})
-    if result.deleted_count == 0:
+    employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
+    if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
-    return {"message": "Employee deleted successfully"}
+    await db.employees.update_one({"id": employee_id}, {"$set": {"active": False}})
+    return {"message": "Employee archived. Their history is kept and they can be restored later."}
 
 @api_router.post("/employees/{employee_id}/remove-blacklist")
 async def remove_blacklist(employee_id: str):
@@ -759,10 +760,11 @@ async def update_menu_item(item_id: str, update: MenuItemUpdate):
 
 @api_router.delete("/menu-items/{item_id}")
 async def delete_menu_item(item_id: str):
-    result = await db.menu_items.delete_one({"id": item_id})
-    if result.deleted_count == 0:
+    item = await db.menu_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
         raise HTTPException(status_code=404, detail="Menu item not found")
-    return {"message": "Menu item deleted successfully"}
+    await db.menu_items.update_one({"id": item_id}, {"$set": {"active": False}})
+    return {"message": "Menu item archived. It is hidden from ordering and can be restored later."}
 
 # =====================
 # ORDERS
@@ -774,6 +776,9 @@ async def create_order(order: OrderCreate):
     employee = await db.employees.find_one({"id": order.employee_id}, {"_id": 0})
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
+
+    if not employee.get("active", True):
+        raise HTTPException(status_code=403, detail="Employee is archived")
     
     # Check if employee is blacklisted
     if employee.get("blacklisted"):
@@ -787,6 +792,9 @@ async def create_order(order: OrderCreate):
         menu_item = await db.menu_items.find_one({"id": item_input.menu_item_id}, {"_id": 0})
         if not menu_item:
             raise HTTPException(status_code=404, detail=f"Menu item {item_input.menu_item_id} not found")
+
+        if not menu_item.get("active", True):
+            raise HTTPException(status_code=400, detail=f"{menu_item['name']} is archived and unavailable")
         
         # Check stock
         if menu_item["current_stock"] < item_input.quantity:
@@ -1517,6 +1525,9 @@ async def _parse_print_bills_upload(contents: bytes, filename: str) -> Dict[str,
 async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) -> Dict[str, Any]:
     employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
     employees_by_id = {employee["id"]: employee for employee in employees}
+    active_employee_ids = {
+        employee["id"] for employee in employees if employee.get("active", True)
+    }
     employees_by_name: Dict[str, List[Dict[str, Any]]] = {}
     for employee in employees:
         employees_by_name.setdefault(_normalise_name(employee["display_name"]), []).append(employee)
@@ -1572,7 +1583,7 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
         # (for example "Jason") with its full Master name after the cycle was
         # frozen. Preserve the immutable snapshot, but safely link it when the
         # old record no longer exists and its first name identifies one person.
-        if frozen_employee_id not in employees_by_id:
+        if frozen_employee_id not in active_employee_ids:
             exact_matches = [
                 row for row in matched_rows
                 if _normalise_name(row["employee_name"]) == _normalise_name(frozen_name)

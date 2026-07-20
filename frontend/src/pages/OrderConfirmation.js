@@ -19,15 +19,15 @@ const OrderConfirmation = () => {
   const firstName = currentEmployee?.first_name || 'Guest';
 
   return (
-    <div className="min-h-screen bg-white flex items-center justify-center p-8">
+    <div className="flex h-dvh items-center justify-center overflow-y-auto bg-white p-4 sm:p-8">
       <div className="text-center max-w-2xl">
         <div className="flex items-center justify-center mb-8 animate-bounce">
-          <CheckCircle className="w-32 h-32 text-emerald-600" strokeWidth={2} />
+          <CheckCircle className="h-20 w-20 text-emerald-600 sm:h-32 sm:w-32" strokeWidth={2} />
         </div>
-        <h1 className="text-6xl font-bold text-slate-900 mb-6" style={{fontFamily: 'Outfit'}}>
+        <h1 className="mb-4 text-4xl font-bold text-slate-900 sm:mb-6 sm:text-6xl" style={{fontFamily: 'Outfit'}}>
           Thank you, {firstName}!
         </h1>
-        <p className="text-3xl text-slate-600" style={{fontFamily: 'DM Sans'}}>
+        <p className="text-xl text-slate-600 sm:text-3xl" style={{fontFamily: 'DM Sans'}}>
           Your order has been successfully recorded.
         </p>
       </div>

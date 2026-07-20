@@ -109,7 +109,7 @@ const InventoryReports = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
+    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
       <div className="max-w-7xl mx-auto">
         <button
           onClick={() => navigate('/committee-dashboard')}
@@ -119,7 +119,7 @@ const InventoryReports = () => {
           Back to Dashboard
         </button>
 
-        <h1 className="text-5xl font-bold text-slate-900 mb-8" style={{fontFamily: 'Outfit'}}>Inventory Reports</h1>
+        <h1 className="mb-6 text-3xl font-bold text-slate-900 sm:mb-8 sm:text-5xl" style={{fontFamily: 'Outfit'}}>Inventory Reports</h1>
 
         {/* Report Type Selector */}
         <div className="flex gap-4 mb-6 flex-wrap justify-between">
@@ -176,7 +176,24 @@ const InventoryReports = () => {
             <p className="text-xl text-slate-500">No data available</p>
           </div>
         ) : (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <>
+            <div className="space-y-3 md:hidden">
+              {(reportType === 'current' || reportType === 'low-stock') && data.map((item) => (
+                <div key={item.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="font-bold text-slate-900">{item.name}</div>
+                  <div className="mt-1 text-sm text-slate-500">{item.category}</div>
+                  <div className="mt-3 flex justify-between"><span>Reorder at {item.reorder_level}</span><span className={`text-lg font-bold ${item.current_stock < item.reorder_level ? 'text-red-600' : 'text-slate-900'}`}>{item.current_stock} in stock</span></div>
+                </div>
+              ))}
+              {reportType === 'history' && data.map((record) => (
+                <div key={record.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="font-bold text-slate-900">{record.menu_item_name}</div>
+                  <div className="mt-2 flex items-center justify-between"><span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-medium text-slate-700">{record.action}</span><span className={`font-bold ${record.quantity_change > 0 ? 'text-green-600' : 'text-red-600'}`}>{record.quantity_change > 0 ? '+' : ''}{record.quantity_change}</span></div>
+                  {record.reason && <div className="mt-2 text-sm text-slate-500">{record.reason}</div>}
+                </div>
+              ))}
+            </div>
+            <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-slate-50 border-b border-slate-200">
@@ -235,7 +252,8 @@ const InventoryReports = () => {
                 </tbody>
               </table>
             </div>
-          </div>
+            </div>
+          </>
         )}
       </div>
     </div>

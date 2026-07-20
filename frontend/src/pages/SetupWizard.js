@@ -43,8 +43,8 @@ const SetupWizard = ({ onSetupComplete }) => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-8">
-      <div className="bg-white rounded-3xl shadow-lg border border-slate-200 p-12 max-w-2xl w-full">
+    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:flex sm:items-center sm:justify-center sm:p-8">
+      <div className="mx-auto w-full max-w-2xl rounded-3xl border border-slate-200 bg-white p-6 shadow-lg sm:p-12">
         <div className="flex items-center justify-center mb-8">
           <CheckCircle className="w-16 h-16 text-emerald-600" strokeWidth={2} />
         </div>

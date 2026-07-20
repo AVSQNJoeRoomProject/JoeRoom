@@ -43,7 +43,7 @@ const SalesReports = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
+    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
       <div className="max-w-7xl mx-auto">
         <button
           onClick={() => navigate('/committee-dashboard')}
@@ -53,7 +53,7 @@ const SalesReports = () => {
           Back to Dashboard
         </button>
 
-        <h1 className="text-5xl font-bold text-slate-900 mb-8" style={{fontFamily: 'Outfit'}}>Sales Reports</h1>
+        <h1 className="mb-6 text-3xl font-bold text-slate-900 sm:mb-8 sm:text-5xl" style={{fontFamily: 'Outfit'}}>Sales Reports</h1>
 
         {/* Report Type Selector */}
         <div className="flex gap-4 mb-6 flex-wrap">
@@ -78,7 +78,37 @@ const SalesReports = () => {
             <p className="text-xl text-slate-500">No data available</p>
           </div>
         ) : (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <>
+            <div className="space-y-3 md:hidden">
+              {dataType === reportType && reportType === 'by-employee' && data.map((row, i) => (
+                <div key={i} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="font-bold text-slate-900">{row.employee_name}</div>
+                  <div className="mt-1 text-sm text-slate-500">{format(new Date(row.order_date), 'MMM d, yyyy h:mm a')}</div>
+                  <div className="mt-3 text-xl font-bold text-emerald-600">${row.total_amount.toFixed(2)}</div>
+                </div>
+              ))}
+              {dataType === reportType && reportType === 'by-item' && data.map((row, i) => (
+                <div key={i} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="font-bold text-slate-900">{row.item_name}</div>
+                  <div className="mt-1 text-sm text-slate-600">{row.employee_name} · {format(new Date(row.order_date), 'MMM d, yyyy h:mm a')}</div>
+                  <div className="mt-3 flex justify-between"><span>{row.quantity} sold</span><span className="font-bold text-emerald-600">${row.revenue.toFixed(2)}</span></div>
+                </div>
+              ))}
+              {dataType === reportType && reportType === 'by-category' && data.map((row, i) => (
+                <div key={i} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="font-bold text-slate-900">{row.category}</div>
+                  <div className="mt-3 flex justify-between text-sm"><span>{row.total_quantity} items</span><span className="text-lg font-bold text-emerald-600">${row.total_revenue.toFixed(2)}</span></div>
+                </div>
+              ))}
+              {dataType === reportType && reportType === 'popular-items' && data.map((row, i) => (
+                <div key={i} className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 font-bold text-slate-700">{i + 1}</span>
+                  <div className="min-w-0 flex-1"><div className="truncate font-bold text-slate-900">{row.item_name}</div><div className="text-sm text-slate-500">{row.order_count} orders · {row.total_quantity} items</div></div>
+                  <div className="font-bold text-emerald-600">${row.total_revenue.toFixed(2)}</div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-slate-50 border-b border-slate-200">
@@ -157,7 +187,8 @@ const SalesReports = () => {
                 </tbody>
               </table>
             </div>
-          </div>
+            </div>
+          </>
         )}
       </div>
     </div>

@@ -28,7 +28,7 @@ const ExportHistory = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
+    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
       <div className="max-w-7xl mx-auto">
         <button
           onClick={() => navigate('/committee-dashboard')}
@@ -38,7 +38,7 @@ const ExportHistory = () => {
           Back to Dashboard
         </button>
 
-        <h1 className="text-5xl font-bold text-slate-900 mb-8" style={{fontFamily: 'Outfit'}}>Export History</h1>
+        <h1 className="mb-6 text-3xl font-bold text-slate-900 sm:mb-8 sm:text-5xl" style={{fontFamily: 'Outfit'}}>Export History</h1>
 
         {loading ? (
           <div className="text-center py-20 text-xl text-slate-500">Loading history...</div>
@@ -48,7 +48,17 @@ const ExportHistory = () => {
             <p className="text-xl text-slate-500">No exports yet</p>
           </div>
         ) : (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <>
+            <div className="space-y-3 md:hidden">
+              {history.map(record => (
+                <div key={record.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="font-bold text-slate-900">{format(new Date(record.export_date), 'MMM d, yyyy h:mm a')}</div>
+                  <div className="mt-1 text-sm text-slate-500">{format(new Date(record.start_date), 'MMM d, yyyy')} – {format(new Date(record.end_date), 'MMM d, yyyy')}</div>
+                  <div className="mt-3 flex justify-between"><span>{record.total_orders} orders</span><span className="text-lg font-bold text-emerald-600">${record.total_amount.toFixed(2)}</span></div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead className="bg-slate-50 border-b border-slate-200">
@@ -79,7 +89,8 @@ const ExportHistory = () => {
                 </tbody>
               </table>
             </div>
-          </div>
+            </div>
+          </>
         )}
       </div>
     </div>

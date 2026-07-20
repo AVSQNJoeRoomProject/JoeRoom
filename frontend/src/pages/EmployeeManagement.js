@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
   Plus,
   Edit,
-  Trash2,
   Unlock,
   Upload,
   User,
@@ -13,6 +12,10 @@ import {
   FileUp,
   FileSpreadsheet,
   Download,
+  Search,
+  UsersRound,
+  Archive,
+  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { compressImageToBase64 } from "../utils/imageUtils";
@@ -45,6 +48,9 @@ const EmployeeManagement = () => {
   const [masterWorkbookPreview, setMasterWorkbookPreview] = useState(null);
   const [masterImportResult, setMasterImportResult] = useState(null);
   const [masterImporting, setMasterImporting] = useState(false);
+  const [rosterQuery, setRosterQuery] = useState("");
+  const [rosterFilter, setRosterFilter] = useState("all");
+  const [rosterUpdateSummary, setRosterUpdateSummary] = useState(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -55,8 +61,10 @@ const EmployeeManagement = () => {
     try {
       const response = await axios.get(`${API}/employees`);
       setEmployees(response.data);
+      return response.data;
     } catch (error) {
       toast.error("Failed to load employees");
+      return [];
     }
   };
 
@@ -79,7 +87,7 @@ const EmployeeManagement = () => {
       setShowModal(false);
       setEditingEmployee(null);
       resetForm();
-      loadEmployees();
+      await loadEmployees();
     } catch (error) {
       toast.error(error.response?.data?.detail || "Operation failed");
     }
@@ -99,15 +107,25 @@ const EmployeeManagement = () => {
     setShowModal(true);
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this employee?"))
+  const handleArchive = async (employee) => {
+    if (!window.confirm(`Archive ${employee.display_name}? They will be hidden from ordering, but their history will be kept and they can be restored later.`))
       return;
     try {
-      await axios.delete(`${API}/employees/${id}`);
-      toast.success("Employee deleted");
-      loadEmployees();
+      const response = await axios.delete(`${API}/employees/${employee.id}`);
+      toast.success(response.data.message);
+      await loadEmployees();
     } catch (error) {
-      toast.error("Failed to delete employee");
+      toast.error(error.response?.data?.detail || "Failed to archive employee");
+    }
+  };
+
+  const handleRestoreEmployee = async (employee) => {
+    try {
+      await axios.put(`${API}/employees/${employee.id}`, { active: true });
+      toast.success(`${employee.display_name} restored to ordering`);
+      await loadEmployees();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Failed to restore employee");
     }
   };
 
@@ -115,7 +133,7 @@ const EmployeeManagement = () => {
     try {
       await axios.post(`${API}/employees/${id}/remove-blacklist`);
       toast.success("Blacklist removed");
-      loadEmployees();
+      await loadEmployees();
     } catch (error) {
       toast.error("Failed to remove blacklist");
     }
@@ -214,7 +232,13 @@ const EmployeeManagement = () => {
         employees: csvPreview,
       });
       setImportResult(response.data);
-      loadEmployees();
+      const updatedEmployees = await loadEmployees();
+      setRosterUpdateSummary({
+        source: "CSV import",
+        added: response.data.added,
+        unchanged: response.data.skipped,
+        activeCount: updatedEmployees.filter((employee) => employee.active).length,
+      });
       toast.success(response.data.message);
     } catch (error) {
       toast.error("Import failed");
@@ -256,7 +280,13 @@ const EmployeeManagement = () => {
     try {
       const response = await axios.post(`${API}/employees/import-master`, formData);
       setMasterImportResult(response.data);
-      loadEmployees();
+      const updatedEmployees = await loadEmployees();
+      setRosterUpdateSummary({
+        source: "Joe Bill Manager import",
+        added: response.data.added,
+        unchanged: masterWorkbookPreview?.already_exists_count || 0,
+        activeCount: updatedEmployees.filter((employee) => employee.active).length,
+      });
       toast.success(response.data.message);
     } catch (error) {
       toast.error(error.response?.data?.detail || "Master workbook import failed");
@@ -273,6 +303,27 @@ const EmployeeManagement = () => {
     if (masterWorkbookInputRef.current) masterWorkbookInputRef.current.value = "";
   };
 
+  const rosterCounts = useMemo(() => ({
+    all: employees.length,
+    active: employees.filter((employee) => employee.active).length,
+    inactive: employees.filter((employee) => !employee.active).length,
+    blacklisted: employees.filter((employee) => employee.blacklisted).length,
+  }), [employees]);
+
+  const visibleEmployees = useMemo(() => {
+    const query = rosterQuery.trim().toLowerCase();
+    return employees
+      .filter((employee) => {
+        if (rosterFilter === "active" && !employee.active) return false;
+        if (rosterFilter === "inactive" && employee.active) return false;
+        if (rosterFilter === "blacklisted" && !employee.blacklisted) return false;
+        if (!query) return true;
+        return [employee.display_name, employee.first_name, employee.last_name, employee.service_number]
+          .some((value) => String(value || "").toLowerCase().includes(query));
+      })
+      .sort((a, b) => a.display_name.localeCompare(b.display_name, undefined, { sensitivity: "base" }));
+  }, [employees, rosterFilter, rosterQuery]);
+
   return (
     <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
       <div className="max-w-7xl mx-auto">
@@ -284,54 +335,54 @@ const EmployeeManagement = () => {
           Back to Dashboard
         </button>
 
-        <div className="flex items-center justify-between mb-8 flex-wrap gap-4">
-          <h1
-            className="text-3xl font-bold text-slate-900 sm:text-5xl"
-            style={{ fontFamily: "Outfit" }}
-          >
-            Employee Management
-          </h1>
-          <div className="flex gap-3 flex-wrap">
-            <button
-              data-testid="import-master-workbook-btn"
-              onClick={() => setShowMasterImportModal(true)}
-              className="h-16 px-6 bg-indigo-600 hover:bg-indigo-700 text-white text-lg font-semibold rounded-2xl active:scale-95 transition-all flex items-center gap-3"
-            >
-              <FileSpreadsheet className="w-6 h-6" />
-              Import Master Workbook
-            </button>
-            <button
-              data-testid="import-csv-btn"
-              onClick={() => setShowImportModal(true)}
-              className="h-16 px-6 bg-blue-600 hover:bg-blue-700 text-white text-lg font-semibold rounded-2xl active:scale-95 transition-all flex items-center gap-3"
-            >
-              <FileUp className="w-6 h-6" />
-              Import CSV
-            </button>
-            <button
-              data-testid="add-employee-btn"
-              onClick={() => {
-                setEditingEmployee(null);
-                resetForm();
-                setShowModal(true);
-              }}
-              className="h-16 px-8 bg-emerald-600 hover:bg-emerald-700 text-white text-lg font-semibold rounded-2xl active:scale-95 transition-all flex items-center gap-3"
-            >
-              <Plus className="w-6 h-6" />
-              Add Employee
-            </button>
+        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="text-3xl font-bold text-slate-900 sm:text-5xl" style={{ fontFamily: "Outfit" }}>Employee Management</h1>
+            <p className="mt-2 text-slate-600">Search, maintain, and update the Joe Room roster.</p>
           </div>
+          <div className="rounded-2xl bg-emerald-100 px-4 py-3 text-emerald-900"><span className="text-2xl font-bold">{rosterCounts.active}</span><span className="ml-2 text-sm font-semibold">active employees</span></div>
         </div>
 
+        <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700"><UsersRound className="h-5 w-5" /></div>
+              <div><h2 className="font-bold text-slate-900">Roster actions</h2><p className="mt-1 text-sm text-slate-600">Use Joe Bill Manager for the full roster; CSV is for custom bulk changes.</p></div>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+              <button data-testid="import-master-workbook-btn" onClick={() => setShowMasterImportModal(true)} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 font-semibold text-white transition hover:bg-indigo-700 active:scale-95"><FileSpreadsheet className="h-5 w-5" />Import Joe Bill Manager</button>
+              <button data-testid="import-csv-btn" onClick={() => setShowImportModal(true)} className="flex h-11 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 font-semibold text-blue-800 transition hover:bg-blue-100 active:scale-95"><FileUp className="h-5 w-5" />Import CSV</button>
+              <button data-testid="add-employee-btn" onClick={() => { setEditingEmployee(null); resetForm(); setShowModal(true); }} className="flex h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 font-semibold text-white transition hover:bg-emerald-700 active:scale-95"><Plus className="h-5 w-5" />Add employee</button>
+            </div>
+          </div>
+        </section>
+
+        {rosterUpdateSummary && (
+          <section className="mb-5 flex items-start justify-between gap-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
+            <div><h2 className="font-bold">Roster updated</h2><p className="mt-1 text-sm">{rosterUpdateSummary.source}: {rosterUpdateSummary.added} added, {rosterUpdateSummary.unchanged} unchanged. The roster now has {rosterUpdateSummary.activeCount} active employees.</p></div>
+            <button type="button" onClick={() => setRosterUpdateSummary(null)} className="rounded-lg p-1 text-emerald-800 hover:bg-emerald-100" aria-label="Dismiss roster update summary"><X className="h-5 w-5" /></button>
+          </section>
+        )}
+
+        <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="relative min-w-0 flex-1 lg:max-w-xl"><Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" /><input value={rosterQuery} onChange={(event) => setRosterQuery(event.target.value)} placeholder="Search name, rank, or service number" className="h-12 w-full rounded-xl border border-slate-300 bg-white pl-11 pr-4 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100" /></div>
+            <div className="flex flex-wrap gap-2">
+              {[['all', `All ${rosterCounts.all}`], ['active', `Active ${rosterCounts.active}`], ['inactive', `Inactive ${rosterCounts.inactive}`], ['blacklisted', `Blacklisted ${rosterCounts.blacklisted}`]].map(([filter, label]) => <button key={filter} type="button" onClick={() => setRosterFilter(filter)} className={`rounded-full px-3 py-2 text-sm font-semibold transition ${rosterFilter === filter ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{label}</button>)}
+            </div>
+          </div>
+          <p className="mt-3 text-sm text-slate-500">Showing {visibleEmployees.length} of {rosterCounts.all} employees, sorted alphabetically.</p>
+        </section>
+
         <div className="space-y-3 md:hidden">
-          {employees.map((employee) => (
+          {visibleEmployees.map((employee) => (
             <div key={employee.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <div className="flex items-center gap-3">
                 {employee.photo ? <img src={employee.photo} alt={employee.display_name} className="h-12 w-12 rounded-full border-2 border-slate-200 object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-slate-200 bg-slate-100"><User className="h-6 w-6 text-slate-400" /></div>}
                 <div className="min-w-0 flex-1"><div className="truncate font-bold text-slate-900">{employee.display_name}</div><div className="text-sm text-slate-500">{employee.service_number} · {employee.first_name} {employee.last_name}</div></div>
               </div>
               <div className="mt-3 flex items-center justify-between"><span className={`font-bold ${employee.balance > 50 ? "text-red-600" : "text-slate-900"}`}>${employee.balance.toFixed(2)}</span><div className="flex gap-1"><span className={`rounded-full px-3 py-1 text-sm font-medium ${employee.active ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{employee.active ? "Active" : "Inactive"}</span>{employee.blacklisted && <span className="rounded-full bg-red-100 px-3 py-1 text-sm font-medium text-red-700">Blacklisted</span>}</div></div>
-              <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">{employee.blacklisted && <button data-testid={`remove-blacklist-${employee.id}`} onClick={() => handleRemoveBlacklist(employee.id)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-green-600 hover:bg-green-100"><Unlock className="h-5 w-5" />Restore</button>}<button data-testid={`edit-employee-${employee.id}`} onClick={() => handleEdit(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-blue-600 hover:bg-blue-100"><Edit className="h-5 w-5" />Edit</button><button data-testid={`delete-employee-${employee.id}`} onClick={() => handleDelete(employee.id)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-red-600 hover:bg-red-100"><Trash2 className="h-5 w-5" />Delete</button></div>
+              <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">{employee.blacklisted && <button data-testid={`remove-blacklist-${employee.id}`} onClick={() => handleRemoveBlacklist(employee.id)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-green-600 hover:bg-green-100"><Unlock className="h-5 w-5" />Clear blacklist</button>}<button data-testid={`edit-employee-${employee.id}`} onClick={() => handleEdit(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-blue-600 hover:bg-blue-100"><Edit className="h-5 w-5" />Edit</button>{employee.active ? <button data-testid={`archive-employee-${employee.id}`} onClick={() => handleArchive(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-amber-700 hover:bg-amber-100"><Archive className="h-5 w-5" />Archive</button> : <button data-testid={`restore-employee-${employee.id}`} onClick={() => handleRestoreEmployee(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-emerald-700 hover:bg-emerald-100"><RotateCcw className="h-5 w-5" />Restore</button>}</div>
             </div>
           ))}
         </div>
@@ -340,17 +391,11 @@ const EmployeeManagement = () => {
             <table className="w-full">
               <thead className="bg-slate-50 border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-4 text-left text-sm font-bold text-slate-700 uppercase">
-                    Photo
+                  <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">
+                    Employee
                   </th>
                   <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">
                     Service No.
-                  </th>
-                  <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">
-                    Name
-                  </th>
-                  <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">
-                    Display Name
                   </th>
                   <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">
                     Balance
@@ -364,29 +409,20 @@ const EmployeeManagement = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {employees.map((employee) => (
+                {visibleEmployees.map((employee) => (
                   <tr key={employee.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-4">
-                      {employee.photo ? (
-                        <img
-                          src={employee.photo}
-                          alt={employee.display_name}
-                          className="w-12 h-12 rounded-full object-cover border-2 border-slate-200"
-                        />
-                      ) : (
-                        <div className="w-12 h-12 rounded-full bg-slate-100 border-2 border-slate-200 flex items-center justify-center">
-                          <User className="w-6 h-6 text-slate-400" />
-                        </div>
-                      )}
+                    <td className="px-6 py-4">
+                      <div className="flex min-w-[220px] items-center gap-3">
+                        {employee.photo ? (
+                          <img src={employee.photo} alt={employee.display_name} className="h-11 w-11 rounded-full border-2 border-slate-200 object-cover" />
+                        ) : (
+                          <div className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-slate-200 bg-slate-100"><User className="h-5 w-5 text-slate-400" /></div>
+                        )}
+                        <div className="min-w-0"><div className="truncate font-semibold text-slate-900">{employee.display_name}</div><div className="truncate text-sm text-slate-500">{employee.first_name} {employee.last_name}</div></div>
+                      </div>
                     </td>
                     <td className="px-6 py-4 text-slate-900 font-medium">
                       {employee.service_number}
-                    </td>
-                    <td className="px-6 py-4 text-slate-900">
-                      {employee.first_name} {employee.last_name}
-                    </td>
-                    <td className="px-6 py-4 text-slate-900 font-medium">
-                      {employee.display_name}
                     </td>
                     <td className="px-6 py-4">
                       <span
@@ -428,13 +464,15 @@ const EmployeeManagement = () => {
                         >
                           <Edit className="w-5 h-5" />
                         </button>
-                        <button
-                          data-testid={`delete-employee-${employee.id}`}
-                          onClick={() => handleDelete(employee.id)}
-                          className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-red-100 text-red-600 active:scale-95 transition-all"
-                        >
-                          <Trash2 className="w-5 h-5" />
-                        </button>
+                        {employee.active ? (
+                          <button data-testid={`archive-employee-${employee.id}`} onClick={() => handleArchive(employee)} className="flex h-10 items-center justify-center rounded-lg px-2 text-amber-700 transition-all hover:bg-amber-100 active:scale-95" title="Archive employee">
+                            <Archive className="w-5 h-5" />
+                          </button>
+                        ) : (
+                          <button data-testid={`restore-employee-${employee.id}`} onClick={() => handleRestoreEmployee(employee)} className="flex h-10 items-center justify-center rounded-lg px-2 text-emerald-700 transition-all hover:bg-emerald-100 active:scale-95" title="Restore employee">
+                            <RotateCcw className="w-5 h-5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -585,7 +623,7 @@ const EmployeeManagement = () => {
                 <input
                   data-testid="employee-balance-input"
                   type="number"
-                  step="0.01"
+                  step="1"
                   required
                   value={formData.balance}
                   onChange={(e) =>
@@ -593,6 +631,7 @@ const EmployeeManagement = () => {
                   }
                   className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
                 />
+                <p className="mt-2 text-sm text-slate-500">Use the arrows for $1 changes, or type an exact amount when cents are needed.</p>
               </div>
               <div className="flex items-center gap-3">
                 <input

@@ -84,7 +84,7 @@ const Settings = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
+    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
       <div className="max-w-4xl mx-auto">
         <button
           onClick={() => navigate('/committee-dashboard')}
@@ -94,15 +94,15 @@ const Settings = () => {
           Back to Dashboard
         </button>
 
-        <h1 className="text-5xl font-bold text-slate-900 mb-8" style={{fontFamily: 'Outfit'}}>Settings</h1>
+        <h1 className="mb-6 text-3xl font-bold text-slate-900 sm:mb-8 sm:text-5xl" style={{fontFamily: 'Outfit'}}>Settings</h1>
 
         {/* Version Info */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 mb-6">
+        <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
           <div className="flex items-center gap-3 mb-4">
             <Info className="w-8 h-8 text-blue-600" />
             <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Application Info</h2>
           </div>
-          <div className="grid grid-cols-2 gap-6">
+          <div className="grid gap-4 sm:grid-cols-2 sm:gap-6">
             <div>
               <div className="text-sm font-bold uppercase tracking-wide text-slate-500 mb-1">Version</div>
               <div className="text-2xl font-bold text-slate-900" data-testid="app-version">
@@ -125,7 +125,7 @@ const Settings = () => {
         </div>
 
         {/* Thresholds */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 mb-6">
+        <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
           <div className="flex items-center gap-3 mb-6">
             <AlertTriangle className="w-8 h-8 text-amber-600" />
             <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>
@@ -139,7 +139,7 @@ const Settings = () => {
               <p className="text-sm text-amber-800 mb-4">
                 Users will see a warning at login when their balance exceeds this amount for longer than the set days.
               </p>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="block text-sm font-semibold text-slate-700 mb-2">Balance ($)</label>
                   <input
@@ -169,7 +169,7 @@ const Settings = () => {
               <p className="text-sm text-red-800 mb-4">
                 Users will be automatically blacklisted when their balance exceeds this amount for longer than the set days.
               </p>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="block text-sm font-semibold text-slate-700 mb-2">Balance ($)</label>
                   <input
@@ -207,7 +207,7 @@ const Settings = () => {
         </div>
 
         {/* PIN Update */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
           <div className="flex items-center gap-3 mb-6">
             <Lock className="w-8 h-8 text-slate-700" />
             <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Update Committee PIN</h2>

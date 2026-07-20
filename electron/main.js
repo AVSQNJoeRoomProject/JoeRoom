@@ -1,11 +1,12 @@
-const { app, BrowserWindow } = require("electron");
-const { spawn } = require("child_process");
+const { app, BrowserWindow, dialog } = require("electron");
+const { execFile, spawn } = require("child_process");
 const path = require("path");
 const http = require("http");
 
 let backendProcess;
 let backendStartTimer;
 let isQuitting = false;
+let isStoppingBackend = false;
 
 function getBackendPath() {
   if (app.isPackaged) {
@@ -73,9 +74,42 @@ function stopBackend() {
   isQuitting = true;
   clearTimeout(backendStartTimer);
 
-  if (backendProcess && !backendProcess.killed) {
-    backendProcess.kill();
+  if (!backendProcess?.pid || isStoppingBackend) {
+    return;
   }
+
+  isStoppingBackend = true;
+  const backendPid = backendProcess.pid;
+  backendProcess = undefined;
+
+  if (process.platform === "win32") {
+    // A packaged backend can leave child processes behind on Windows when the
+    // Electron window closes. taskkill /T closes its full process tree.
+    execFile("taskkill.exe", ["/pid", String(backendPid), "/t", "/f"], { windowsHide: true }, () => {});
+  } else {
+    process.kill(backendPid, "SIGTERM");
+  }
+}
+
+function isBackendPortInUse() {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (!settled) {
+        settled = true;
+        resolve(result);
+      }
+    };
+    const request = http.get("http://127.0.0.1:8000/docs", (response) => {
+      response.resume();
+      finish(true);
+    });
+    request.setTimeout(750, () => {
+      request.destroy();
+      finish(false);
+    });
+    request.once("error", () => finish(false));
+  });
 }
 
 async function createWindow() {
@@ -97,7 +131,15 @@ async function createWindow() {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (await isBackendPortInUse()) {
+    dialog.showErrorBox(
+      "JoeRoom already running",
+      "Another app is already using JoeRoom's local backend. Close the other JoeRoom window and try again.",
+    );
+    app.quit();
+    return;
+  }
   startBackend();
   waitForBackend(createWindow);
 });

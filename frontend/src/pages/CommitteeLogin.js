@@ -42,7 +42,7 @@ const CommitteeLogin = () => {
   const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '←'];
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
+    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
       <div className="max-w-2xl mx-auto">
         <button
           data-testid="back-to-employee-select-btn"
@@ -53,23 +53,23 @@ const CommitteeLogin = () => {
           Back to Employee Select
         </button>
 
-        <div className="bg-white rounded-3xl shadow-lg border border-slate-200 p-12">
-          <div className="flex items-center justify-center mb-8">
-            <Lock className="w-16 h-16 text-slate-700" strokeWidth={2} />
+        <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-lg sm:p-12">
+          <div className="mb-5 flex items-center justify-center sm:mb-8">
+            <Lock className="h-12 w-12 text-slate-700 sm:h-16 sm:w-16" strokeWidth={2} />
           </div>
           <h1 className="text-4xl font-bold text-slate-900 text-center mb-4" style={{fontFamily: 'Outfit'}}>
             Committee Login
           </h1>
-          <p className="text-xl text-slate-600 text-center mb-12" style={{fontFamily: 'DM Sans'}}>
+          <p className="mb-6 text-center text-lg text-slate-600 sm:mb-12 sm:text-xl" style={{fontFamily: 'DM Sans'}}>
             Enter your 4-digit PIN
           </p>
 
           {/* PIN Display */}
-          <div className="flex items-center justify-center gap-4 mb-12">
+          <div className="mb-7 flex items-center justify-center gap-3 sm:mb-12 sm:gap-4">
             {[0, 1, 2, 3].map((i) => (
               <div
                 key={i}
-                className="w-16 h-16 rounded-xl border-2 border-slate-300 flex items-center justify-center bg-slate-50"
+                className="flex h-12 w-12 items-center justify-center rounded-xl border-2 border-slate-300 bg-slate-50 sm:h-16 sm:w-16"
               >
                 {pin[i] && <div className="w-4 h-4 rounded-full bg-emerald-600"></div>}
               </div>
@@ -77,7 +77,7 @@ const CommitteeLogin = () => {
           </div>
 
           {/* Number Pad */}
-          <div className="grid grid-cols-3 gap-4 max-w-md mx-auto">
+          <div className="mx-auto grid max-w-md grid-cols-3 gap-3 sm:gap-4">
             {digits.map((digit) => (
               <button
                 key={digit}
@@ -92,7 +92,7 @@ const CommitteeLogin = () => {
                   }
                 }}
                 disabled={loading}
-                className="h-20 text-2xl font-bold bg-slate-100 hover:bg-slate-200 text-slate-900 rounded-2xl active:scale-95 transition-all disabled:opacity-50"
+                className="h-16 rounded-2xl bg-slate-100 text-xl font-bold text-slate-900 transition-all hover:bg-slate-200 active:scale-95 disabled:opacity-50 sm:h-20 sm:text-2xl"
               >
                 {digit}
               </button>

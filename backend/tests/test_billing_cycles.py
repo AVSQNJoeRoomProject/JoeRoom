@@ -78,6 +78,40 @@ def create_employee_and_menu(client):
     return employee, snack, five_dollar_item
 
 
+def test_archiving_employee_or_menu_item_is_reversible_and_blocks_ordering():
+    reset_database()
+    with TestClient(app) as client:
+        client.post("/api/setup", json={"committee_pin": "1234"})
+        employee, snack, _ = create_employee_and_menu(client)
+
+        archived_employee = client.delete(f"/api/employees/{employee['id']}")
+        assert archived_employee.status_code == 200, archived_employee.text
+        assert client.get(f"/api/employees/{employee['id']}").json()["active"] is False
+        assert client.post("/api/orders", json={
+            "employee_id": employee["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        }).status_code == 403
+
+        restored_employee = client.put(f"/api/employees/{employee['id']}", json={"active": True})
+        assert restored_employee.status_code == 200, restored_employee.text
+        assert restored_employee.json()["active"] is True
+
+        archived_item = client.delete(f"/api/menu-items/{snack['id']}")
+        assert archived_item.status_code == 200, archived_item.text
+        assert client.get(f"/api/menu-items/{snack['id']}").json()["active"] is False
+        assert snack["id"] not in {
+            item["id"] for item in client.get("/api/menu-items?active_only=true").json()
+        }
+        assert client.post("/api/orders", json={
+            "employee_id": employee["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        }).status_code == 400
+
+        restored_item = client.put(f"/api/menu-items/{snack['id']}", json={"active": True})
+        assert restored_item.status_code == 200, restored_item.text
+        assert restored_item.json()["active"] is True
+
+
 def test_reconcile_keeps_after_freeze_purchases_and_maps_tim_tams():
     reset_database()
     with TestClient(app) as client:

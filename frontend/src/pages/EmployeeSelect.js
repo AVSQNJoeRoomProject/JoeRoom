@@ -2,13 +2,24 @@ import EmployeeCard from "../components/ui/EmployeeCard";
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Search, Settings, AlertTriangle, Users } from "lucide-react";
+import { Search, Settings, AlertTriangle, Users, Clock3 } from "lucide-react";
 import { useSession } from "../contexts/SessionContext";
 import AppHeader from "../components/layout/AppHeader";
 import PageContainer from "../components/layout/PageContainer";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
+const RECENT_EMPLOYEE_IDS_KEY = "joeroom-recent-employee-ids";
+const MAX_RECENT_EMPLOYEES = 6;
+
+const loadRecentEmployeeIds = () => {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(RECENT_EMPLOYEE_IDS_KEY) || "[]");
+    return Array.isArray(stored) ? stored.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+};
 
 const EmployeeSelect = () => {
   const navigate = useNavigate();
@@ -18,6 +29,7 @@ const EmployeeSelect = () => {
   const [loading, setLoading] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [recentEmployeeIds, setRecentEmployeeIds] = useState(loadRecentEmployeeIds);
 
   const [blacklistedEmployee, setBlacklistedEmployee] = useState(null);
 
@@ -61,6 +73,15 @@ const EmployeeSelect = () => {
       console.error("Failed to check warning status");
     }
 
+    startOrdering(employee);
+  };
+
+  const startOrdering = (employee) => {
+    setRecentEmployeeIds((previousIds) => {
+      const nextIds = [employee.id, ...previousIds.filter((id) => id !== employee.id)].slice(0, MAX_RECENT_EMPLOYEES);
+      window.localStorage.setItem(RECENT_EMPLOYEE_IDS_KEY, JSON.stringify(nextIds));
+      return nextIds;
+    });
     selectEmployee(employee);
     navigate("/ordering");
   };
@@ -68,23 +89,39 @@ const EmployeeSelect = () => {
   const proceedWithWarning = () => {
     if (!pendingEmployee) return;
 
-    selectEmployee(pendingEmployee);
-    navigate("/ordering");
+    startOrdering(pendingEmployee);
   };
+
+  const sortedEmployees = useMemo(
+    () => [...employees].sort((a, b) => a.display_name.localeCompare(b.display_name, undefined, { sensitivity: "base" })),
+    [employees],
+  );
 
   const filteredEmployees = useMemo(() => {
     const query = searchQuery.toLowerCase().trim();
 
-    if (!query) return employees;
+    if (!query) return sortedEmployees;
 
-    return employees.filter((employee) => {
+    return sortedEmployees.filter((employee) => {
       return (
         employee.display_name.toLowerCase().includes(query) ||
         employee.first_name.toLowerCase().includes(query) ||
         employee.last_name.toLowerCase().includes(query)
       );
     });
-  }, [employees, searchQuery]);
+  }, [sortedEmployees, searchQuery]);
+
+  const recentEmployees = useMemo(
+    () => recentEmployeeIds
+      .map((id) => employees.find((employee) => employee.id === id))
+      .filter(Boolean),
+    [employees, recentEmployeeIds],
+  );
+  const recentEmployeeIdSet = useMemo(() => new Set(recentEmployees.map((employee) => employee.id)), [recentEmployees]);
+  const isSearching = Boolean(searchQuery.trim());
+  const alphabeticalEmployees = isSearching
+    ? filteredEmployees
+    : filteredEmployees.filter((employee) => !recentEmployeeIdSet.has(employee.id));
 
   const LoadingCard = () => (
     <div className="h-44 animate-pulse rounded-3xl border border-slate-200 bg-white p-5">
@@ -139,16 +176,16 @@ const EmployeeSelect = () => {
           }
         />
 
-        <div className="mb-8">
+        <div className="mb-6 sm:mb-8">
           <h1
-            className="text-5xl font-bold text-slate-900"
+            className="text-3xl font-bold text-slate-900 sm:text-4xl lg:text-5xl"
             style={{ fontFamily: "Outfit" }}
           >
             Welcome!
           </h1>
 
           <p
-            className="mt-2 text-xl text-slate-500"
+            className="mt-2 text-base text-slate-500 sm:text-xl"
             style={{ fontFamily: "DM Sans" }}
           >
             Who are you ordering as today?
@@ -157,7 +194,7 @@ const EmployeeSelect = () => {
 
         {/* Search */}
 
-        <div className="sticky top-0 z-30 mb-8 rounded-3xl bg-slate-100 pb-5">
+        <div className="sticky top-0 z-30 mb-6 rounded-3xl bg-slate-100 pb-4 sm:mb-8 sm:pb-5">
           <div className="relative">
             <Search
               className="absolute left-6 top-1/2 -translate-y-1/2 text-slate-400"
@@ -167,10 +204,10 @@ const EmployeeSelect = () => {
             <input
               data-testid="employee-search-input"
               type="text"
-              placeholder="Search your name..."
+              placeholder="Search name or rank..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-16 w-full rounded-3xl border border-slate-300 bg-white pl-16 pr-6 text-lg shadow-sm transition focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-100"
+              className="h-14 w-full rounded-3xl border border-slate-300 bg-white pl-14 pr-4 text-base shadow-sm transition focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-100 sm:h-16 sm:pl-16 sm:pr-6 sm:text-lg"
             />
           </div>
 
@@ -182,7 +219,7 @@ const EmployeeSelect = () => {
 
               <div>
                 <p className="text-sm font-semibold text-slate-800">
-                  {filteredEmployees.length} Employees
+                  {isSearching ? filteredEmployees.length : sortedEmployees.length} Employees
                 </p>
 
                 <p className="text-xs text-slate-500">Tap your card to begin</p>
@@ -191,38 +228,47 @@ const EmployeeSelect = () => {
           </div>
         </div>
 
-        {/* Employee Grid */}
+        {loading ? (
+          <div className="grid grid-cols-1 gap-3 pb-6 sm:grid-cols-2 sm:gap-4 sm:pb-8 xl:grid-cols-3">
+            {Array.from({ length: 8 }).map((_, index) => <LoadingCard key={index} />)}
+          </div>
+        ) : filteredEmployees.length === 0 ? (
+          <EmptyState />
+        ) : (
+          <div className="space-y-7 pb-8">
+            {!isSearching && recentEmployees.length > 0 && (
+              <section>
+                <div className="mb-3 flex items-center gap-2">
+                  <Clock3 className="h-5 w-5 text-indigo-600" />
+                  <h2 className="text-lg font-bold text-slate-900">Recently used</h2>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {recentEmployees.map((employee) => (
+                    <EmployeeCard key={employee.id} employee={employee} recent onClick={() => handleEmployeeSelect(employee)} />
+                  ))}
+                </div>
+              </section>
+            )}
 
-        <div
-          className="grid gap-5 pb-8"
-          style={{
-            gridTemplateColumns: "repeat(auto-fit,minmax(270px,1fr))",
-          }}
-        >
-          {loading ? (
-            Array.from({ length: 8 }).map((_, index) => (
-              <LoadingCard key={index} />
-            ))
-          ) : filteredEmployees.length === 0 ? (
-            <div className="col-span-full">
-              <EmptyState />
-            </div>
-          ) : (
-            filteredEmployees.map((employee) => (
-              <EmployeeCard
-                key={employee.id}
-                employee={employee}
-                onClick={() => handleEmployeeSelect(employee)}
-              />
-            ))
-          )}
-        </div>
+            <section>
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h2 className="text-lg font-bold text-slate-900">{isSearching ? "Search results" : "All employees"}</h2>
+                {!isSearching && recentEmployees.length > 0 && <span className="text-sm text-slate-500">Alphabetical</span>}
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {alphabeticalEmployees.map((employee) => (
+                  <EmployeeCard key={employee.id} employee={employee} onClick={() => handleEmployeeSelect(employee)} />
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
       </PageContainer>
 
       {/* Blacklisted Modal */}
       {blacklistedEmployee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6">
-          <div className="w-full max-w-lg rounded-3xl bg-white p-8 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 sm:p-6">
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
             <div className="mb-6 flex justify-center">
               <div className="flex h-20 w-20 items-center justify-center rounded-full bg-red-100">
                 <AlertTriangle className="h-10 w-10 text-red-600" />
@@ -254,8 +300,8 @@ const EmployeeSelect = () => {
 
       {/* Warning Modal */}
       {warningData && pendingEmployee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6">
-          <div className="w-full max-w-lg rounded-3xl bg-white p-8 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 sm:p-6">
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
             <div className="mb-6 flex justify-center">
               <div className="flex h-20 w-20 items-center justify-center rounded-full bg-amber-100">
                 <AlertTriangle className="h-10 w-10 text-amber-600" />

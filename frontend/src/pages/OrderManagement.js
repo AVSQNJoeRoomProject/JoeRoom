@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Trash2, Edit, X, Plus, Minus, User } from 'lucide-react';
@@ -20,11 +20,7 @@ const OrderManagement = () => {
   const [showAddItem, setShowAddItem] = useState(false);
   const navigate = useNavigate();
 
-  useEffect(() => {
-    loadData();
-  }, [filter]);
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const params = filter === 'unexported' ? '?exported=false' : filter === 'exported' ? '?exported=true' : '';
@@ -41,7 +37,11 @@ const OrderManagement = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [filter]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
   const handleDelete = async (orderId) => {
     if (!window.confirm('Delete this order? This will refund the balance and restore inventory.')) return;
@@ -107,7 +107,7 @@ const OrderManagement = () => {
   const totalAmount = editedItems.reduce((sum, i) => sum + i.price_at_time * i.quantity, 0);
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
+    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
       <div className="max-w-7xl mx-auto">
         <button
           onClick={() => navigate('/committee-dashboard')}
