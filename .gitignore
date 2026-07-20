@@ -29,6 +29,17 @@ next-env.d.ts
 /build
 dist/
 dist
+backend/build/
+backend/dist/
+frontend/build/
+backend/.pytest_cache/
+
+# Local JoeRoom data and packaging helpers
+backend/database/restore-safety/
+backend/database/JoeRoom-before-*.db
+.pnpm-store/
+pnpm-lock.yaml
+pnpm-workspace.yaml
 
 # Environment files (comprehensive coverage)
 

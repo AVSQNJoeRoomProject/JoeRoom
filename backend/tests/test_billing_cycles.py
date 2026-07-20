@@ -4,6 +4,7 @@ import io
 import os
 import tempfile
 import uuid
+import zipfile
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -110,6 +111,40 @@ def test_archiving_employee_or_menu_item_is_reversible_and_blocks_ordering():
         restored_item = client.put(f"/api/menu-items/{snack['id']}", json={"active": True})
         assert restored_item.status_code == 200, restored_item.text
         assert restored_item.json()["active"] is True
+
+
+def test_data_backup_transfer_kit_and_restore_keep_a_safety_copy():
+    reset_database()
+    with TestClient(app) as client:
+        assert client.post("/api/setup", json={"committee_pin": "1234"}).status_code == 200
+        original_employee, _, _ = create_employee_and_menu(client)
+
+        backup = client.get("/api/data/backup")
+        assert backup.status_code == 200, backup.text
+        assert backup.headers["content-type"].startswith("application/zip")
+        with zipfile.ZipFile(io.BytesIO(backup.content)) as archive:
+            assert {"JoeRoom.db", "manifest.json"}.issubset(archive.namelist())
+
+        added_after_backup = client.post("/api/employees", json={
+            "first_name": "Later",
+            "last_name": "Employee",
+            "display_name": "Employee, Later",
+        })
+        assert added_after_backup.status_code == 200, added_after_backup.text
+
+        restored = client.post(
+            "/api/data/restore",
+            files={"file": ("JoeRoom-data-backup.zip", backup.content, "application/zip")},
+        )
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["safety_copy"].startswith("JoeRoom-before-restore-")
+        employees_after_restore = client.get("/api/employees").json()
+        assert [employee["id"] for employee in employees_after_restore] == [original_employee["id"]]
+
+        transfer_kit = client.get("/api/data/transfer-kit")
+        assert transfer_kit.status_code == 200, transfer_kit.text
+        with zipfile.ZipFile(io.BytesIO(transfer_kit.content)) as archive:
+            assert {"JoeRoom.db", "manifest.json", "README.txt"}.issubset(archive.namelist())
 
 
 def test_reconcile_keeps_after_freeze_purchases_and_maps_tim_tams():

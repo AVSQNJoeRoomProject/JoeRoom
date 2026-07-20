@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Lock, Save, Info, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, Lock, Save, Info, AlertTriangle, Database, Download, ShieldCheck, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
@@ -19,6 +19,10 @@ const Settings = () => {
   });
   const [loading, setLoading] = useState(false);
   const [savingThresholds, setSavingThresholds] = useState(false);
+  const [backupBusy, setBackupBusy] = useState('');
+  const [restoreFile, setRestoreFile] = useState(null);
+  const [restoreConfirmation, setRestoreConfirmation] = useState('');
+  const [restoring, setRestoring] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -80,6 +84,56 @@ const Settings = () => {
       toast.error('Failed to update thresholds');
     } finally {
       setSavingThresholds(false);
+    }
+  };
+
+  const downloadDataFile = async (endpoint, fallbackName, busyKey) => {
+    setBackupBusy(busyKey);
+    try {
+      const response = await axios.get(`${API}${endpoint}`, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([response.data], { type: 'application/zip' }));
+      const contentDisposition = response.headers['content-disposition'];
+      const filename = contentDisposition?.match(/filename="?([^";]+)"?/)?.[1] || fallbackName;
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success('Your JoeRoom data download is ready. Store it somewhere separate.');
+    } catch (error) {
+      toast.error('Could not create the data download. Please try again.');
+    } finally {
+      setBackupBusy('');
+    }
+  };
+
+  const handleRestore = async (e) => {
+    e.preventDefault();
+    if (!restoreFile) {
+      toast.error('Choose a JoeRoom backup ZIP or database file first.');
+      return;
+    }
+    if (restoreConfirmation !== 'RESTORE') {
+      toast.error('Type RESTORE to confirm replacing the current app data.');
+      return;
+    }
+
+    setRestoring(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', restoreFile);
+      const response = await axios.post(`${API}/data/restore`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+      });
+      toast.success(response.data.message);
+      setRestoreFile(null);
+      setRestoreConfirmation('');
+    } catch (error) {
+      toast.error(error.response?.data?.detail || 'Could not restore that backup. Your current data was not replaced.');
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -202,6 +256,93 @@ const Settings = () => {
             >
               <Save className="w-6 h-6" />
               {savingThresholds ? 'Saving...' : 'Save Thresholds'}
+            </button>
+          </form>
+        </div>
+
+        {/* Data backup and transfer */}
+        <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
+          <div className="flex items-center gap-3 mb-3">
+            <Database className="w-8 h-8 text-indigo-600" />
+            <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>
+              Data Backup & PC Transfer
+            </h2>
+          </div>
+          <p className="mb-6 text-slate-600">
+            Backups contain the roster, balances, orders, settings, and every billing-cycle history snapshot. They are created safely while JoeRoom is open.
+          </p>
+
+          <div className="grid gap-4 md:grid-cols-2 mb-6">
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+              <h3 className="font-bold text-indigo-950 mb-2">Regular data backup</h3>
+              <p className="text-sm text-indigo-900 mb-4">
+                Save this ZIP to a USB drive or cloud folder before updates or important billing work.
+              </p>
+              <button
+                type="button"
+                onClick={() => downloadDataFile('/data/backup', 'JoeRoom-data-backup.zip', 'backup')}
+                disabled={Boolean(backupBusy)}
+                className="w-full h-12 rounded-xl bg-indigo-600 text-white font-bold hover:bg-indigo-700 disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                <Download className="w-5 h-5" />
+                {backupBusy === 'backup' ? 'Preparing backup...' : 'Download data backup'}
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+              <h3 className="font-bold text-emerald-950 mb-2">Move to another PC</h3>
+              <p className="text-sm text-emerald-900 mb-4">
+                Downloads the data and a README. Add the current JoeRoom Setup EXE to the same transfer folder.
+              </p>
+              <button
+                type="button"
+                onClick={() => downloadDataFile('/data/transfer-kit', 'JoeRoom-data-transfer-kit.zip', 'transfer')}
+                disabled={Boolean(backupBusy)}
+                className="w-full h-12 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                <Download className="w-5 h-5" />
+                {backupBusy === 'transfer' ? 'Preparing transfer kit...' : 'Download data transfer kit'}
+              </button>
+            </div>
+          </div>
+
+          <form onSubmit={handleRestore} className="rounded-xl border border-amber-300 bg-amber-50 p-4">
+            <div className="flex gap-3">
+              <ShieldCheck className="w-6 h-6 shrink-0 text-amber-700" />
+              <div>
+                <h3 className="font-bold text-amber-950">Restore JoeRoom data</h3>
+                <p className="mt-1 text-sm text-amber-900">
+                  This replaces the current data. JoeRoom validates the backup first and automatically keeps a dated pre-restore safety copy.
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
+              <label className="block">
+                <span className="mb-1 block text-sm font-semibold text-slate-700">Backup ZIP or JoeRoom.db</span>
+                <input
+                  type="file"
+                  accept=".zip,.db,application/zip,application/x-sqlite3"
+                  onChange={(e) => setRestoreFile(e.target.files?.[0] || null)}
+                  className="block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-sm font-semibold text-slate-700">Type RESTORE to confirm</span>
+                <input
+                  value={restoreConfirmation}
+                  onChange={(e) => setRestoreConfirmation(e.target.value)}
+                  placeholder="RESTORE"
+                  className="w-full h-10 rounded-lg border border-slate-300 bg-white px-3 font-semibold uppercase"
+                />
+              </label>
+            </div>
+            <button
+              type="submit"
+              disabled={restoring || !restoreFile || restoreConfirmation !== 'RESTORE'}
+              className="mt-4 h-12 rounded-xl bg-amber-700 px-5 text-white font-bold hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50 flex items-center gap-2"
+            >
+              <Upload className="w-5 h-5" />
+              {restoring ? 'Restoring safely...' : 'Restore selected data'}
             </button>
           </form>
         </div>

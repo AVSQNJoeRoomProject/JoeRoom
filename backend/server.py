@@ -1,4 +1,4 @@
-from database import create_db_and_tables, db
+from database import DATABASE_PATH, create_db_and_tables, db, engine
 from fastapi import FastAPI, APIRouter, File, HTTPException, UploadFile
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -15,6 +15,9 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl import load_workbook
 import io
+import json
+import sqlite3
+import zipfile
 from fastapi.responses import StreamingResponse
 
 ROOT_DIR = Path(__file__).parent
@@ -25,6 +28,112 @@ app = FastAPI()
 
 # Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
+
+MAX_BACKUP_BYTES = 128 * 1024 * 1024
+
+
+def _backup_timestamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+
+def _database_snapshot_bytes() -> bytes:
+    """Create a consistent SQLite snapshot without asking the user to close JoeRoom."""
+    try:
+        source = sqlite3.connect(str(DATABASE_PATH))
+        destination = sqlite3.connect(":memory:")
+        try:
+            source.backup(destination)
+            return destination.serialize()
+        finally:
+            destination.close()
+            source.close()
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=500, detail=f"Could not create a database backup: {exc}") from exc
+
+
+def _build_data_archive(include_transfer_readme: bool = False) -> bytes:
+    database_bytes = _database_snapshot_bytes()
+    manifest = {
+        "format": "JoeRoom data backup",
+        "format_version": 1,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "database_filename": "JoeRoom.db",
+    }
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("JoeRoom.db", database_bytes)
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+        if include_transfer_readme:
+            archive.writestr(
+                "README.txt",
+                "JOEROOM DATA TRANSFER KIT\n\n"
+                "This archive contains a consistent copy of JoeRoom.db, including the roster, "
+                "balances, orders, settings, and billing-cycle history.\n\n"
+                "To restore it on another PC:\n"
+                "1. Install the matching JoeRoom Setup EXE and open JoeRoom once.\n"
+                "2. In Settings, choose Restore JoeRoom data and select this ZIP file.\n"
+                "3. Restart JoeRoom when prompted.\n\n"
+                "This data kit does not include the installer. Add the current JoeRoom Setup EXE "
+                "to the same transfer folder before moving PCs.\n",
+            )
+    return output.getvalue()
+
+
+def _extract_and_validate_restore_database(filename: str, contents: bytes) -> bytes:
+    if len(contents) > MAX_BACKUP_BYTES:
+        raise HTTPException(status_code=413, detail="The backup file is too large.")
+
+    database_bytes = contents
+    if filename.lower().endswith(".zip"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(contents)) as archive:
+                database_entry = next(
+                    (
+                        entry
+                        for entry in archive.infolist()
+                        if Path(entry.filename).name.lower() == "joeroom.db"
+                    ),
+                    None,
+                )
+                if database_entry is None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="That ZIP does not contain a JoeRoom.db backup.",
+                    )
+                if database_entry.file_size > MAX_BACKUP_BYTES:
+                    raise HTTPException(status_code=413, detail="The database in that ZIP is too large.")
+                database_bytes = archive.read(database_entry)
+        except zipfile.BadZipFile as exc:
+            raise HTTPException(status_code=422, detail="The selected file is not a valid ZIP backup.") from exc
+
+    if not database_bytes:
+        raise HTTPException(status_code=422, detail="The selected backup is empty.")
+
+    try:
+        connection = sqlite3.connect(":memory:")
+        try:
+            connection.deserialize(database_bytes)
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            required_tables = {"settings", "employees", "menu_items", "orders"}
+            if not required_tables.issubset(tables):
+                raise HTTPException(
+                    status_code=422,
+                    detail="That file is not a complete JoeRoom database backup.",
+                )
+            integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                raise HTTPException(status_code=422, detail="The selected database failed its integrity check.")
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise HTTPException(status_code=422, detail="The selected file is not a valid SQLite database.") from exc
+
+    return database_bytes
 
 # =====================
 # MODELS
@@ -349,6 +458,82 @@ async def update_settings(update: SettingsUpdate):
     
     await db.settings.update_one({}, {"$set": update_dict})
     return {"message": "Settings updated successfully"}
+
+
+@api_router.get("/data/backup")
+async def download_data_backup():
+    """Download a consistent, portable backup of all JoeRoom data."""
+    timestamp = _backup_timestamp()
+    return StreamingResponse(
+        io.BytesIO(_build_data_archive()),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="JoeRoom-data-backup-{timestamp}.zip"'
+            )
+        },
+    )
+
+
+@api_router.get("/data/transfer-kit")
+async def download_data_transfer_kit():
+    """Download the data half of a PC-transfer kit, with restoration instructions."""
+    timestamp = _backup_timestamp()
+    return StreamingResponse(
+        io.BytesIO(_build_data_archive(include_transfer_readme=True)),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="JoeRoom-data-transfer-kit-{timestamp}.zip"'
+            )
+        },
+    )
+
+
+@api_router.post("/data/restore")
+async def restore_data_backup(file: UploadFile = File(...)):
+    """Replace the live database only after validating and snapshotting it."""
+    filename = file.filename or "JoeRoom-data-backup"
+    contents = await file.read()
+    restored_database = _extract_and_validate_restore_database(filename, contents)
+    current_database = _database_snapshot_bytes()
+
+    restore_dir = DATABASE_PATH.parent / "restore-safety"
+    restore_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = _backup_timestamp()
+    safety_copy = restore_dir / f"JoeRoom-before-restore-{timestamp}.db"
+    safety_copy.write_bytes(current_database)
+
+    candidate_path = DATABASE_PATH.parent / f".JoeRoom-restore-{uuid.uuid4().hex}.db"
+    rollback_path = DATABASE_PATH.parent / f".JoeRoom-rollback-{uuid.uuid4().hex}.db"
+    replaced = False
+    try:
+        candidate_path.write_bytes(restored_database)
+        engine.dispose()
+        os.replace(candidate_path, DATABASE_PATH)
+        replaced = True
+        create_db_and_tables()
+    except Exception as exc:
+        if replaced:
+            try:
+                engine.dispose()
+                rollback_path.write_bytes(current_database)
+                os.replace(rollback_path, DATABASE_PATH)
+                create_db_and_tables()
+            except Exception:
+                pass
+        raise HTTPException(
+            status_code=500,
+            detail="The restore could not be completed. Your pre-restore safety copy was kept.",
+        ) from exc
+    finally:
+        candidate_path.unlink(missing_ok=True)
+        rollback_path.unlink(missing_ok=True)
+
+    return {
+        "message": "JoeRoom data restored. Restart JoeRoom to reload the restored roster and billing history.",
+        "safety_copy": safety_copy.name,
+    }
 
 # =====================
 # COMMITTEE LOGIN
