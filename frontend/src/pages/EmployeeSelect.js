@@ -122,6 +122,23 @@ const EmployeeSelect = () => {
   const alphabeticalEmployees = isSearching
     ? filteredEmployees
     : filteredEmployees.filter((employee) => !recentEmployeeIdSet.has(employee.id));
+  const employeeGroups = useMemo(() => {
+    const groups = new Map();
+
+    alphabeticalEmployees.forEach((employee) => {
+      const firstCharacter = employee.display_name.trim().charAt(0).toUpperCase();
+      const initial = /^[A-Z]$/.test(firstCharacter) ? firstCharacter : "#";
+
+      if (!groups.has(initial)) groups.set(initial, []);
+      groups.get(initial).push(employee);
+    });
+
+    return [...groups.entries()].map(([initial, groupEmployees]) => ({ initial, employees: groupEmployees }));
+  }, [alphabeticalEmployees]);
+
+  const jumpToInitial = (initial) => {
+    document.getElementById(`employee-initial-${initial}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const LoadingCard = () => (
     <div className="h-44 animate-pulse rounded-3xl border border-slate-200 bg-white p-5">
@@ -211,7 +228,7 @@ const EmployeeSelect = () => {
             />
           </div>
 
-          <div className="mt-4 flex items-center">
+          <div className="mt-4 flex flex-wrap items-center gap-3">
             <div className="inline-flex items-center gap-3 rounded-full border border-slate-200 bg-white px-4 py-2 shadow-sm">
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100">
                 <Users size={18} className="text-emerald-700" />
@@ -225,6 +242,23 @@ const EmployeeSelect = () => {
                 <p className="text-xs text-slate-500">Tap your card to begin</p>
               </div>
             </div>
+
+            {!isSearching && employeeGroups.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5" aria-label="Jump to surname initial">
+                <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Jump to</span>
+                {employeeGroups.map(({ initial }) => (
+                  <button
+                    key={initial}
+                    type="button"
+                    onClick={() => jumpToInitial(initial)}
+                    className="flex h-9 min-w-9 items-center justify-center rounded-full border border-slate-200 bg-white px-2 text-sm font-bold text-slate-700 shadow-sm transition hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700 active:scale-95"
+                    aria-label={`Jump to ${initial}`}
+                  >
+                    {initial}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -252,14 +286,32 @@ const EmployeeSelect = () => {
 
             <section>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-lg font-bold text-slate-900">{isSearching ? "Search results" : "All employees"}</h2>
-                {!isSearching && recentEmployees.length > 0 && <span className="text-sm text-slate-500">Alphabetical</span>}
+                <h2 className="text-lg font-bold text-slate-900">{isSearching ? "Search results" : "Employee directory"}</h2>
+                {!isSearching && <span className="text-sm text-slate-500">Alphabetical by surname</span>}
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {alphabeticalEmployees.map((employee) => (
-                  <EmployeeCard key={employee.id} employee={employee} onClick={() => handleEmployeeSelect(employee)} />
-                ))}
-              </div>
+              {isSearching ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {alphabeticalEmployees.map((employee) => (
+                    <EmployeeCard key={employee.id} employee={employee} onClick={() => handleEmployeeSelect(employee)} />
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-7">
+                  {employeeGroups.map(({ initial, employees: employeesForInitial }) => (
+                    <div key={initial} id={`employee-initial-${initial}`} className="scroll-mt-48">
+                      <div className="mb-3 flex items-center gap-3">
+                        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-lg font-bold text-white">{initial}</span>
+                        <span className="text-sm font-medium text-slate-500">{employeesForInitial.length} {employeesForInitial.length === 1 ? "employee" : "employees"}</span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                        {employeesForInitial.map((employee) => (
+                          <EmployeeCard key={employee.id} employee={employee} onClick={() => handleEmployeeSelect(employee)} />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           </div>
         )}
