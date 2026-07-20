@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Required only when packaging the Windows backend executable.
+PyInstaller==6.21.0

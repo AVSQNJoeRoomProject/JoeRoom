@@ -7,7 +7,7 @@ import { useSession } from "../contexts/SessionContext";
 import AppHeader from "../components/layout/AppHeader";
 import PageContainer from "../components/layout/PageContainer";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
 const RECENT_EMPLOYEE_IDS_KEY = "joeroom-recent-employee-ids";
 const MAX_RECENT_EMPLOYEES = 6;

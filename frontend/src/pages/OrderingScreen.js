@@ -14,7 +14,7 @@ import {
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
 
 const ALL_ITEMS_KEY = "__all__";

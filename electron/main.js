@@ -1,5 +1,5 @@
 const { app, BrowserWindow, dialog } = require("electron");
-const { execFile, spawn } = require("child_process");
+const { execFileSync, spawn } = require("child_process");
 const path = require("path");
 const http = require("http");
 
@@ -83,9 +83,18 @@ function stopBackend() {
   backendProcess = undefined;
 
   if (process.platform === "win32") {
-    // A packaged backend can leave child processes behind on Windows when the
-    // Electron window closes. taskkill /T closes its full process tree.
-    execFile("taskkill.exe", ["/pid", String(backendPid), "/t", "/f"], { windowsHide: true }, () => {});
+    // Wait for taskkill to finish before Electron exits. An asynchronous
+    // taskkill can be terminated with Electron itself, leaving the packaged
+    // backend alive and its SQLite database locked.
+    try {
+      execFileSync(
+        "taskkill.exe",
+        ["/pid", String(backendPid), "/t", "/f"],
+        { windowsHide: true, stdio: "ignore" },
+      );
+    } catch {
+      // The process may already have exited during the close sequence.
+    }
   } else {
     process.kill(backendPid, "SIGTERM");
   }
