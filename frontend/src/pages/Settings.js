@@ -260,9 +260,9 @@ const Settings = () => {
         <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
           <div className="mb-3 flex items-center gap-3">
             <Mail className="h-8 w-8 text-indigo-600" />
-            <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>New Card Email Alert</h2>
+            <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Committee email alerts</h2>
           </div>
-          <p className="mb-5 text-slate-600">When a new person creates their own card from the ordering screen, JoeRoom emails the committee so the card can be reviewed.</p>
+          <p className="mb-5 text-slate-600">JoeRoom uses this address for new-card alerts, employee feedback, and the tick-transfer spreadsheet created at each fortnightly billing export.</p>
 
           <form onSubmit={handleNotificationEmailSave} className="space-y-4">
             <label className="block">
@@ -305,7 +305,7 @@ const Settings = () => {
 
             {settings?.gmail_api_ready ? (
               <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-medium text-emerald-900">
-                <p>Gmail is connected as {settings.gmail_account_email}. New-card alerts will use this account.</p>
+                <p>Gmail is connected as {settings.gmail_account_email}. Committee alerts and billing exports will use this account.</p>
                 <button
                   data-testid="reconnect-gmail"
                   type="button"

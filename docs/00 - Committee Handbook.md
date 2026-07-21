@@ -140,7 +140,7 @@ Use a billing cycle so the transferred orders do not change while the Joe Bill M
 
 1. Open **Settings** and select **Download data backup**.
 2. Open **Billing Cycles**.
-3. Freeze the waiting orders and download the tick-transfer workbook.
+3. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and emails the same file to the committee address when Gmail is connected.
 4. Copy the tick columns into the current Joe Bill Manager cycle workbook and complete the usual billing process.
 5. Save the completed Master workbook.
 6. Return to the same cycle in JoeRoom and upload that completed workbook.
@@ -189,7 +189,7 @@ Gmail alerts tell the committee when a person self-adds a card or sends feedback
 
 ### Inside JoeRoom
 
-1. Go to **Settings → New Card Email Alert**.
+1. Go to **Settings → Committee email alerts**.
 2. Enter and save the committee email address. Use commas for more than one recipient.
 3. Upload the downloaded Google client JSON using **Choose Google client JSON** and **Save Google client file**.
 4. Select **Connect Gmail** and sign in as the Gmail sender account.

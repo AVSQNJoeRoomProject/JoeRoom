@@ -55,7 +55,7 @@ const CommitteeLogin = () => {
 
         <main className="flex min-h-0 flex-1 items-center justify-center py-3 sm:py-5">
           <section className="grid w-full max-w-4xl overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-xl shadow-slate-300/40 md:grid-cols-[0.9fr_1.1fr]">
-            <div className="flex min-h-[250px] flex-col justify-between bg-gradient-to-br from-indigo-700 via-indigo-600 to-blue-700 p-6 text-white sm:p-8 md:min-h-[430px]">
+            <div className="flex min-h-[250px] flex-col justify-between bg-slate-900 p-6 text-white sm:p-8 md:min-h-[430px]">
               <div>
                 <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/25 bg-white/10 sm:mb-7 sm:h-14 sm:w-14">
                   <Lock className="h-6 w-6 sm:h-7 sm:w-7" strokeWidth={2.25} />

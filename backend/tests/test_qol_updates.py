@@ -25,7 +25,7 @@ def run(coroutine):
 
 def reset_database():
     create_db_and_tables()
-    for collection in (db.orders, db.menu_items, db.employees, db.settings):
+    for collection in (db.billing_cycles, db.orders, db.menu_items, db.employees, db.settings):
         run(collection.delete_many({}))
 
 
@@ -209,3 +209,60 @@ def test_employee_feedback_is_sent_to_the_committee(monkeypatch):
     assert sent["subject"] == "JoeRoom feedback: Improvement idea"
     assert "vegetarian options" in sent["body"]
     assert "A. Employee" in sent["body"]
+
+
+def test_frozen_billing_sheet_is_emailed_to_the_committee(monkeypatch):
+    sent = {}
+
+    async def fake_send_committee_email(subject, body, attachment=None):
+        sent["subject"] = subject
+        sent["body"] = body
+        sent["attachment"] = attachment
+        return {"sent": True, "delivery_method": "gmail_api"}
+
+    monkeypatch.setattr(server, "_send_committee_email", fake_send_committee_email)
+    with setup_client() as client:
+        client.put(
+            "/api/settings",
+            json={"committee_notification_email": "committee@example.test"},
+        )
+        employee = client.post(
+            "/api/employees",
+            json={
+                "first_name": "Taylor",
+                "last_name": "Tester",
+                "display_name": "Tester, Taylor",
+                "service_number": "BILLING-TEST",
+            },
+        ).json()
+        menu_item = client.post(
+            "/api/menu-items",
+            json={
+                "name": "Billing test snack",
+                "category": "Misc",
+                "price_group": "$2.50",
+                "price": 2.5,
+                "current_stock": 5,
+                "reorder_level": 1,
+            },
+        ).json()
+        order = client.post(
+            "/api/orders",
+            json={
+                "employee_id": employee["id"],
+                "items": [{"menu_item_id": menu_item["id"], "quantity": 1}],
+            },
+        )
+        assert order.status_code == 200, order.text
+
+        response = client.post("/api/billing/cycles/freeze", json={"cycle_name": "Email test"})
+
+    assert response.status_code == 200, response.text
+    assert response.headers["x-committee-email-delivery"] == "sent"
+    assert sent["subject"] == "JoeRoom tick-transfer export: Email test"
+    assert "Billing test" not in sent["body"]
+    assert sent["attachment"] is not None
+    filename, contents, media_type = sent["attachment"]
+    assert filename.endswith(".xlsx")
+    assert contents.startswith(b"PK")
+    assert media_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

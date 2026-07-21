@@ -276,7 +276,30 @@ def _complete_gmail_oauth_sync(code: str) -> str:
     return email
 
 
-def _send_gmail_api_email_sync(recipients: List[str], subject: str, body: str) -> None:
+def _add_email_attachment(
+    message: EmailMessage,
+    attachment: Optional[Tuple[str, bytes, str]],
+) -> None:
+    """Attach a generated file while keeping ordinary alerts plain and small."""
+    if not attachment:
+        return
+
+    filename, content, media_type = attachment
+    maintype, subtype = media_type.split("/", 1)
+    message.add_attachment(
+        content,
+        maintype=maintype,
+        subtype=subtype,
+        filename=filename,
+    )
+
+
+def _send_gmail_api_email_sync(
+    recipients: List[str],
+    subject: str,
+    body: str,
+    attachment: Optional[Tuple[str, bytes, str]] = None,
+) -> None:
     """Send a committee alert through Gmail's HTTPS API instead of blocked SMTP."""
     token = _refresh_gmail_access_token_sync()
     sender = str(token.get("email", "")).strip()
@@ -289,6 +312,7 @@ def _send_gmail_api_email_sync(recipients: List[str], subject: str, body: str) -
     message["To"] = ", ".join(recipients)
     message["Subject"] = subject
     message.set_content(body)
+    _add_email_attachment(message, attachment)
     raw_message = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
 
     try:
@@ -309,7 +333,12 @@ def _send_gmail_api_email_sync(recipients: List[str], subject: str, body: str) -
         raise GmailAPIError("Gmail could not send the email. Check the connected Gmail account and try again.")
 
 
-def _send_email_sync(recipients: List[str], subject: str, body: str) -> None:
+def _send_email_sync(
+    recipients: List[str],
+    subject: str,
+    body: str,
+    attachment: Optional[Tuple[str, bytes, str]] = None,
+) -> None:
     """Send a small plain-text email through the committee's configured SMTP service."""
     host = os.environ["JOEROOM_SMTP_HOST"]
     try:
@@ -328,6 +357,7 @@ def _send_email_sync(recipients: List[str], subject: str, body: str) -> None:
     message["To"] = ", ".join(recipients)
     message["Subject"] = subject
     message.set_content(body)
+    _add_email_attachment(message, attachment)
 
     if use_ssl:
         client = smtplib.SMTP_SSL(host, port, timeout=12, context=ssl.create_default_context())
@@ -361,14 +391,24 @@ def _email_failure_reason(error: Exception) -> str:
     return "The mail server could not send the email. Check the Gmail SMTP settings and try again."
 
 
-async def _send_committee_email(subject: str, body: str) -> Dict[str, Any]:
+async def _send_committee_email(
+    subject: str,
+    body: str,
+    attachment: Optional[Tuple[str, bytes, str]] = None,
+) -> Dict[str, Any]:
     settings = await db.settings.find_one({}, {"_id": 0}) or {}
     recipients = _committee_recipients(settings.get("committee_notification_email", ""))
     if not recipients:
         return {"sent": False, "reason": "No committee notification email is configured."}
     if _gmail_api_ready():
         try:
-            await asyncio.to_thread(_send_gmail_api_email_sync, recipients, subject, body)
+            await asyncio.to_thread(
+                _send_gmail_api_email_sync,
+                recipients,
+                subject,
+                body,
+                attachment,
+            )
         except GmailAPIError as exc:
             logger.warning("Could not send JoeRoom Gmail API notification: %s", exc)
             return {"sent": False, "reason": str(exc)}
@@ -379,7 +419,13 @@ async def _send_committee_email(subject: str, body: str) -> Dict[str, Any]:
 
     if _mail_delivery_configured():
         try:
-            await asyncio.to_thread(_send_email_sync, recipients, subject, body)
+            await asyncio.to_thread(
+                _send_email_sync,
+                recipients,
+                subject,
+                body,
+                attachment,
+            )
         except Exception as exc:  # The card is still created when email is unavailable.
             logger.exception("Could not send JoeRoom committee notification: %s", exc)
             return {"sent": False, "reason": _email_failure_reason(exc)}
@@ -2531,12 +2577,29 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
     )
     await db.settings.update_one({}, {"$set": {"last_billing_export_date": frozen_at}})
 
+    email_delivery = await _send_committee_email(
+        f"JoeRoom tick-transfer export: {cycle_name}",
+        "A JoeRoom billing cycle has been frozen and is ready for transfer.\n\n"
+        f"Cycle: {cycle_name}\n"
+        f"Period: {start_date} to {end_date}\n"
+        f"Orders: {len(orders)}\n"
+        f"Value: ${total_amount:.2f}\n\n"
+        "The tick-transfer spreadsheet is attached. JoeRoom also keeps a permanent copy and "
+        "downloads one to this device as a backup.",
+        (
+            transfer_filename,
+            transfer_snapshot,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+    )
+
     return StreamingResponse(
         io.BytesIO(transfer_snapshot),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
             "Content-Disposition": f'attachment; filename="{transfer_filename}"',
             "X-Billing-Cycle-ID": cycle_id,
+            "X-Committee-Email-Delivery": "sent" if email_delivery["sent"] else "not-sent",
         },
     )
 
@@ -2648,6 +2711,7 @@ app.add_middleware(
     allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Billing-Cycle-ID", "X-Committee-Email-Delivery"],
 )
 
 # Configure logging

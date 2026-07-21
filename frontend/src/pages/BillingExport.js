@@ -100,7 +100,11 @@ const BillingExport = () => {
       );
       saveDownload(response, 'Joe Cabinet Tick Transfer.xlsx');
       setCycleName('');
-      toast.success('Cycle frozen and tick-transfer spreadsheet downloaded');
+      if (response.headers?.['x-committee-email-delivery'] === 'sent') {
+        toast.success('Cycle frozen, downloaded, and emailed to the committee');
+      } else {
+        toast.warning('Cycle frozen and downloaded, but the committee email could not be sent');
+      }
       await loadBillingData();
     } catch (error) {
       const detail = error.response?.data?.detail;
@@ -205,7 +209,7 @@ const BillingExport = () => {
               Billing Cycles
             </h1>
             <p className="mt-1 text-slate-600">
-              Freeze purchases, transfer ticks, then import the official Print BILLS totals.
+              Every fortnight: freeze purchases, email the tick-transfer sheet to the committee, then import the official Print BILLS totals.
             </p>
           </div>
           <button
@@ -229,7 +233,7 @@ const BillingExport = () => {
           <div className="mb-4 flex items-start gap-3">
             <div className="rounded-xl bg-emerald-100 p-3 text-emerald-700"><FileSpreadsheet className="h-6 w-6" /></div>
             <div>
-              <h2 className="text-xl font-bold text-slate-900">1. Freeze the waiting orders</h2>
+              <h2 className="text-xl font-bold text-slate-900">1. Freeze and email the waiting orders</h2>
               <p className="mt-1 text-sm text-slate-600">
                 The download lists every active person alphabetically, including zero-tick rows. Copy only the $0.50–$4.50 columns into the matching Joe Bill Manager tick columns; every $5 item is already two $2.50 ticks.
               </p>

@@ -8,7 +8,7 @@ From the employee-selection screen, choose **Committee Login** and enter the com
 
 | Dashboard tile | Use it for |
 | --- | --- |
-| Billing Cycles | Freeze orders, download transfer files, and import final workbook totals. |
+| Billing Cycles | Freeze orders, download and email transfer files, and import final workbook totals. |
 | Order Management | Review or correct an order. Deleting an order restores both stock and the employee balance. |
 | Inventory | Count/adjust stock, see low-stock products, and make a shopping list. |
 | Menu Management | Add/edit/archive products, pricing, categories, stock, and reorder levels. |
@@ -68,7 +68,7 @@ The employee screen has a **Share feedback** button. Users can select a suggesti
 
 1. Make a data backup in **Settings**.
 2. Open **Billing Cycles**.
-3. Freeze the waiting orders and download the tick-transfer workbook.
+3. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and, when Gmail is connected, emails the same file to the committee address.
 4. Complete the normal Joe Bill Manager process outside JoeRoom.
 5. Upload the completed Master workbook into the same JoeRoom cycle.
 6. Review the total/name preview and resolve any errors.
@@ -88,7 +88,7 @@ Set the warning amount/days first, then the higher blacklist amount/days. JoeRoo
 
 ### Email alerts
 
-Use **New Card Email Alert** to set one or more committee recipient addresses. To connect Gmail, follow the Google setup in the [Committee Handbook](00%20-%20Committee%20Handbook.md#gmail-alerts-optional), then use **Send test email**.
+Use **Committee email alerts** to set one or more committee recipient addresses. These settings cover new cards, employee feedback, and fortnightly billing exports. To connect Gmail, follow the Google setup in the [Committee Handbook](00%20-%20Committee%20Handbook.md#gmail-alerts-optional), then use **Send test email**.
 
 ### Data safety
 

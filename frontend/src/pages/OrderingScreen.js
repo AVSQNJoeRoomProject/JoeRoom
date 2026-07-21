@@ -10,6 +10,8 @@ import {
   X,
   LayoutGrid,
   ArrowUpDown,
+  Search,
+  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
@@ -289,30 +291,30 @@ const OrderingScreen = () => {
           <div className="flex min-w-0 flex-1 flex-col bg-slate-50">
             {/* Keep the Surface Go controls outside the scroll area. This
                 avoids menu cards showing behind a sticky overlay. */}
-            <div className="z-20 border-b border-slate-200 bg-white px-4 py-3 shadow-sm sm:px-6 2xl:hidden">
-              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <div className="z-20 border-b border-slate-200 bg-white px-3 py-3 shadow-sm sm:px-4 2xl:hidden">
+              <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-2 sm:gap-3">
                 <button
                   onClick={() => setIsBrowseOpen(true)}
-                  className="flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 font-semibold text-slate-700 shadow-sm active:scale-95 sm:px-5"
+                  className="flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 active:scale-95 sm:px-4"
                   aria-label="Browse menu categories"
                 >
                   <LayoutGrid className="h-5 w-5" />
-                  <span className="hidden sm:inline">Browse</span>
+                  <span className="hidden lg:inline">Browse</span>
                 </button>
                 <button
                   onClick={() => setIsCartOpen(true)}
-                  className="relative flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 font-semibold text-white shadow-sm active:scale-95 sm:px-5"
+                  className="relative flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 active:scale-95 sm:px-4"
                   aria-label={`Open cart with ${cart.length} item${cart.length === 1 ? "" : "s"}`}
                 >
                   <ShoppingCart className="h-5 w-5" />
-                  <span className="hidden sm:inline">Cart</span>
+                  <span className="hidden lg:inline">Cart</span>
                   {cart.length > 0 && (
                     <span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold text-emerald-700">
                       {cart.length}
                     </span>
                   )}
                 </button>
-                <div className="flex h-12 min-w-0 flex-1 items-center gap-2 rounded-xl border border-emerald-200 bg-white px-2.5 shadow-sm sm:gap-3 sm:px-3">
+                <div className="flex h-12 min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 sm:gap-3 sm:px-3">
                   {currentEmployee.photo ? (
                     <img src={currentEmployee.photo} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover ring-2 ring-emerald-200" />
                   ) : (
@@ -322,41 +324,44 @@ const OrderingScreen = () => {
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-bold text-slate-900">{currentEmployee.display_name}</span>
-                    <span className="block text-xs font-medium text-slate-500">Outstanding balance</span>
+                    <span className="block text-xs font-medium text-slate-500">Your balance</span>
                   </span>
                   <span className={`shrink-0 rounded-lg px-2 py-1 text-sm font-bold ${currentEmployee.balance > 50 ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}`}>
                     ${currentEmployee.balance.toFixed(2)}
                   </span>
                 </div>
-                <div className="flex w-full gap-2 lg:w-auto lg:flex-1 lg:gap-3">
+              </div>
+              <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:gap-3">
+                <label className="relative min-w-0">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
                   <input
                     data-testid="menu-search-input"
                     type="text"
-                    placeholder="Search menu items..."
+                    placeholder="Search the menu"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="h-12 min-w-0 flex-1 rounded-xl border-2 border-slate-300 bg-white px-4 text-base outline-none focus:border-emerald-500"
+                    className="h-12 w-full rounded-xl border-2 border-slate-300 bg-white py-0 pl-10 pr-4 text-base outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
                   />
-                  <div className="relative shrink-0">
+                </label>
+                <div className="relative shrink-0">
                     <select
                       data-testid="menu-sort-select"
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value)}
-                      className="h-12 max-w-[146px] appearance-none rounded-xl border-2 border-slate-300 bg-white py-0 pl-10 pr-7 text-sm font-medium outline-none focus:border-emerald-500 sm:max-w-none sm:pl-11 sm:pr-8"
+                      className="h-12 max-w-[146px] appearance-none rounded-xl border-2 border-slate-300 bg-white py-0 pl-10 pr-7 text-sm font-medium outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 sm:max-w-none sm:pl-11 sm:pr-8"
                     >
                       <option value="name">Sort: Name</option>
                       <option value="price-asc">Price: Low–High</option>
                       <option value="price-desc">Price: High–Low</option>
                     </select>
                     <ArrowUpDown className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 sm:left-4 sm:h-5 sm:w-5" />
-                  </div>
                 </div>
               </div>
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
             <div className="mb-6">
-              <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6">
+              <div className="mb-6 hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6 2xl:block">
                 <div className="flex items-center gap-3 sm:gap-5">
                   {currentEmployee.photo ? (
                     <img
@@ -398,20 +403,33 @@ const OrderingScreen = () => {
                 </div>
               </div>
 
+              {quickPickItems.length > 0 && (
               <div className="mb-6">
                 <h3
-                  className="mb-3 text-xl font-bold text-slate-900"
+                  className="sr-only"
                   style={{ fontFamily: "Outfit" }}
                 >
                   ⭐ Most Popular
                 </h3>
+
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                      <Sparkles className="h-5 w-5" />
+                    </div>
+                    <h3 className="text-xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>
+                      Quick picks
+                    </h3>
+                  </div>
+                  <span className="text-sm font-medium text-slate-500">Tap to add</span>
+                </div>
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   {quickPickItems.map((item) => (
                     <button
                       key={item.id}
                       onClick={() => increaseQuantity(item)}
-                      className="rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition hover:border-emerald-400 hover:shadow-md active:scale-95 sm:p-4"
+                      className="min-h-24 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition-[border-color,box-shadow] hover:border-emerald-400 hover:shadow-md active:scale-95 sm:p-4"
                     >
                       <div className="font-semibold text-slate-900">
                         {item.name}
@@ -424,6 +442,7 @@ const OrderingScreen = () => {
                   ))}
                 </div>
               </div>
+              )}
 
               <div className="mb-8 hidden flex-col gap-3 2xl:flex 2xl:flex-row">
                 <input
@@ -463,7 +482,7 @@ const OrderingScreen = () => {
                 {filteredItems.map((item) => (
                   <div
                     key={item.id}
-                    className={`flex min-h-52 flex-col rounded-2xl border bg-white p-3 transition-all duration-200 sm:min-h-60 sm:p-4 2xl:min-h-64 2xl:rounded-3xl 2xl:p-5 ${
+                    className={`flex min-h-48 flex-col rounded-2xl border bg-white p-3 transition-[border-color,box-shadow,transform] duration-200 sm:min-h-52 sm:p-4 2xl:min-h-64 2xl:rounded-3xl 2xl:p-5 ${
                       item.current_stock === 0
                         ? "border-slate-200 opacity-50"
                         : "border-slate-200 shadow-sm hover:-translate-y-1 hover:border-emerald-400 hover:shadow-xl"
@@ -503,7 +522,7 @@ const OrderingScreen = () => {
                         {getCartQuantity(item.id) === 0 ? (
                           <button
                             onClick={() => increaseQuantity(item)}
-                            className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold tracking-wide transition-all active:scale-95"
+                            className="h-14 w-full rounded-xl bg-emerald-600 font-bold tracking-wide text-white transition-colors hover:bg-emerald-700 active:scale-95"
                           >
                             + Add
                           </button>

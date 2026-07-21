@@ -47,7 +47,7 @@ Blacklisted employees cannot place orders. After a payment is processed, go to *
 ## Billing-cycle workflow
 
 1. Before starting, make a **Settings → Download data backup**.
-2. Open **Billing Cycles** and freeze the waiting orders. Download the tick-transfer workbook.
+2. Open **Billing Cycles** and freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and emails the same file to the saved committee address when Gmail is connected.
 3. Copy the tick columns into the current Joe Bill Manager workbook and run the normal billing process.
 4. Save the completed Master workbook.
 5. Return to the same billing cycle in JoeRoom, upload the completed workbook, check the preview, then apply the final totals.
@@ -63,6 +63,6 @@ Orders placed after the cycle is frozen are kept for the next cycle. JoeRoom ret
 
 ## Gmail alerts (optional)
 
-New self-added cards and employee feedback can email the committee. In **Settings**, save the committee address, then use **Connect Gmail securely**. This uses HTTPS instead of blocked SMTP port 587.
+New self-added cards, employee feedback, and the fortnightly billing tick-transfer workbook can email the committee. In **Settings**, save the committee address, then use **Connect Gmail securely**. This uses HTTPS instead of blocked SMTP port 587.
 
 The Google Cloud setup is a one-time task for the Gmail sender account. The exact steps are in [docs/00 - Committee Handbook.md](docs/00%20-%20Committee%20Handbook.md#gmail-alerts-optional). Do not share or upload the downloaded Google client JSON or Gmail token files.

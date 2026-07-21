@@ -27,6 +27,7 @@ Most committee members should read [Committee Handbook](docs/00%20-%20Committee%
 
 - Fast employee ordering, menu search, sorting, cart, stock checks, and balance tracking
 - Self-added visitor or ongoing employee cards, with optional committee email alerts
+- Fortnightly billing exports that download locally and email the tick-transfer workbook to the committee when Gmail is connected
 - Employee feedback button for suggestions, improvements, and bug reports sent directly to the committee
 - Employee roster management, CSV import, and Joe Bill Manager workbook import
 - Menu, inventory, shopping-list, and low-stock management

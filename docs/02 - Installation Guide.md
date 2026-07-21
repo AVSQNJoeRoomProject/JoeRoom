@@ -49,7 +49,7 @@ The installed database is stored separately under `%LOCALAPPDATA%\JoeRoom\databa
 - [ ] Menu items, prices, stock, and reorder levels checked.
 - [ ] Warning and blacklist rules agreed and saved.
 - [ ] A data backup is stored away from the device.
-- [ ] Gmail test email sent, if new-card alerts are required.
+- [ ] Gmail test email sent, if committee alerts or emailed billing exports are required.
 
 ## If installation fails
 
