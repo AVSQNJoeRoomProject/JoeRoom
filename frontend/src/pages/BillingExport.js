@@ -163,8 +163,12 @@ const BillingExport = () => {
 
   const reconcileCycle = async () => {
     if (!frozenCycle || !selectedFile || !importPreview?.can_import) return;
+    const removedCount = importPreview.removed_from_print_bills?.length || 0;
+    const removalNote = removedCount
+      ? ` ${removedCount} card${removedCount === 1 ? '' : 's'} removed from Print BILLS will be archived; their existing JoeRoom balances and history will be retained.`
+      : '';
     const confirmed = window.confirm(
-      `Apply ${importPreview.matched_rows.length} final totals? JoeRoom will keep any purchases made after ${cycleDate(frozenCycle.frozen_at)} on top of each official balance.`
+      `Apply ${importPreview.matched_rows.length} final totals? JoeRoom will keep any purchases made after ${cycleDate(frozenCycle.frozen_at)} on top of each official balance.${removalNote}`
     );
     if (!confirmed) return;
 
@@ -196,7 +200,6 @@ const BillingExport = () => {
     ['Unknown names', issues.unknown_names],
     ['Duplicate names in Print BILLS', issues.duplicate_names],
     ['Ambiguous app names', issues.ambiguous_names],
-    ['Missing from Print BILLS', issues.missing_cycle_names],
     ['Rows with invalid TOTAL values', issues.invalid_rows],
   ].filter(([, values]) => values?.length) : [];
 
@@ -383,6 +386,14 @@ const BillingExport = () => {
                   <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900">
                     <div className="flex items-center gap-2 font-bold"><CheckCircle2 className="h-5 w-5" /> Ready to import {importPreview.matched_rows.length} final totals</div>
                     <p className="mt-1">The resulting balance is the official Master TOTAL plus purchases made after this cycle was frozen.</p>
+                  </div>
+                )}
+
+                {importPreview.removed_from_print_bills?.length > 0 && (
+                  <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                    <div className="flex items-center gap-2 font-bold"><AlertTriangle className="h-5 w-5" /> Cards removed from Print BILLS</div>
+                    <p className="mt-1">These people are no longer in the Master workbook. Applying this import will archive their JoeRoom cards so they cannot place new orders. Their existing JoeRoom balances and history will be retained.</p>
+                    <div className="mt-2 font-semibold">{importPreview.removed_from_print_bills.map((employee) => employee.employee_name).join(', ')}</div>
                   </div>
                 )}
 

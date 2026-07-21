@@ -12,6 +12,7 @@ import {
   ArrowUpDown,
   Search,
   Sparkles,
+  ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
@@ -115,6 +116,7 @@ const OrderingScreen = () => {
       if (sortBy === "price-desc") return b.price - a.price;
       return a.name.localeCompare(b.name);
     });
+  const cartItemCount = cart.reduce((total, item) => total + item.quantity, 0);
 
   const handleSubmitOrder = async () => {
     if (cart.length === 0) {
@@ -147,6 +149,15 @@ const OrderingScreen = () => {
   };
 
   const increaseQuantity = (item) => {
+    const quantityInCart = getCartQuantity(item.id);
+    if (item.current_stock <= 0) {
+      toast.error(item.storage_stock > 0 ? `${item.name} is in storage and not ready for sale` : `${item.name} is out of stock`);
+      return;
+    }
+    if (quantityInCart >= item.current_stock) {
+      toast.error(`Only ${item.current_stock} ${item.name} available`);
+      return;
+    }
     addToCart(item);
   };
 
@@ -159,6 +170,11 @@ const OrderingScreen = () => {
       updateQuantity(item.id, qty - 1);
     }
   };
+
+  const handleSearchChange = (value) => {
+    setSearchQuery(value);
+    if (value) setSelectedCategory(ALL_ITEMS_KEY);
+  };
   const displayedGroups = browseMode === "category" ? CATEGORIES : PRICE_GROUPS;
   return (
     <>
@@ -169,7 +185,8 @@ const OrderingScreen = () => {
       >
         <div className="px-4 pt-4 sm:px-6 sm:pt-6">
           <AppHeader
-            title="Ordering"
+            title="Order"
+            showClock={false}
             actions={
               <button
                 data-testid="cancel-order-btn"
@@ -292,26 +309,14 @@ const OrderingScreen = () => {
             {/* Keep the Surface Go controls outside the scroll area. This
                 avoids menu cards showing behind a sticky overlay. */}
             <div className="z-20 border-b border-slate-200 bg-white px-3 py-3 shadow-sm sm:px-4 2xl:hidden">
-              <div className="grid grid-cols-[minmax(116px,auto)_auto_minmax(0,1fr)] gap-2 sm:gap-3">
-                <button
-                  data-testid="open-cart-btn"
-                  onClick={() => setIsCartOpen(true)}
-                  className="relative flex h-14 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-base font-bold text-white shadow-md ring-4 ring-emerald-100 transition-colors hover:bg-emerald-700 active:scale-95"
-                  aria-label={`Open cart with ${cart.length} item${cart.length === 1 ? "" : "s"}`}
-                >
-                  <ShoppingCart className="h-6 w-6" />
-                  <span>Cart</span>
-                  <span className="min-w-7 rounded-full bg-white px-2 py-1 text-center text-sm font-extrabold text-emerald-700">
-                    {cart.length}
-                  </span>
-                </button>
+              <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 sm:gap-3">
                 <button
                   onClick={() => setIsBrowseOpen(true)}
                   className="flex h-14 shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 active:scale-95 sm:px-4"
                   aria-label="Browse menu categories"
                 >
                   <LayoutGrid className="h-5 w-5" />
-                  <span className="hidden lg:inline">Browse</span>
+                  <span className="hidden sm:inline">Categories</span>
                 </button>
                 <div className="flex h-14 min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 sm:gap-3 sm:px-3">
                   {currentEmployee.photo ? (
@@ -338,7 +343,7 @@ const OrderingScreen = () => {
                     type="text"
                     placeholder="Search the menu"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => handleSearchChange(e.target.value)}
                     className="h-12 w-full rounded-xl border-2 border-slate-300 bg-white py-0 pl-10 pr-4 text-base outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
                   />
                 </label>
@@ -355,6 +360,10 @@ const OrderingScreen = () => {
                     </select>
                     <ArrowUpDown className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 sm:left-4 sm:h-5 sm:w-5" />
                 </div>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-3 px-1 text-xs font-medium text-slate-500">
+                <span className="truncate">{selectedCategory === ALL_ITEMS_KEY ? "All menu items" : selectedCategory}</span>
+                <span className="shrink-0">{filteredItems.length} shown</span>
               </div>
             </div>
 
@@ -402,7 +411,7 @@ const OrderingScreen = () => {
                 </div>
               </div>
 
-              {quickPickItems.length > 0 && (
+              {quickPickItems.length > 0 && selectedCategory === ALL_ITEMS_KEY && !searchQuery && (
               <div className="mb-6">
                 <h3
                   className="sr-only"
@@ -423,19 +432,20 @@ const OrderingScreen = () => {
                   <span className="text-sm font-medium text-slate-500">Tap to add</span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className="flex gap-3 overflow-x-auto pb-1">
                   {quickPickItems.map((item) => (
                     <button
                       key={item.id}
                       onClick={() => increaseQuantity(item)}
-                      className="min-h-24 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition-[border-color,box-shadow] hover:border-emerald-400 hover:shadow-md active:scale-95 sm:p-4"
+                      disabled={item.current_stock === 0}
+                      className={`min-h-24 w-36 shrink-0 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition-[border-color,box-shadow] hover:border-emerald-400 hover:shadow-md active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 sm:w-40 sm:p-4`}
                     >
                       <div className="font-semibold text-slate-900">
                         {item.name}
                       </div>
 
-                      <div className="mt-1 text-lg font-bold text-emerald-600">
-                        ${item.price.toFixed(2)}
+                      <div className={`mt-1 text-lg font-bold ${item.current_stock === 0 ? "text-slate-500" : "text-emerald-600"}`}>
+                        {item.current_stock === 0 ? (item.storage_stock > 0 ? "Not ready for sale" : "Out of stock") : `$${item.price.toFixed(2)}`}
                       </div>
                     </button>
                   ))}
@@ -449,7 +459,7 @@ const OrderingScreen = () => {
                   type="text"
                   placeholder="Search menu items..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => handleSearchChange(e.target.value)}
                   className="h-14 w-full flex-1 rounded-xl border-2 border-slate-300 px-4 text-base focus:border-emerald-500 focus:outline-none sm:h-16 sm:px-6 sm:text-lg"
                 />
                 <div className="relative">
@@ -481,7 +491,7 @@ const OrderingScreen = () => {
                 {filteredItems.map((item) => (
                   <div
                     key={item.id}
-                    className={`flex min-h-48 flex-col rounded-2xl border bg-white p-3 transition-[border-color,box-shadow,transform] duration-200 sm:min-h-52 sm:p-4 2xl:min-h-64 2xl:rounded-3xl 2xl:p-5 ${
+                    className={`flex min-h-40 flex-col rounded-2xl border bg-white p-3 transition-[border-color,box-shadow,transform] duration-200 sm:min-h-44 sm:p-4 2xl:min-h-64 2xl:rounded-3xl 2xl:p-5 ${
                       item.current_stock === 0
                         ? "border-slate-200 opacity-50"
                         : "border-slate-200 shadow-sm hover:-translate-y-1 hover:border-emerald-400 hover:shadow-xl"
@@ -491,6 +501,7 @@ const OrderingScreen = () => {
                       data-testid={`menu-item-${item.id}`}
                       onClick={() => increaseQuantity(item)}
                       disabled={item.current_stock === 0}
+                      aria-label={`Add ${item.name} to cart`}
                       className="flex flex-1 flex-col text-left"
                     >
                       <div className="leading-tight text-lg font-semibold text-slate-900">
@@ -509,7 +520,7 @@ const OrderingScreen = () => {
 
                       <div className="mt-2 text-sm text-slate-500">
                         {item.current_stock === 0
-                          ? "Out of stock"
+                          ? (item.storage_stock > 0 ? "In storage — not ready for sale" : "Out of stock")
                           : `${item.current_stock} in stock`}
                       </div>
                     </button>
@@ -553,6 +564,32 @@ const OrderingScreen = () => {
               </div>
             )}
             </div>
+
+            <div className="border-t border-slate-200 bg-white p-3 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] sm:px-4 2xl:hidden">
+            <button
+              data-testid="open-cart-btn"
+              onClick={() => setIsCartOpen(true)}
+              className="flex h-16 w-full items-center justify-between gap-3 rounded-2xl bg-emerald-600 px-4 text-left text-white shadow-md transition-colors hover:bg-emerald-700 active:scale-[0.99]"
+              aria-label={`Open cart with ${cartItemCount} item${cartItemCount === 1 ? "" : "s"}`}
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15">
+                  <ShoppingCart className="h-6 w-6" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block font-bold">{cartItemCount ? "View cart" : "Your cart"}</span>
+                  <span className="block text-sm text-emerald-100">{cartItemCount ? `${cartItemCount} item${cartItemCount === 1 ? "" : "s"} ready to order` : "Add menu items to begin"}</span>
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-2 text-right">
+                <span>
+                  <span className="block text-xs font-medium text-emerald-100">Total</span>
+                  <span className="block text-xl font-extrabold">${cartTotal.toFixed(2)}</span>
+                </span>
+                <ChevronRight className="h-6 w-6" />
+              </span>
+            </button>
+            </div>
           </div>
 
           {/* Cart Pane */}
@@ -583,7 +620,7 @@ const OrderingScreen = () => {
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <p className="text-slate-600">{cart.length} item(s)</p>
+              <p className="text-slate-600">{cartItemCount} item{cartItemCount === 1 ? "" : "s"}</p>
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
@@ -644,9 +681,7 @@ const OrderingScreen = () => {
                       </div>
                       <button
                         data-testid={`increase-qty-${item.id}`}
-                        onClick={() =>
-                          updateQuantity(item.id, item.quantity + 1)
-                        }
+                        onClick={() => increaseQuantity(item)}
                         className="w-10 h-10 flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg active:scale-95 transition-all"
                       >
                         <Plus className="w-5 h-5" strokeWidth={2.5} />

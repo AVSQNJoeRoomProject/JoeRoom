@@ -83,8 +83,9 @@ const InventoryReports = () => {
                 <th style="width:40px;"></th>
                 <th>Item Name</th>
                 <th>Category</th>
-                <th style="text-align:center;">Current</th>
-                <th style="text-align:center;">Reorder Level</th>
+                <th style="text-align:center;">Ready to sell</th>
+                <th style="text-align:center;">Low-stock trigger</th>
+                <th style="text-align:center;">Restock target</th>
                 <th style="text-align:center;">Buy Qty</th>
               </tr>
             </thead>
@@ -95,6 +96,7 @@ const InventoryReports = () => {
                   <td>${item.name}</td>
                   <td>${item.category}</td>
                   <td style="text-align:center;">${item.current_stock}</td>
+                  <td style="text-align:center;">${item.reorder_trigger_level ?? item.reorder_level}</td>
                   <td style="text-align:center;">${item.reorder_level}</td>
                   <td style="text-align:center;" class="buy">${item.reorder_level - item.current_stock}</td>
                 </tr>
@@ -182,13 +184,13 @@ const InventoryReports = () => {
                 <div key={item.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                   <div className="font-bold text-slate-900">{item.name}</div>
                   <div className="mt-1 text-sm text-slate-500">{item.category}</div>
-                  <div className="mt-3 flex justify-between"><span>Reorder at {item.reorder_level}</span><span className={`text-lg font-bold ${item.current_stock < item.reorder_level ? 'text-red-600' : 'text-slate-900'}`}>{item.current_stock} in stock</span></div>
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-center text-sm font-semibold"><div className={`rounded-xl p-2 ${item.current_stock <= (item.reorder_trigger_level ?? item.reorder_level) ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-800'}`}><div className="text-xs font-medium">Ready to sell</div>{item.current_stock}</div><div className="rounded-xl bg-sky-50 p-2 text-sky-800"><div className="text-xs font-medium">Storage</div>{item.storage_stock || 0}</div></div><div className="mt-3 text-sm text-slate-500">Flag at {item.reorder_trigger_level ?? item.reorder_level}; restock ready-to-sell stock to {item.reorder_level}</div>
                 </div>
               ))}
               {reportType === 'history' && data.map((record) => (
                 <div key={record.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                   <div className="font-bold text-slate-900">{record.menu_item_name}</div>
-                  <div className="mt-2 flex items-center justify-between"><span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-medium text-slate-700">{record.action}</span><span className={`font-bold ${record.quantity_change > 0 ? 'text-green-600' : 'text-red-600'}`}>{record.quantity_change > 0 ? '+' : ''}{record.quantity_change}</span></div>
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2"><span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-medium text-slate-700">{record.action}</span><span className={`rounded-full px-3 py-1 text-sm font-medium ${record.stock_location === 'storage' ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800'}`}>{record.stock_location === 'storage' ? 'Storage' : 'Ready to sell'}</span><span className={`font-bold ${record.quantity_change > 0 ? 'text-green-600' : 'text-red-600'}`}>{record.quantity_change > 0 ? '+' : ''}{record.quantity_change}</span></div>
                   {record.reason && <div className="mt-2 text-sm text-slate-500">{record.reason}</div>}
                 </div>
               ))}
@@ -202,14 +204,17 @@ const InventoryReports = () => {
                       <>
                         <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Item Name</th>
                         <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Category</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Current Stock</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Reorder Level</th>
+                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Ready to sell</th>
+                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Storage</th>
+                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Low-stock trigger</th>
+                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Restock target</th>
                       </>
                     )}
                     {reportType === 'history' && (
                       <>
                         <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Item</th>
                         <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Action</th>
+                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Location</th>
                         <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Change</th>
                         <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Reason</th>
                       </>
@@ -222,10 +227,12 @@ const InventoryReports = () => {
                       <td className="px-6 py-4 text-slate-900 font-medium">{item.name}</td>
                       <td className="px-6 py-4 text-slate-600">{item.category}</td>
                       <td className="px-6 py-4">
-                        <span className={`font-semibold ${item.current_stock < item.reorder_level ? 'text-red-600' : 'text-slate-900'}`}>
+                        <span className={`font-semibold ${item.current_stock <= (item.reorder_trigger_level ?? item.reorder_level) ? 'text-red-600' : 'text-slate-900'}`}>
                           {item.current_stock}
                         </span>
                       </td>
+                      <td className="px-6 py-4 font-semibold text-sky-800">{item.storage_stock || 0}</td>
+                      <td className="px-6 py-4 font-semibold text-amber-700">{item.reorder_trigger_level ?? item.reorder_level}</td>
                       <td className="px-6 py-4 text-slate-600">{item.reorder_level}</td>
                     </tr>
                   ))}
@@ -241,6 +248,7 @@ const InventoryReports = () => {
                           {record.action}
                         </span>
                       </td>
+                      <td className="px-6 py-4"><span className={`rounded-full px-3 py-1 text-sm font-medium ${record.stock_location === 'storage' ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800'}`}>{record.stock_location === 'storage' ? 'Storage' : 'Ready to sell'}</span></td>
                       <td className="px-6 py-4">
                         <span className={`font-semibold ${record.quantity_change > 0 ? 'text-green-600' : 'text-red-600'}`}>
                           {record.quantity_change > 0 ? '+' : ''}{record.quantity_change}

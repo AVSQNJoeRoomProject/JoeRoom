@@ -1,7 +1,7 @@
 import { Clock3 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-export default function AppHeader({ title, actions = null }) {
+export default function AppHeader({ title, actions = null, showClock = true }) {
   const [time, setTime] = useState("");
   const [date, setDate] = useState("");
 
@@ -56,7 +56,7 @@ export default function AppHeader({ title, actions = null }) {
         <div className="flex items-center gap-2 sm:gap-4">
           {actions}
 
-          <div className="hidden items-center gap-2 text-slate-500 xl:flex">
+          {showClock && <div className="hidden items-center gap-2 text-slate-500 xl:flex">
             <Clock3 size={18} />
 
             <span>{date}</span>
@@ -64,12 +64,12 @@ export default function AppHeader({ title, actions = null }) {
             <div className="h-5 w-px bg-slate-300" />
 
             <span className="font-semibold text-blue-600">{time}</span>
-          </div>
+          </div>}
 
-          <div className="flex items-center gap-2 text-sm font-semibold text-blue-600 xl:hidden">
+          {showClock && <div className="flex items-center gap-2 text-sm font-semibold text-blue-600 xl:hidden">
             <Clock3 size={17} className="text-slate-500" />
             <span>{time}</span>
-          </div>
+          </div>}
         </div>
       </div>
     </header>

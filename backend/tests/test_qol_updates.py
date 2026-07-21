@@ -67,6 +67,88 @@ def create_menu_item(client, name="Temporary test item"):
     return response.json()
 
 
+def test_storage_stock_must_be_moved_to_shelf_or_fridge_before_sale():
+    with setup_client() as client:
+        employee = create_employee(client)
+        menu_item = client.post(
+            "/api/menu-items",
+            json={
+                "name": "Room-temperature drink",
+                "category": "Drinks (Non Alcoholic)",
+                "price_group": "$2.50",
+                "price": 2.5,
+                "current_stock": 0,
+                "storage_stock": 3,
+                "reorder_level": 1,
+            },
+        )
+        assert menu_item.status_code == 200, menu_item.text
+        item_id = menu_item.json()["id"]
+
+        unavailable_order = client.post(
+            "/api/orders",
+            json={"employee_id": employee["id"], "items": [{"menu_item_id": item_id, "quantity": 1}]},
+        )
+        assert unavailable_order.status_code == 400
+        assert "Insufficient stock" in unavailable_order.json()["detail"]
+
+        move = client.post("/api/inventory/move-to-sale", json={"menu_item_id": item_id, "quantity": 2})
+        assert move.status_code == 200, move.text
+        moved_item = client.get(f"/api/menu-items/{item_id}").json()
+        assert moved_item["current_stock"] == 2
+        assert moved_item["storage_stock"] == 1
+
+        order = client.post(
+            "/api/orders",
+            json={"employee_id": employee["id"], "items": [{"menu_item_id": item_id, "quantity": 1}]},
+        )
+        assert order.status_code == 200, order.text
+        after_order = client.get(f"/api/menu-items/{item_id}").json()
+        assert after_order["current_stock"] == 1
+        assert after_order["storage_stock"] == 1
+
+        history = client.get(f"/api/inventory/history?menu_item_id={item_id}").json()
+        assert any(record["stock_location"] == "storage" for record in history)
+        assert any(record["stock_location"] == "ready" for record in history)
+
+
+def test_low_stock_trigger_is_separate_from_restock_target():
+    with setup_client() as client:
+        item = client.post(
+            "/api/menu-items",
+            json={
+                "name": "Trigger test item",
+                "category": "Misc",
+                "price_group": "$2.50",
+                "price": 2.5,
+                "current_stock": 4,
+                "storage_stock": 0,
+                "reorder_trigger_level": 3,
+                "reorder_level": 10,
+            },
+        )
+        assert item.status_code == 200, item.text
+        item = item.json()
+        assert item["reorder_trigger_level"] == 3
+        assert item["reorder_level"] == 10
+        assert not any(row["id"] == item["id"] for row in client.get("/api/inventory/low-stock").json())
+
+        adjustment = client.post(
+            "/api/inventory/adjust",
+            json={"menu_item_id": item["id"], "quantity_change": -1, "stock_location": "ready"},
+        )
+        assert adjustment.status_code == 200, adjustment.text
+
+        low_stock = client.get("/api/inventory/low-stock").json()
+        assert any(row["id"] == item["id"] for row in low_stock)
+        shopping_row = next(row for row in client.get("/api/inventory/shopping-list").json() if row["name"] == item["name"])
+        assert shopping_row["reorder_trigger_level"] == 3
+        assert shopping_row["suggested_quantity"] == 7
+
+        invalid = client.put(f"/api/menu-items/{item['id']}", json={"reorder_trigger_level": 11})
+        assert invalid.status_code == 422
+
+
 def test_unused_archived_cards_and_menu_items_can_be_removed_permanently():
     with setup_client() as client:
         employee = create_employee(client)

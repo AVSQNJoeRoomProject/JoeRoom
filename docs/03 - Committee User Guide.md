@@ -43,16 +43,20 @@ The committee may clear a blacklist after a payment is settled by selecting **Cl
 ### Add a menu product
 
 1. Open **Menu Management** and select **Add Menu Item**.
-2. Enter a clear product name, category, price, current stock, and reorder level.
+2. Enter a clear product name, category, price, **Ready to sell** quantity, **Storage** quantity, and reorder level.
 3. Save and check that the item appears in ordering.
 
 If a product is not sold temporarily, archive it. This hides it from ordering but keeps historical reports accurate. An unused archived test product can be permanently removed after two confirmations. Products with sales or stock history must remain archived.
 
 ### Stock adjustments
 
+JoeRoom separates stock on the shelf/fridge from stock in Storage. Use **Ready to sell** only for items employees can order right now. Record deliveries in **Storage**, then use **Move from storage** when items are physically put on the shelf or in the fridge. This is especially useful for drinks that need chilling first.
+
+Set the **Low-stock trigger** to the amount at which the committee wants to be alerted, and the **Restock target** to the desired Ready to sell quantity after shopping. For example: trigger `3`, target `10` means JoeRoom flags the item when three remain and recommends buying seven.
+
 Use **Inventory** to record deliveries, stock takes, breakages, returns, or other changes. Use a meaningful reason so the next committee can understand the history.
 
-Orders reduce stock automatically. If a product cannot be added to an order, check that it is active and has available stock.
+Orders reduce Ready to sell stock automatically. If a product cannot be added to an order, check that it is active and has available Ready to sell stock; Storage stock is intentionally unavailable until moved.
 
 ## Orders
 
@@ -72,10 +76,12 @@ The employee screen has a **Share feedback** button. Users can select a suggesti
 4. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and, when Gmail is connected, emails the same file to the committee address.
 5. Complete the normal Joe Bill Manager process outside JoeRoom.
 6. Upload the completed Master workbook into the same JoeRoom cycle.
-7. Review the total/name preview and resolve any errors.
+7. Review the total/name preview and resolve any unknown, duplicate, ambiguous, or invalid entries. A person deliberately removed from the Master `Print BILLS` sheet is shown separately as **Cards removed from Print BILLS**; check the list because applying it archives that JoeRoom card but retains its balance and history.
 8. Apply final totals only when the preview is correct.
 
 JoeRoom preserves a copy of the frozen transfer and final workbook. Editing the displayed period does not change which orders are frozen: all waiting orders are included. Purchases made after freezing are not lost; they remain waiting for the next cycle.
+
+Only remove a person from `Print BILLS` when they have genuinely left the Master roster or the committee has handled their account outside JoeRoom. It is not a way to erase a balance.
 
 ## Settings
 

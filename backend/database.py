@@ -78,7 +78,9 @@ class MenuItemDB(SQLModel, table=True):
     price_group: str = ""
     price: float
     current_stock: int
+    storage_stock: int = 0
     reorder_level: int
+    reorder_trigger_level: int = 0
     active: bool = True
 
 
@@ -106,6 +108,7 @@ class InventoryHistoryDB(SQLModel, table=True):
     menu_item_name: str
     action: str
     quantity_change: int
+    stock_location: str = "ready"
     reason: str
     date: str
 
@@ -154,6 +157,10 @@ class BillingCycleDB(SQLModel, table=True):
         default_factory=list,
         sa_column=Column(JSON, nullable=False),
     )
+    removed_from_print_bills: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
     reconciled_at: Optional[str] = None
 
 
@@ -174,6 +181,13 @@ def create_db_and_tables():
     employee_columns = {
         column["name"] for column in inspect(engine).get_columns("employees")
     }
+    inventory_history_columns = {
+        column["name"] for column in inspect(engine).get_columns("inventory_history")
+    }
+    billing_cycle_columns = {
+        column["name"] for column in inspect(engine).get_columns("billing_cycles")
+    }
+    reorder_trigger_added = "reorder_trigger_level" not in menu_columns
     with engine.begin() as connection:
         if "price_group" not in menu_columns:
             connection.execute(
@@ -193,11 +207,40 @@ def create_db_and_tables():
             connection.execute(
                 text("ALTER TABLE export_history ADD COLUMN cycle_name VARCHAR")
             )
+        if "storage_stock" not in menu_columns:
+            # Existing stock has always represented what was available to sell.
+            # Preserve that behaviour on upgrade and start storage at zero.
+            connection.execute(
+                text("ALTER TABLE menu_items ADD COLUMN storage_stock INTEGER NOT NULL DEFAULT 0")
+            )
+        if reorder_trigger_added:
+            # Existing reorder levels were previously both the low-stock signal
+            # and the restock target. Preserve that behaviour on upgrade.
+            connection.execute(
+                text("ALTER TABLE menu_items ADD COLUMN reorder_trigger_level INTEGER NOT NULL DEFAULT 0")
+            )
+            connection.execute(
+                text("UPDATE menu_items SET reorder_trigger_level = reorder_level")
+            )
         if "committee_notification_email" not in settings_columns:
             connection.execute(
                 text(
                     "ALTER TABLE settings "
                     "ADD COLUMN committee_notification_email VARCHAR NOT NULL DEFAULT ''"
+                )
+            )
+        if "stock_location" not in inventory_history_columns:
+            # Older history only recorded sellable stock, so classify it clearly.
+            connection.execute(
+                text("ALTER TABLE inventory_history ADD COLUMN stock_location VARCHAR NOT NULL DEFAULT 'ready'")
+            )
+        if "removed_from_print_bills" not in billing_cycle_columns:
+            # Previous cycles did not record deliberate Master roster removals.
+            # An empty JSON list preserves every older cycle unchanged.
+            connection.execute(
+                text(
+                    "ALTER TABLE billing_cycles "
+                    "ADD COLUMN removed_from_print_bills JSON NOT NULL DEFAULT '[]'"
                 )
             )
         blacklist_timer_added = "blacklist_exceeded_since" not in employee_columns

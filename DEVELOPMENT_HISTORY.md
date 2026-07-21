@@ -82,11 +82,11 @@ The inherited beta.2 baseline included employee search and recent cards, price g
 
 ### Full-screen kiosk behaviour and Surface Go 3 layout work
 
-**What was built:** Electron starts in borderless full screen with `F11` or `Ctrl+Shift+F` as a toggle. The minimum window size is 1024 by 720. Ordering controls were reorganised for the Surface Go 3: browse and cart become drawers below desktop widths, the employee summary is compact, and search/sort controls remain outside the scrolling menu area.
+**What was built:** Electron starts in borderless full screen with `F11` or `Ctrl+Shift+F` as a toggle. The minimum window size is 1024 by 720. Ordering controls were reorganised for the Surface Go 3: categories open in a drawer, the cart opens from an always-visible bottom action bar, the employee summary is compact, and search/sort controls remain outside the scrolling menu area.
 
 **Why:** The Surface Go 3 is the chosen kiosk device. The previous layout let the top controls scroll away or visually overlap menu cards.
 
-**Design decisions:** The compact toolbar is part of the fixed menu pane rather than a sticky overlay in the scrolling content. The larger duplicated employee card is desktop-only. Quick picks have an explicit heading and the menu cards are shorter, with large Add buttons retained for touch use.
+**Design decisions:** The compact toolbar is part of the fixed menu pane rather than a sticky overlay in the scrolling content. The larger duplicated employee card is desktop-only. The ordering header hides its non-essential clock, Quick Picks are a one-row horizontal swipe list rather than a tall grid, and menu cards are shorter while retaining large Add buttons. Searching resets to all menu items so a previous category does not accidentally hide a search result. The cart bar shows item quantity and total at all times, and the UI prevents a customer from adding more than the displayed available stock.
 
 ### Gmail API delivery instead of direct Gmail SMTP
 
@@ -143,6 +143,30 @@ The inherited beta.2 baseline included employee search and recent cards, price g
 **Why:** Committee members need to remove accidental, duplicate, or test cards and products rather than leaving an ever-growing archive.
 
 **Safety decision:** Permanent removal is allowed only for unused records. An employee is blocked if they have a non-zero balance, an order, or a frozen billing-cycle reference. A menu item is blocked if it has an order or inventory-history reference. In these cases Archive remains the correct outcome because reporting and billing must retain their original links.
+
+### Shelf/fridge and storage stock locations
+
+**What was built:** Menu items now hold separate `current_stock` (Ready to sell: shelf/fridge) and `storage_stock` counts. Inventory can adjust either location and provides a confirmation flow to move stock from Storage to Ready to sell. Menu setup, reports, and stock history show both locations. Inventory also has a finder bar for name/category search, active/archive and storage-state filters, and useful stock sorting.
+
+**Why:** The physical Joe Room has both customer-facing shelves/fridges and reserve storage. A drink held at room temperature, for example, must not become orderable merely because it exists in storage.
+
+**Design decisions:** Existing `current_stock` remains the sellable quantity, so existing databases keep their operational meaning after upgrade and receive `storage_stock = 0`. Orders, low-stock checks, and shopping lists continue to use only Ready to sell stock. Transfers write matching Storage-out and Ready-in history rows so the audit trail remains intelligible.
+
+### Low-stock trigger and restock target
+
+**What was built:** Menu items now have a `reorder_trigger_level` separate from `reorder_level`, which is now presented to committee members as the Restock target. Low-stock views, dashboard counts, reports, and the shopping-list workbook use the trigger to decide when to flag an item and use the target to calculate the suggested purchase quantity.
+
+**Why:** One number cannot accurately express both “when should we be alerted?” and “how many should we have after shopping?” A drink may need attention when three cold bottles remain but the shelf should be replenished to ten.
+
+**Compatibility and safety decisions:** Existing menu items receive a trigger equal to their existing reorder level on upgrade. New API clients that omit the trigger also default it to the restock target. The backend rejects a trigger higher than its target, preventing a low-stock item from producing a negative suggested purchase quantity.
+
+### Print BILLS roster-removal reconciliation
+
+**What was built:** A person present in a frozen JoeRoom cycle but deliberately absent from the returned Master `Print BILLS` workbook is now treated as a roster removal rather than an import failure. The preview lists them under **Cards removed from Print BILLS** and, after the committee confirms the import, archives their JoeRoom card.
+
+**Why:** Committee members remove people from the Master workbook when they have left the official roster. The prior strict name-completeness check then blocked the whole billing cycle, even though the omission was intentional.
+
+**Safety decision:** Unknown workbook names, duplicate rows, ambiguous names, and invalid totals still block reconciliation. A deliberate omission is shown in both the preview and confirmation rather than happening silently. Reconciliation does not invent a final Master total for the departed person: it preserves their existing JoeRoom balance, all orders, the frozen snapshot, and an audit list on the cycle, then prevents further kiosk purchases by archiving the card. The committee must not use roster removal as a way to erase or settle a balance.
 
 ### Documentation and folder hygiene
 
@@ -205,8 +229,8 @@ The React app calls FastAPI over loopback HTTP. The main API groups are:
 
 - Setup and Settings: `/setup`, `/settings`, Gmail client configuration, Gmail authorisation, and test committee email.
 - Employees: list, create, update, archive/restore, safe permanent removal of unused cards, self-registration, warning status, Master import, and blacklist actions.
-- Ordering: menu-item queries, popular items, order creation, order management, and stock updates.
-- Billing: current cycle, cycle freeze, transfer download, Print BILLS preview, reconcile, final-bills download, and history.
+- Ordering: menu-item queries, popular items, order creation, order management, and Ready-to-sell stock updates.
+- Billing: current cycle, cycle freeze, transfer download, Print BILLS preview, reconcile (including intentional Master-roster removals), final-bills download, and history.
 - Data safety: backup, transfer-kit, and restore.
 - Feedback: `POST /feedback`.
 
@@ -283,9 +307,9 @@ Main files: `server.py`, `database.py`, `EmployeeSelect.js`, Settings, and Emplo
 
 ## Menu, prices, and stock
 
-- Active menu items have categories, price groups, prices, stock, reorder levels, and archive state.
-- Orders reduce stock and affect the selected employee's balance.
-- Inventory supports signed adjustments, history, low-stock checks, and a shopping-list export.
+- Active menu items have categories, price groups, prices, Ready-to-sell (shelf/fridge) stock, Storage stock, a low-stock trigger, a restock target, and archive state.
+- Orders reduce only Ready-to-sell stock and affect the selected employee's balance.
+- Inventory supports signed adjustments by location, Storage-to-shelf/fridge transfers, location-aware history, searchable/filterable inventory lists, trigger-based low-stock checks, target-based shopping recommendations, and a shopping-list export.
 - Popular/quick-pick items are calculated from orders since the last billing export.
 
 Main files: menu/inventory routes in `server.py`, `OrderingScreen.js`, Menu Manager, and Inventory screens.
@@ -302,7 +326,7 @@ Main files: menu/inventory routes in `server.py`, `OrderingScreen.js`, Menu Mana
 ### Reconcile
 
 - The committee uploads the saved Joe Bill Manager workbook containing `Print BILLS`.
-- JoeRoom previews names, duplicates, missing people, invalid totals, and resulting balances before applying anything.
+- JoeRoom previews unknown/duplicate/ambiguous names, invalid totals, resulting balances, and intentional Master-roster removals before applying anything. Blocking import errors must be corrected; a clearly shown roster removal archives the corresponding kiosk card while retaining its record.
 - Applying totals treats the official workbook total as authoritative, then adds purchases made after the freeze.
 - Frozen transfer and final workbook copies remain downloadable from cycle history.
 
@@ -430,6 +454,7 @@ Installers must not contain `JoeRoom.db`. Packaged data lives in Local AppData. 
 - Employee feedback email flow.
 - Distinct warning/blacklist timing and blacklist enforcement.
 - Archive/restore plus protected permanent removal for unused employee cards and menu products.
+- Separate Storage and Ready-to-sell shelf/fridge stock, with controlled transfer before an item becomes orderable.
 - Committee PIN, Committee Centre, menu/employee/order/inventory/report/settings navigation.
 - Billing freeze, transfer workbook, permanent snapshots, Print BILLS preview/reconcile, later-purchase preservation, editable cycle labels, and emailed tick-transfer attachment.
 - Gmail API configuration and SMTP fallback code.
@@ -579,11 +604,11 @@ The displayed cycle period normally begins on the previous freeze date and ends 
 New JoeRoom balance = official Print BILLS TOTAL + purchases after freeze
 ```
 
-Never reset balances at freeze. Never alter a frozen transfer to include later purchases. Never apply an import with unresolved preview errors.
+Never reset balances at freeze. Never alter a frozen transfer to include later purchases. Never apply an import with unresolved preview errors. A deliberate removal from `Print BILLS` is the one non-blocking absence: confirm it only when the person has genuinely left the Master roster or their account was handled outside JoeRoom; the app archives the card and retains its balance/history.
 
 ## Stock workflow
 
-Orders decrease stock. Committee members use Inventory to add, remove, or correct stock with signed adjustments and optional reasons. Low-stock and shopping-list views are for replenishment, not automatic purchasing.
+Orders decrease only Ready-to-sell shelf/fridge stock. Storage stock is not orderable. Committee members use Inventory to add, remove, or correct either stock location with signed adjustments and optional reasons, and use **Move from storage** after items are physically placed on the shelf or in the fridge. Low-stock and shopping-list views are based on Ready-to-sell stock and are for replenishment, not automatic purchasing.
 
 ## Committee email and Gmail setup
 

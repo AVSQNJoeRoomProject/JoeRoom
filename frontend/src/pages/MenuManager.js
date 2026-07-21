@@ -23,7 +23,9 @@ const emptyForm = () => ({
   category: CATEGORIES[0],
   price_group: PRICE_GROUPS[0],
   current_stock: "",
+  storage_stock: "0",
   reorder_level: "",
+  reorder_trigger_level: "",
   active: true,
 });
 
@@ -55,7 +57,7 @@ const MenuManager = () => {
     all: menuItems.length,
     active: menuItems.filter((item) => item.active).length,
     archived: menuItems.filter((item) => !item.active).length,
-    lowStock: menuItems.filter((item) => item.active && item.current_stock < item.reorder_level).length,
+    lowStock: menuItems.filter((item) => item.active && item.current_stock <= (item.reorder_trigger_level ?? item.reorder_level)).length,
   }), [menuItems]);
 
   const visibleItems = useMemo(() => {
@@ -77,11 +79,15 @@ const MenuManager = () => {
   const handleSubmit = async (event) => {
     event.preventDefault();
     try {
+      const restockTarget = parseInt(formData.reorder_level, 10);
+      const triggerInput = formData.reorder_trigger_level.trim();
       const data = {
         ...formData,
         price: parseFloat(formData.price_group.replace("$", "")),
         current_stock: parseInt(formData.current_stock, 10),
-        reorder_level: parseInt(formData.reorder_level, 10),
+        storage_stock: parseInt(formData.storage_stock || "0", 10) || 0,
+        reorder_level: restockTarget,
+        reorder_trigger_level: triggerInput === "" ? restockTarget : parseInt(triggerInput, 10),
       };
       if (editingItem) {
         await axios.put(`${API}/menu-items/${editingItem.id}`, data);
@@ -106,7 +112,9 @@ const MenuManager = () => {
       category: item.category,
       price_group: item.price_group || `$${item.price.toFixed(2)}`,
       current_stock: String(item.current_stock),
+      storage_stock: String(item.storage_stock || 0),
       reorder_level: String(item.reorder_level),
+      reorder_trigger_level: String(item.reorder_trigger_level ?? item.reorder_level),
       active: item.active,
     });
     setShowModal(true);
@@ -191,11 +199,11 @@ const MenuManager = () => {
         ) : (
           <div className="grid grid-cols-1 gap-3 pb-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {visibleItems.map((item) => {
-              const lowStock = item.active && item.current_stock < item.reorder_level;
+              const lowStock = item.active && item.current_stock <= (item.reorder_trigger_level ?? item.reorder_level);
               return (
                 <article key={item.id} className={`rounded-2xl border bg-white p-4 shadow-sm ${item.active ? "border-slate-200" : "border-slate-300 bg-slate-50"}`}>
                   <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate font-bold text-slate-900">{item.name}</h2><p className="mt-1 line-clamp-2 text-sm text-slate-500">{item.category}</p></div><span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${item.active ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-700"}`}>{item.active ? "Active" : "Archived"}</span></div>
-                  <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center text-sm"><div><div className="text-slate-500">Price</div><div className="mt-1 font-bold text-emerald-700">{item.price_group || `$${item.price.toFixed(2)}`}</div></div><div><div className="text-slate-500">Stock</div><div className={`mt-1 font-bold ${lowStock ? "text-red-600" : "text-slate-900"}`}>{item.current_stock}</div></div><div><div className="text-slate-500">Reorder</div><div className="mt-1 font-bold text-slate-900">{item.reorder_level}</div></div></div>
+                  <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3 text-center text-sm"><div><div className="text-slate-500">Price</div><div className="mt-1 font-bold text-emerald-700">{item.price_group || `$${item.price.toFixed(2)}`}</div></div><div><div className="text-slate-500">Ready to sell</div><div className={`mt-1 font-bold ${lowStock ? "text-red-600" : "text-slate-900"}`}>{item.current_stock}</div></div><div><div className="text-slate-500">Storage</div><div className="mt-1 font-bold text-sky-700">{item.storage_stock || 0}</div></div><div><div className="text-slate-500">Low-stock at</div><div className="mt-1 font-bold text-amber-700">{item.reorder_trigger_level ?? item.reorder_level}</div></div><div className="col-span-2"><div className="text-slate-500">Restock target</div><div className="mt-1 font-bold text-slate-900">{item.reorder_level}</div></div></div>
                   <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3"><button data-testid={`edit-menu-item-${item.id}`} onClick={() => handleEdit(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-blue-700 transition hover:bg-blue-100"><Edit className="h-5 w-5" />Edit</button>{item.active ? <button data-testid={`archive-menu-item-${item.id}`} onClick={() => handleArchive(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-amber-700 transition hover:bg-amber-100"><Archive className="h-5 w-5" />Archive</button> : <><button data-testid={`restore-menu-item-${item.id}`} onClick={() => handleRestore(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-emerald-700 transition hover:bg-emerald-100"><RotateCcw className="h-5 w-5" />Restore</button><button data-testid={`permanent-delete-menu-item-${item.id}`} onClick={() => handlePermanentDelete(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-red-700 transition hover:bg-red-100"><Trash2 className="h-5 w-5" />Remove</button></>}</div>
                 </article>
               );
@@ -211,7 +219,7 @@ const MenuManager = () => {
             <form onSubmit={handleSubmit} className="space-y-6">
               <div><label className="mb-2 block text-lg font-semibold text-slate-700">Name</label><input data-testid="menu-item-name-input" type="text" required value={formData.name} onChange={(event) => setFormData({ ...formData, name: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 outline-none focus:border-emerald-500" /></div>
               <div><label className="mb-2 block text-lg font-semibold text-slate-700">Category</label><select data-testid="menu-item-category-select" value={formData.category} onChange={(event) => setFormData({ ...formData, category: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 outline-none focus:border-emerald-500">{CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select></div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3"><div><label className="mb-2 block text-lg font-semibold text-slate-700">Price group</label><select data-testid="menu-item-price-group-select" value={formData.price_group} onChange={(event) => setFormData({ ...formData, price_group: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 outline-none focus:border-emerald-500">{PRICE_GROUPS.map((price) => <option key={price} value={price}>{price}</option>)}</select></div><div><label className="mb-2 block text-lg font-semibold text-slate-700">Stock</label><input data-testid="menu-item-stock-input" type="number" required value={formData.current_stock} onChange={(event) => setFormData({ ...formData, current_stock: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 outline-none focus:border-emerald-500" /></div><div><label className="mb-2 block text-lg font-semibold text-slate-700">Reorder</label><input data-testid="menu-item-reorder-input" type="number" required value={formData.reorder_level} onChange={(event) => setFormData({ ...formData, reorder_level: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 outline-none focus:border-emerald-500" /></div></div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2"><div><label className="mb-2 block text-lg font-semibold text-slate-700">Price group</label><select data-testid="menu-item-price-group-select" value={formData.price_group} onChange={(event) => setFormData({ ...formData, price_group: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 outline-none focus:border-emerald-500">{PRICE_GROUPS.map((price) => <option key={price} value={price}>{price}</option>)}</select></div><div><label className="mb-2 block text-lg font-semibold text-slate-700">Ready to sell</label><input data-testid="menu-item-stock-input" type="number" min="0" required value={formData.current_stock} onChange={(event) => setFormData({ ...formData, current_stock: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 outline-none focus:border-emerald-500" /></div><div><label className="mb-2 block text-lg font-semibold text-slate-700">Storage</label><input data-testid="menu-item-storage-input" type="number" min="0" required value={formData.storage_stock} onChange={(event) => setFormData({ ...formData, storage_stock: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 outline-none focus:border-emerald-500" /></div><div><label className="mb-2 block text-lg font-semibold text-slate-700">Restock target</label><input data-testid="menu-item-reorder-input" type="number" min="0" required value={formData.reorder_level} onChange={(event) => setFormData({ ...formData, reorder_level: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 outline-none focus:border-emerald-500" /></div><div className="sm:col-span-2"><label className="mb-2 block text-lg font-semibold text-slate-700">Low-stock trigger <span className="text-sm font-normal text-slate-500">(flag the item at or below this amount)</span></label><input data-testid="menu-item-reorder-trigger-input" type="number" min="0" placeholder="Same as restock target if blank" value={formData.reorder_trigger_level} onChange={(event) => setFormData({ ...formData, reorder_trigger_level: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 outline-none focus:border-emerald-500" /></div></div>
               <label className="flex items-center gap-3"><input data-testid="menu-item-active-checkbox" type="checkbox" checked={formData.active} onChange={(event) => setFormData({ ...formData, active: event.target.checked })} className="h-6 w-6 rounded border-2 border-slate-300" /><span className="text-lg font-semibold text-slate-700">Available for ordering</span></label>
               <div className="flex items-center gap-4 pt-4"><button type="button" onClick={() => { setShowModal(false); setEditingItem(null); resetForm(); }} className="h-14 flex-1 rounded-xl border-2 border-slate-300 font-semibold text-slate-700 active:scale-95">Cancel</button><button data-testid="save-menu-item-btn" type="submit" className="h-14 flex-1 rounded-xl bg-emerald-600 font-semibold text-white transition hover:bg-emerald-700 active:scale-95">{editingItem ? "Update" : "Create"}</button></div>
             </form>

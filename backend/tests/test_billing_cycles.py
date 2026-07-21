@@ -282,6 +282,73 @@ def test_reconcile_keeps_after_freeze_purchases_and_maps_tim_tams():
         assert client.get(f"/api/billing/cycles/{cycle_id}/final-bills").status_code == 200
 
 
+def test_reconcile_archives_a_card_removed_from_print_bills():
+    reset_database()
+    with TestClient(app) as client:
+        assert client.post("/api/setup", json={"committee_pin": "1234"}).status_code == 200
+        removed_employee, snack, _ = create_employee_and_menu(client)
+        remaining_employee = client.post("/api/employees", json={
+            "service_number": "T-002",
+            "first_name": "Robin",
+            "last_name": "Remaining",
+            "display_name": "Robin Remaining",
+        }).json()
+
+        assert client.post("/api/orders", json={
+            "employee_id": removed_employee["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        }).status_code == 200
+        frozen = client.post("/api/billing/cycles/freeze", json={})
+        assert frozen.status_code == 200, frozen.text
+        cycle_id = frozen.headers["x-billing-cycle-id"]
+
+        # This purchase belongs to the next cycle. Removing the employee from
+        # Master must not discard it or silently reset their existing balance.
+        assert client.post("/api/orders", json={
+            "employee_id": removed_employee["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        }).status_code == 200
+
+        master_file = make_print_bills([("Robin Remaining", 0)])
+        files = {
+            "file": (
+                "Master completed.xlsx",
+                master_file,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        }
+        preview = client.post(f"/api/billing/cycles/{cycle_id}/import-preview", files=files)
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        assert body["can_import"] is True
+        assert body["issues"] == {
+            "unknown_names": [],
+            "duplicate_names": [],
+            "ambiguous_names": [],
+            "invalid_rows": [],
+        }
+        assert body["removed_from_print_bills"] == [{
+            "employee_id": removed_employee["id"],
+            "employee_name": "Taylor Tester",
+            "card_is_active": True,
+        }]
+
+        reconciled = client.post(f"/api/billing/cycles/{cycle_id}/reconcile", files=files)
+        assert reconciled.status_code == 200, reconciled.text
+        assert reconciled.json()["archived_removed_employees"] == ["Taylor Tester"]
+
+        removed_card = client.get(f"/api/employees/{removed_employee['id']}").json()
+        assert removed_card["active"] is False
+        assert removed_card["balance"] == 5.0
+        assert client.post("/api/orders", json={
+            "employee_id": removed_employee["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        }).status_code == 403
+
+        history = client.get("/api/billing/cycles").json()
+        assert history[0]["removed_from_print_bills_count"] == 1
+
+
 def test_import_preview_blocks_unknown_and_duplicate_names():
     reset_database()
     with TestClient(app) as client:

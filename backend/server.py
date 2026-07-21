@@ -15,7 +15,7 @@ from email.message import EmailMessage
 from email.utils import getaddresses
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 import uuid
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
@@ -658,7 +658,9 @@ class MenuItem(BaseModel):
     price_group: str
     price: float
     current_stock: int
+    storage_stock: int = 0
     reorder_level: int
+    reorder_trigger_level: int = 0
     active: bool = True
 
 class MenuItemCreate(BaseModel):
@@ -666,16 +668,20 @@ class MenuItemCreate(BaseModel):
     category: str
     price_group: str
     price: float
-    current_stock: int
-    reorder_level: int
+    current_stock: int = Field(ge=0)
+    storage_stock: int = Field(default=0, ge=0)
+    reorder_level: int = Field(ge=0)
+    reorder_trigger_level: Optional[int] = Field(default=None, ge=0)
     active: bool = True
 class MenuItemUpdate(BaseModel):
     name: Optional[str] = None
     category: Optional[str] = None
     price_group: Optional[str] = None
     price: Optional[float] = None
-    current_stock: Optional[int] = None
-    reorder_level: Optional[int] = None
+    current_stock: Optional[int] = Field(default=None, ge=0)
+    storage_stock: Optional[int] = Field(default=None, ge=0)
+    reorder_level: Optional[int] = Field(default=None, ge=0)
+    reorder_trigger_level: Optional[int] = Field(default=None, ge=0)
     active: Optional[bool] = None
 
 class OrderItemInput(BaseModel):
@@ -711,6 +717,13 @@ class Order(BaseModel):
 class InventoryAdjustment(BaseModel):
     menu_item_id: str
     quantity_change: int
+    stock_location: Literal["ready", "storage"] = "ready"
+    reason: Optional[str] = ""
+
+
+class InventoryMoveToSale(BaseModel):
+    menu_item_id: str
+    quantity: int = Field(gt=0)
     reason: Optional[str] = ""
 
 class InventoryHistory(BaseModel):
@@ -720,6 +733,7 @@ class InventoryHistory(BaseModel):
     menu_item_name: str
     action: str
     quantity_change: int
+    stock_location: str = "ready"
     reason: str
     date: str
 
@@ -1639,7 +1653,14 @@ async def get_menu_item(item_id: str):
 
 @api_router.post("/menu-items", response_model=MenuItem)
 async def create_menu_item(item: MenuItemCreate):
-    item_obj = MenuItem(**item.model_dump())
+    item_data = item.model_dump()
+    # Older API clients only supplied one reorder number. Treat it as both
+    # values so existing workflows continue unchanged until edited.
+    if item_data["reorder_trigger_level"] is None:
+        item_data["reorder_trigger_level"] = item_data["reorder_level"]
+    if item_data["reorder_trigger_level"] > item_data["reorder_level"]:
+        raise HTTPException(status_code=422, detail="The low-stock trigger cannot be higher than the restock target.")
+    item_obj = MenuItem(**item_data)
     await db.menu_items.insert_one(item_obj.model_dump())
     return item_obj
 
@@ -1652,6 +1673,13 @@ async def update_menu_item(item_id: str, update: MenuItemUpdate):
     update_dict = {k: v for k, v in update.model_dump().items() if v is not None}
     if not update_dict:
         raise HTTPException(status_code=400, detail="No fields to update")
+    proposed_target = update_dict.get("reorder_level", item["reorder_level"])
+    proposed_trigger = update_dict.get(
+        "reorder_trigger_level",
+        item.get("reorder_trigger_level", item["reorder_level"]),
+    )
+    if proposed_trigger > proposed_target:
+        raise HTTPException(status_code=422, detail="The low-stock trigger cannot be higher than the restock target.")
     
     await db.menu_items.update_one({"id": item_id}, {"$set": update_dict})
     updated_item = await db.menu_items.find_one({"id": item_id}, {"_id": 0})
@@ -1937,31 +1965,91 @@ async def get_orders(employee_id: Optional[str] = None, exported: Optional[bool]
 # INVENTORY
 # =====================
 
+def _reorder_trigger(item: Dict[str, Any]) -> int:
+    return int(item.get("reorder_trigger_level", item.get("reorder_level", 0)))
+
+
+def _needs_reorder(item: Dict[str, Any]) -> bool:
+    return int(item.get("current_stock", 0)) <= _reorder_trigger(item)
+
 @api_router.post("/inventory/adjust")
 async def adjust_inventory(adjustment: InventoryAdjustment):
     menu_item = await db.menu_items.find_one({"id": adjustment.menu_item_id}, {"_id": 0})
     if not menu_item:
         raise HTTPException(status_code=404, detail="Menu item not found")
-    
+
+    stock_field = "current_stock" if adjustment.stock_location == "ready" else "storage_stock"
+    current_quantity = int(menu_item.get(stock_field, 0))
+    if current_quantity + adjustment.quantity_change < 0:
+        location_label = "ready-to-sell" if adjustment.stock_location == "ready" else "storage"
+        raise HTTPException(
+            status_code=400,
+            detail=f"This adjustment would make {location_label} stock negative.",
+        )
+
     await db.menu_items.update_one(
         {"id": adjustment.menu_item_id},
-        {"$inc": {"current_stock": adjustment.quantity_change}}
+        {"$inc": {stock_field: adjustment.quantity_change}}
     )
-    
+
     # Record history
     action = "restock" if adjustment.quantity_change > 0 else "adjustment"
-    reason = adjustment.reason if adjustment.reason else ("Restock" if adjustment.quantity_change > 0 else "Stock adjustment")
+    location_label = "shelf/fridge" if adjustment.stock_location == "ready" else "storage"
+    reason = adjustment.reason if adjustment.reason else (
+        f"{location_label.title()} restock" if adjustment.quantity_change > 0 else f"{location_label.title()} stock adjustment"
+    )
     inv_history = InventoryHistory(
         menu_item_id=adjustment.menu_item_id,
         menu_item_name=menu_item["name"],
         action=action,
         quantity_change=adjustment.quantity_change,
+        stock_location=adjustment.stock_location,
         reason=reason,
         date=datetime.now(timezone.utc).isoformat()
     )
     await db.inventory_history.insert_one(inv_history.model_dump())
-    
-    return {"message": "Inventory adjusted successfully"}
+
+    return {"message": f"{location_label.title()} stock adjusted successfully"}
+
+
+@api_router.post("/inventory/move-to-sale")
+async def move_inventory_to_sale(move: InventoryMoveToSale):
+    """Move physical stock from storage to the shelf/fridge where it can be ordered."""
+    menu_item = await db.menu_items.find_one({"id": move.menu_item_id}, {"_id": 0})
+    if not menu_item:
+        raise HTTPException(status_code=404, detail="Menu item not found")
+    storage_stock = int(menu_item.get("storage_stock", 0))
+    if storage_stock < move.quantity:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Only {storage_stock} {menu_item['name']} available in storage.",
+        )
+
+    await db.menu_items.update_one(
+        {"id": move.menu_item_id},
+        {"$inc": {"storage_stock": -move.quantity, "current_stock": move.quantity}},
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    reason = move.reason or "Moved from storage to shelf/fridge for sale"
+    await db.inventory_history.insert_one(InventoryHistory(
+        menu_item_id=move.menu_item_id,
+        menu_item_name=menu_item["name"],
+        action="transfer_out",
+        quantity_change=-move.quantity,
+        stock_location="storage",
+        reason=reason,
+        date=now,
+    ).model_dump())
+    await db.inventory_history.insert_one(InventoryHistory(
+        menu_item_id=move.menu_item_id,
+        menu_item_name=menu_item["name"],
+        action="transfer_in",
+        quantity_change=move.quantity,
+        stock_location="ready",
+        reason=reason,
+        date=now,
+    ).model_dump())
+    return {"message": f"{move.quantity} {menu_item['name']} moved to shelf/fridge and ready for sale."}
 
 @api_router.get("/inventory/history", response_model=List[InventoryHistory])
 async def get_inventory_history(menu_item_id: Optional[str] = None):
@@ -1975,7 +2063,7 @@ async def get_inventory_history(menu_item_id: Optional[str] = None):
 @api_router.get("/inventory/low-stock", response_model=List[MenuItem])
 async def get_low_stock_items():
     all_items = await db.menu_items.find({"active": True}, {"_id": 0}).to_list(1000)
-    low_stock = [item for item in all_items if item["current_stock"] < item["reorder_level"]]
+    low_stock = [item for item in all_items if _needs_reorder(item)]
     return low_stock
 
 @api_router.get("/inventory/shopping-list")
@@ -1983,12 +2071,13 @@ async def get_shopping_list():
     all_items = await db.menu_items.find({"active": True}, {"_id": 0}).to_list(1000)
     shopping_list = []
     for item in all_items:
-        if item["current_stock"] < item["reorder_level"]:
+        if _needs_reorder(item):
             suggested_quantity = item["reorder_level"] - item["current_stock"]
             shopping_list.append({
                 "name": item["name"],
                 "current_stock": item["current_stock"],
                 "reorder_level": item["reorder_level"],
+                "reorder_trigger_level": _reorder_trigger(item),
                 "suggested_quantity": suggested_quantity
             })
     return shopping_list
@@ -1997,7 +2086,7 @@ async def get_shopping_list():
 async def export_shopping_list():
     """Export low stock shopping list as Excel."""
     all_items = await db.menu_items.find({"active": True}, {"_id": 0}).sort("category", 1).to_list(1000)
-    low_stock = [i for i in all_items if i["current_stock"] < i["reorder_level"]]
+    low_stock = [item for item in all_items if _needs_reorder(item)]
     if not low_stock:
         raise HTTPException(status_code=404, detail="No low stock items to export")
 
@@ -2008,11 +2097,11 @@ async def export_shopping_list():
     # Title row
     ws.append([f"Joe Room Shopping List - {datetime.now(timezone.utc).strftime('%d %b %Y')}"])
     ws["A1"].font = Font(bold=True, size=14)
-    ws.merge_cells("A1:E1")
+    ws.merge_cells("A1:F1")
     ws.append([])
 
     # Header row
-    headers = ["Item Name", "Category", "Current Stock", "Reorder Level", "Suggested Qty to Buy"]
+    headers = ["Item Name", "Category", "Ready to Sell", "Low-Stock Trigger", "Restock Target", "Suggested Qty to Buy"]
     ws.append(headers)
     for cell in ws[3]:
         cell.font = Font(bold=True)
@@ -2025,12 +2114,13 @@ async def export_shopping_list():
             item["name"],
             item["category"],
             item["current_stock"],
+            _reorder_trigger(item),
             item["reorder_level"],
             suggested
         ])
 
     # Auto-size columns
-    for col_idx, col_letter in enumerate(["A", "B", "C", "D", "E"], start=1):
+    for col_idx, col_letter in enumerate(["A", "B", "C", "D", "E", "F"], start=1):
         max_length = 0
         for row in ws.iter_rows(min_col=col_idx, max_col=col_idx, values_only=True):
             for value in row:
@@ -2063,7 +2153,7 @@ async def get_dashboard_stats():
     
     # Low stock items
     all_items = await db.menu_items.find({"active": True}, {"_id": 0}).to_list(1000)
-    low_stock_count = sum(1 for item in all_items if item["current_stock"] < item["reorder_level"])
+    low_stock_count = sum(1 for item in all_items if _needs_reorder(item))
     
     # Blacklisted employees
     blacklisted_count = await db.employees.count_documents({"blacklisted": True})
@@ -2211,6 +2301,7 @@ def _serialize_cycle(cycle: Dict[str, Any]) -> Dict[str, Any]:
         "final_bills_filename": cycle.get("final_bills_filename"),
         "reconciled_at": cycle.get("reconciled_at"),
         "final_total_count": len(cycle.get("final_totals", [])),
+        "removed_from_print_bills_count": len(cycle.get("removed_from_print_bills", [])),
     }
 
 
@@ -2536,7 +2627,7 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
         })
 
     imported_ids = {row["employee_id"] for row in matched_rows}
-    missing_names = []
+    removed_from_print_bills = []
     resolved_snapshot_names = []
     for snapshot in cycle.get("employee_snapshot", []):
         frozen_employee_id = snapshot["employee_id"]
@@ -2569,22 +2660,38 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
                 })
                 continue
 
-        missing_names.append(frozen_name)
+        # A person deliberately removed from Print BILLS is no longer part of
+        # the committee's Master roster. This is not a malformed import: keep
+        # the immutable billing snapshot, leave their existing JoeRoom balance
+        # untouched, and archive their card when the committee applies this
+        # preview. Archiving prevents any further kiosk purchases while keeping
+        # all account and order history available to the committee.
+        removed_from_print_bills.append({
+            "employee_id": frozen_employee_id,
+            "employee_name": frozen_name,
+            "card_is_active": frozen_employee_id in active_employee_ids,
+        })
 
     issues = {
         "unknown_names": sorted(set(unknown_names)),
         "duplicate_names": sorted(set(duplicate_rows)),
         "ambiguous_names": sorted(set(ambiguous_names)),
-        "missing_cycle_names": sorted(missing_names),
         "invalid_rows": parsed["invalid_rows"],
     }
-    can_import = not any(issues.values()) and bool(matched_rows)
+    # A completed Print BILLS workbook can legitimately omit every frozen
+    # person when all affected cards have been removed from Master. Other
+    # validation issues remain blocking.
+    can_import = not any(issues.values())
     return {
         "cycle_id": cycle["id"],
         "sheet_name": parsed["sheet_name"],
         "rows_found": len(parsed["rows"]),
         "matched_rows": sorted(matched_rows, key=lambda row: _normalise_name(row["employee_name"])),
         "resolved_snapshot_names": resolved_snapshot_names,
+        "removed_from_print_bills": sorted(
+            removed_from_print_bills,
+            key=lambda row: _normalise_name(row["employee_name"]),
+        ),
         "issues": issues,
         "can_import": can_import,
     }
@@ -2676,6 +2783,7 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
         "final_bills_snapshot": None,
         "final_bills_filename": None,
         "final_totals": [],
+        "removed_from_print_bills": [],
         "reconciled_at": None,
     }
     await db.billing_cycles.insert_one(cycle)
@@ -2767,6 +2875,16 @@ async def reconcile_billing_cycle(cycle_id: str, file: UploadFile = File(...)):
         )
         await check_and_update_blacklist(row["employee_id"])
 
+    archived_removed_employees = []
+    for removed in validation["removed_from_print_bills"]:
+        if not removed["card_is_active"]:
+            continue
+        await db.employees.update_one(
+            {"id": removed["employee_id"]},
+            {"$set": {"active": False}},
+        )
+        archived_removed_employees.append(removed["employee_name"])
+
     reconciled_at = datetime.now(timezone.utc).isoformat()
     await db.billing_cycles.update_one(
         {"id": cycle_id},
@@ -2775,14 +2893,26 @@ async def reconcile_billing_cycle(cycle_id: str, file: UploadFile = File(...)):
             "final_bills_snapshot": contents,
             "final_bills_filename": filename,
             "final_totals": validation["matched_rows"],
+            "removed_from_print_bills": validation["removed_from_print_bills"],
             "reconciled_at": reconciled_at,
         }},
     )
+    archived_message = ""
+    if archived_removed_employees:
+        archived_message = (
+            f" {len(archived_removed_employees)} employee card"
+            f"{' was' if len(archived_removed_employees) == 1 else 's were'} archived because "
+            f"{'it was' if len(archived_removed_employees) == 1 else 'they were'} removed from Print BILLS."
+        )
     return {
-        "message": "Final Print BILLS totals imported. New purchases were retained in each balance.",
+        "message": (
+            "Final Print BILLS totals imported. New purchases were retained in each balance."
+            f"{archived_message}"
+        ),
         "cycle_id": cycle_id,
         "reconciled_at": reconciled_at,
         "updated_employees": len(validation["matched_rows"]),
+        "archived_removed_employees": archived_removed_employees,
     }
 
 

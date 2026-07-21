@@ -118,11 +118,13 @@ Use this page to keep the roster correct.
 
 ### Menu Management
 
-Use **Menu Management** to add or edit a product name, category, price, current stock, and reorder level. Archive a product instead of deleting it when it may appear in past orders. An unused archived test product can be selected and permanently removed; products with sales or stock history must remain archived.
+Use **Menu Management** to add or edit a product name, category, price, **Ready to sell** quantity, **Storage** quantity, and reorder level. Archive a product instead of deleting it when it may appear in past orders. An unused archived test product can be selected and permanently removed; products with sales or stock history must remain archived.
 
 ### Inventory
 
-Use **Inventory** to adjust stock when items are purchased, counted, damaged, or donated. Enter a clear reason for every adjustment. Use the low-stock view and shopping list before restocking.
+JoeRoom keeps two stock counts: **Ready to sell** (physically on the shelf or in the fridge) and **Storage** (kept away and not yet available to order). Use **Inventory** to receive or correct a delivery in Storage, then select **Move from storage** once the items are physically put on the shelf or in the fridge. Only Ready to sell stock can be ordered. Use the search box to find an item by name or category; **Has storage** and **Needs moving** are useful filters for drinks.
+
+For each product, set a **Low-stock trigger** and a **Restock target**. The trigger tells JoeRoom when to put the item on the low-stock/shopping list; the target tells it what quantity to buy back up to. For example, “flag at 3, target 10” shows the item when three remain and suggests buying seven. Enter a clear reason for every adjustment. Use the low-stock view and shopping list before restocking.
 
 ## Balances, warnings, and blacklisting
 
@@ -146,10 +148,12 @@ Use a billing cycle so the transferred orders do not change while the Joe Bill M
 5. Copy the tick columns into the current Joe Bill Manager cycle workbook and complete the usual billing process.
 6. Save the completed Master workbook.
 7. Return to the same cycle in JoeRoom and upload that completed workbook.
-8. Check the employee/total preview. Fix unknown, duplicated, or missing names before applying.
+8. Check the employee/total preview. Fix unknown names, duplicate names, ambiguous matches, or invalid totals before applying. If someone was deliberately removed from the Master `Print BILLS` sheet, JoeRoom lists them under **Cards removed from Print BILLS** instead. Check the list carefully: applying the import archives those JoeRoom cards, while keeping their existing balance and history.
 9. Apply the final totals.
 
 JoeRoom keeps the frozen transfer file and final workbook copy. Changing the displayed period does not leave orders behind: every order waiting at the moment of freezing is included, while orders made after freezing belong to the next cycle.
+
+Do not remove a person from `Print BILLS` merely to clear a JoeRoom balance. Removing them is for a person who has genuinely left the Master roster or whose account has been settled by the committee outside JoeRoom. Their card is archived so they cannot make new kiosk orders; their historical record remains available.
 
 ## Reports
 
@@ -227,7 +231,7 @@ Never email, commit, or upload the Google client JSON or Gmail token files. They
 | JoeRoom will not open | Restart the Surface Go. If it still fails, tell the technical administrator what appears on screen. |
 | “JoeRoom already running” | Close the existing JoeRoom window, wait a few seconds, then try again. |
 | A card cannot order | Check whether it is archived, temporary and expired, or blacklisted. |
-| A product cannot be added | Check that it is active and has enough stock. |
+| A product cannot be added | Check that it is active and has enough **Ready to sell** stock. If it is in Storage, move it to the shelf/fridge first. |
 | A Gmail test fails | Confirm the committee address, internet, connected Gmail account, and Google test-user setup. |
 | Data looks wrong after a change | Stop making changes, make a backup, and ask the committee lead before restoring anything. |
 
