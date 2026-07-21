@@ -140,14 +140,15 @@ Use a billing cycle so the transferred orders do not change while the Joe Bill M
 
 1. Open **Settings** and select **Download data backup**.
 2. Open **Billing Cycles**.
-3. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and emails the same file to the committee address when Gmail is connected.
-4. Copy the tick columns into the current Joe Bill Manager cycle workbook and complete the usual billing process.
-5. Save the completed Master workbook.
-6. Return to the same cycle in JoeRoom and upload that completed workbook.
-7. Check the employee/total preview. Fix unknown, duplicated, or missing names before applying.
-8. Apply the final totals.
+3. Check the billing period. JoeRoom defaults it from the last freeze date to today; edit either date if the committee needs a different label for this cycle.
+4. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and emails the same file to the committee address when Gmail is connected.
+5. Copy the tick columns into the current Joe Bill Manager cycle workbook and complete the usual billing process.
+6. Save the completed Master workbook.
+7. Return to the same cycle in JoeRoom and upload that completed workbook.
+8. Check the employee/total preview. Fix unknown, duplicated, or missing names before applying.
+9. Apply the final totals.
 
-JoeRoom keeps the frozen transfer file and final workbook copy. Orders made after freezing belong to the next cycle.
+JoeRoom keeps the frozen transfer file and final workbook copy. Changing the displayed period does not leave orders behind: every order waiting at the moment of freezing is included, while orders made after freezing belong to the next cycle.
 
 ## Reports
 

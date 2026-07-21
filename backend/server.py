@@ -17,7 +17,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -740,6 +740,8 @@ class BillingExportRequest(BaseModel):
 
 class BillingCycleFreezeRequest(BaseModel):
     cycle_name: Optional[str] = Field(default=None, max_length=100)
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
 
 
 def _normalise_name(value: Any) -> str:
@@ -2150,6 +2152,38 @@ async def _frozen_cycle() -> Optional[Dict[str, Any]]:
     return max(cycles, key=lambda cycle: _parse_iso_datetime(cycle["frozen_at"]))
 
 
+def _billing_period_date(value: Optional[str], field_name: str) -> Optional[str]:
+    """Validate an editable billing-period date without changing which orders are frozen."""
+    if value is None or not str(value).strip():
+        return None
+    try:
+        return date.fromisoformat(str(value).strip()).isoformat()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Enter a valid {field_name} date.",
+        ) from exc
+
+
+async def _default_billing_period(open_orders: List[Dict[str, Any]]) -> Tuple[str, str]:
+    """Use the last freeze as the next period's starting point, not a fixed fortnight."""
+    today = datetime.now().astimezone().date()
+    completed_cycles = await db.billing_cycles.find({}, {"_id": 0}).to_list(1000)
+    if completed_cycles:
+        latest_cycle = max(
+            completed_cycles,
+            key=lambda cycle: _parse_iso_datetime(cycle["frozen_at"]),
+        )
+        last_freeze_date = _parse_iso_datetime(latest_cycle["frozen_at"]).astimezone().date()
+        return last_freeze_date.isoformat(), today.isoformat()
+    if open_orders:
+        earliest_order = min(
+            _parse_iso_datetime(order["order_date"]).date() for order in open_orders
+        )
+        return earliest_order.isoformat(), today.isoformat()
+    return (today - timedelta(days=13)).isoformat(), today.isoformat()
+
+
 async def _build_tick_transfer_data(orders: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
     """Build a full, alphabetised Joe Cabinet tick block and immutable order audit."""
     employee_billing: Dict[str, Dict[str, Any]] = {}
@@ -2491,15 +2525,10 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
 async def get_current_billing_cycle():
     open_orders = await db.orders.find({"exported": False}, {"_id": 0}).to_list(10000)
     pending_cycle = await _frozen_cycle()
-    today = datetime.now(timezone.utc).date()
-    if open_orders:
-        order_dates = [_parse_iso_datetime(order["order_date"]).date() for order in open_orders]
-        start_date = min(order_dates).isoformat()
-    else:
-        start_date = (today - timedelta(days=13)).isoformat()
+    start_date, end_date = await _default_billing_period(open_orders)
     return {
         "start_date": start_date,
-        "end_date": today.isoformat(),
+        "end_date": end_date,
         "orders_waiting": len(open_orders),
         "total_amount": float(sum((_to_money(order["total_amount"]) for order in open_orders), Decimal("0.00"))),
         "pending_frozen_cycle": _serialize_cycle(pending_cycle) if pending_cycle else None,
@@ -2531,9 +2560,19 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
         raise HTTPException(status_code=404, detail="There are no waiting orders to freeze into a billing cycle.")
 
     employee_billing, order_snapshot = await _build_tick_transfer_data(orders)
-    order_dates = [_parse_iso_datetime(order["order_date"]).date() for order in orders]
-    start_date = min(order_dates).isoformat()
-    end_date = max(order_dates).isoformat()
+    default_start_date, default_end_date = await _default_billing_period(orders)
+    start_date = _billing_period_date(request.start_date, "billing-period start") or default_start_date
+    end_date = _billing_period_date(request.end_date, "billing-period end") or default_end_date
+    if start_date > end_date:
+        raise HTTPException(
+            status_code=422,
+            detail="The billing-period start date must be on or before the end date.",
+        )
+    if end_date > datetime.now().astimezone().date().isoformat():
+        raise HTTPException(
+            status_code=422,
+            detail="The billing-period end date cannot be in the future.",
+        )
     cycle_name = (request.cycle_name or "").strip() or f"Billing cycle {start_date} to {end_date}"
     frozen_at = datetime.now(timezone.utc).isoformat()
     transfer_filename = _safe_cycle_filename(start_date, end_date)
@@ -2695,7 +2734,13 @@ async def download_final_bills_snapshot(cycle_id: str):
 @api_router.post("/billing/export")
 async def export_billing(request: BillingExportRequest):
     """Compatibility route: freezes every waiting order; it never resets balances."""
-    return await freeze_billing_cycle(BillingCycleFreezeRequest(cycle_name=request.cycle_name))
+    return await freeze_billing_cycle(
+        BillingCycleFreezeRequest(
+            cycle_name=request.cycle_name,
+            start_date=request.start_date,
+            end_date=request.end_date,
+        )
+    )
 
 @api_router.get("/billing/history", response_model=List[ExportHistory])
 async def get_export_history():

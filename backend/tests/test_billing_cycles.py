@@ -5,6 +5,7 @@ import os
 import tempfile
 import uuid
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -111,6 +112,53 @@ def test_archiving_employee_or_menu_item_is_reversible_and_blocks_ordering():
         restored_item = client.put(f"/api/menu-items/{snack['id']}", json={"active": True})
         assert restored_item.status_code == 200, restored_item.text
         assert restored_item.json()["active"] is True
+
+
+def test_billing_period_defaults_from_the_previous_freeze_and_can_be_edited():
+    reset_database()
+    with TestClient(app) as client:
+        client.post("/api/setup", json={"committee_pin": "1234"})
+        employee, snack, _ = create_employee_and_menu(client)
+        assert client.post("/api/orders", json={
+            "employee_id": employee["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        }).status_code == 200
+
+        first_freeze = client.post(
+            "/api/billing/cycles/freeze",
+            json={"cycle_name": "First cycle", "start_date": "2026-06-01", "end_date": "2026-06-08"},
+        )
+        assert first_freeze.status_code == 200, first_freeze.text
+        first_cycle_id = first_freeze.headers["x-billing-cycle-id"]
+        first_cycle = client.get("/api/billing/cycles").json()[0]
+        assert first_cycle["start_date"] == "2026-06-01"
+        assert first_cycle["end_date"] == "2026-06-08"
+
+        # Mimic the completed Print BILLS import so a new cycle can start.
+        run(db.billing_cycles.update_one(
+            {"id": first_cycle_id},
+            {"$set": {"status": "reconciled"}},
+        ))
+        assert client.post("/api/orders", json={
+            "employee_id": employee["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        }).status_code == 200
+
+        current = client.get("/api/billing/cycles/current")
+        assert current.status_code == 200, current.text
+        previous_freeze_date = datetime.fromisoformat(
+            first_cycle["frozen_at"].replace("Z", "+00:00")
+        ).astimezone().date().isoformat()
+        assert current.json()["start_date"] == previous_freeze_date
+
+        second_freeze = client.post(
+            "/api/billing/cycles/freeze",
+            json={"start_date": "2026-06-09", "end_date": "2026-06-30"},
+        )
+        assert second_freeze.status_code == 200, second_freeze.text
+        newest_cycle = client.get("/api/billing/cycles").json()[0]
+        assert newest_cycle["start_date"] == "2026-06-09"
+        assert newest_cycle["end_date"] == "2026-06-30"
 
 
 def test_data_backup_transfer_kit_and_restore_keep_a_safety_copy():

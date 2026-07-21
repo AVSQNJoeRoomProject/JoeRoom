@@ -44,6 +44,8 @@ const BillingExport = () => {
   const [currentCycle, setCurrentCycle] = useState(null);
   const [cycles, setCycles] = useState([]);
   const [cycleName, setCycleName] = useState('');
+  const [periodStartDate, setPeriodStartDate] = useState('');
+  const [periodEndDate, setPeriodEndDate] = useState('');
   const [loading, setLoading] = useState(true);
   const [freezing, setFreezing] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
@@ -60,6 +62,8 @@ const BillingExport = () => {
       ]);
       setCurrentCycle(currentResponse.data);
       setCycles(cyclesResponse.data);
+      setPeriodStartDate(currentResponse.data.start_date || '');
+      setPeriodEndDate(currentResponse.data.end_date || '');
     } catch (error) {
       toast.error(error.response?.data?.detail || 'Could not load billing cycles');
     } finally {
@@ -86,8 +90,16 @@ const BillingExport = () => {
 
   const freezeCycle = async () => {
     if (!currentCycle?.can_freeze) return;
+    if (!periodStartDate || !periodEndDate) {
+      toast.error('Choose a billing-period start and end date');
+      return;
+    }
+    if (periodStartDate > periodEndDate) {
+      toast.error('The billing-period start date must be before the end date');
+      return;
+    }
     const confirmed = window.confirm(
-      'Freeze every waiting order into a tick-transfer spreadsheet? A permanent snapshot will be kept. Purchases made after this point remain in the next billing cycle and balances will not be reset.'
+      `Freeze every waiting order for ${cycleDate(periodStartDate)} to ${cycleDate(periodEndDate)}? A permanent snapshot will be kept. Purchases made after this point remain in the next billing cycle and balances will not be reset.`
     );
     if (!confirmed) return;
 
@@ -95,7 +107,11 @@ const BillingExport = () => {
     try {
       const response = await axios.post(
         `${API}/billing/cycles/freeze`,
-        { cycle_name: cycleName.trim() || undefined },
+        {
+          cycle_name: cycleName.trim() || undefined,
+          start_date: periodStartDate,
+          end_date: periodEndDate,
+        },
         { responseType: 'blob' }
       );
       saveDownload(response, 'Joe Cabinet Tick Transfer.xlsx');
@@ -209,7 +225,7 @@ const BillingExport = () => {
               Billing Cycles
             </h1>
             <p className="mt-1 text-slate-600">
-              Every fortnight: freeze purchases, email the tick-transfer sheet to the committee, then import the official Print BILLS totals.
+              Freeze purchases when the committee is ready, email the tick-transfer sheet, then import the official Print BILLS totals.
             </p>
           </div>
           <button
@@ -250,9 +266,12 @@ const BillingExport = () => {
               <Currency value={currentCycle?.total_amount} className="mt-1 block text-2xl font-bold text-emerald-700" />
             </div>
             <div className="rounded-xl bg-slate-50 p-4">
-              <div className="text-sm font-medium text-slate-500">Order dates</div>
-              <div className="mt-1 text-base font-bold text-slate-900">
+              <div className="text-sm font-medium text-slate-500">Billing period</div>
+              <div className="hidden">
                 {currentCycle ? `${cycleDate(currentCycle.start_date)} – ${cycleDate(currentCycle.end_date)}` : '—'}
+              </div>
+              <div className="mt-1 text-base font-bold text-slate-900">
+                {periodStartDate && periodEndDate ? `${cycleDate(periodStartDate)} to ${cycleDate(periodEndDate)}` : 'Not set'}
               </div>
             </div>
           </div>
@@ -273,7 +292,33 @@ const BillingExport = () => {
               </div>
             </div>
           ) : (
-            <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+            <div className="mt-4 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-semibold text-slate-700">Cycle starts</span>
+                  <input
+                    data-testid="billing-start-date"
+                    type="date"
+                    value={periodStartDate}
+                    onChange={(event) => setPeriodStartDate(event.target.value)}
+                    className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-slate-800 outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block text-sm font-semibold text-slate-700">Cycle ends</span>
+                  <input
+                    data-testid="billing-end-date"
+                    type="date"
+                    value={periodEndDate}
+                    onChange={(event) => setPeriodEndDate(event.target.value)}
+                    className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-slate-800 outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+                  />
+                </label>
+              </div>
+              <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-5 text-slate-600">
+                The default starts on the previous freeze date. Changing these dates updates the workbook and cycle history; every waiting order is still included safely.
+              </p>
+              <div className="flex flex-col gap-3 sm:flex-row">
               <input
                 value={cycleName}
                 onChange={(event) => setCycleName(event.target.value)}
@@ -291,6 +336,7 @@ const BillingExport = () => {
                 {freezing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Download className="h-5 w-5" />}
                 {freezing ? 'Freezing…' : 'Freeze & Download Ticks'}
               </button>
+              </div>
             </div>
           )}
         </section>

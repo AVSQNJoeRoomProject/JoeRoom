@@ -47,12 +47,13 @@ Blacklisted employees cannot place orders. After a payment is processed, go to *
 ## Billing-cycle workflow
 
 1. Before starting, make a **Settings → Download data backup**.
-2. Open **Billing Cycles** and freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and emails the same file to the saved committee address when Gmail is connected.
-3. Copy the tick columns into the current Joe Bill Manager workbook and run the normal billing process.
-4. Save the completed Master workbook.
-5. Return to the same billing cycle in JoeRoom, upload the completed workbook, check the preview, then apply the final totals.
+2. Open **Billing Cycles**. The billing period defaults from the last freeze date to today; edit the dates if the committee needs a different period label.
+3. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and emails the same file to the saved committee address when Gmail is connected.
+4. Copy the tick columns into the current Joe Bill Manager workbook and run the normal billing process.
+5. Save the completed Master workbook.
+6. Return to the same billing cycle in JoeRoom, upload the completed workbook, check the preview, then apply the final totals.
 
-Orders placed after the cycle is frozen are kept for the next cycle. JoeRoom retains the frozen transfer and final-workbook copies with the cycle history.
+All orders waiting when the cycle is frozen are included, even if the displayed period dates are edited. Orders placed after freezing are kept for the next cycle. JoeRoom retains the frozen transfer and final-workbook copies with the cycle history.
 
 ## Backup, restore, and updates
 
@@ -63,6 +64,6 @@ Orders placed after the cycle is frozen are kept for the next cycle. JoeRoom ret
 
 ## Gmail alerts (optional)
 
-New self-added cards, employee feedback, and the fortnightly billing tick-transfer workbook can email the committee. In **Settings**, save the committee address, then use **Connect Gmail securely**. This uses HTTPS instead of blocked SMTP port 587.
+New self-added cards, employee feedback, and billing tick-transfer workbooks can email the committee. In **Settings**, save the committee address, then use **Connect Gmail securely**. This uses HTTPS instead of blocked SMTP port 587.
 
 The Google Cloud setup is a one-time task for the Gmail sender account. The exact steps are in [docs/00 - Committee Handbook.md](docs/00%20-%20Committee%20Handbook.md#gmail-alerts-optional). Do not share or upload the downloaded Google client JSON or Gmail token files.

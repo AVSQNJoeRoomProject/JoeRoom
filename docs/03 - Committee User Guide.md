@@ -68,13 +68,14 @@ The employee screen has a **Share feedback** button. Users can select a suggesti
 
 1. Make a data backup in **Settings**.
 2. Open **Billing Cycles**.
-3. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and, when Gmail is connected, emails the same file to the committee address.
-4. Complete the normal Joe Bill Manager process outside JoeRoom.
-5. Upload the completed Master workbook into the same JoeRoom cycle.
-6. Review the total/name preview and resolve any errors.
-7. Apply final totals only when the preview is correct.
+3. Check the billing period. It defaults from the previous freeze date to today, but both dates can be edited for this cycle.
+4. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and, when Gmail is connected, emails the same file to the committee address.
+5. Complete the normal Joe Bill Manager process outside JoeRoom.
+6. Upload the completed Master workbook into the same JoeRoom cycle.
+7. Review the total/name preview and resolve any errors.
+8. Apply final totals only when the preview is correct.
 
-JoeRoom preserves a copy of the frozen transfer and final workbook. Purchases made after freezing are not lost; they remain waiting for the next cycle.
+JoeRoom preserves a copy of the frozen transfer and final workbook. Editing the displayed period does not change which orders are frozen: all waiting orders are included. Purchases made after freezing are not lost; they remain waiting for the next cycle.
 
 ## Settings
 
@@ -88,7 +89,7 @@ Set the warning amount/days first, then the higher blacklist amount/days. JoeRoo
 
 ### Email alerts
 
-Use **Committee email alerts** to set one or more committee recipient addresses. These settings cover new cards, employee feedback, and fortnightly billing exports. To connect Gmail, follow the Google setup in the [Committee Handbook](00%20-%20Committee%20Handbook.md#gmail-alerts-optional), then use **Send test email**.
+Use **Committee email alerts** to set one or more committee recipient addresses. These settings cover new cards, employee feedback, and billing exports. To connect Gmail, follow the Google setup in the [Committee Handbook](00%20-%20Committee%20Handbook.md#gmail-alerts-optional), then use **Send test email**.
 
 ### Data safety
 

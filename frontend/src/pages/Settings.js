@@ -262,7 +262,7 @@ const Settings = () => {
             <Mail className="h-8 w-8 text-indigo-600" />
             <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Committee email alerts</h2>
           </div>
-          <p className="mb-5 text-slate-600">JoeRoom uses this address for new-card alerts, employee feedback, and the tick-transfer spreadsheet created at each fortnightly billing export.</p>
+          <p className="mb-5 text-slate-600">JoeRoom uses this address for new-card alerts, employee feedback, and the tick-transfer spreadsheet created for each billing export.</p>
 
           <form onSubmit={handleNotificationEmailSave} className="space-y-4">
             <label className="block">

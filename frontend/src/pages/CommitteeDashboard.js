@@ -118,7 +118,7 @@ const CommitteeDashboard = () => {
     const waitingValue = Number(billingCycle?.total_amount || 0).toFixed(2);
     const content = frozenCycle
       ? {
-          eyebrow: "Fortnightly billing needs attention",
+          eyebrow: "Billing cycle needs attention",
           title: "Import the completed Joe Bill Manager totals",
           description: `${frozenCycle.cycle_name} is frozen. ${waitingOrders} new order${waitingOrders === 1 ? " is" : "s are"} safely queued for the next cycle.`,
           panel: "border-amber-300 bg-amber-50",
@@ -127,7 +127,7 @@ const CommitteeDashboard = () => {
         }
       : waitingOrders > 0
         ? {
-            eyebrow: "Fortnightly billing is ready",
+            eyebrow: "Billing cycle is ready",
             title: `${waitingOrders} order${waitingOrders === 1 ? "" : "s"} are waiting to freeze`,
             description: `$${waitingValue} is ready for the tick-transfer workbook.`,
             panel: "border-emerald-300 bg-emerald-50",
@@ -135,7 +135,7 @@ const CommitteeDashboard = () => {
             button: "bg-emerald-600 hover:bg-emerald-700",
           }
         : {
-            eyebrow: "Fortnightly billing is up to date",
+            eyebrow: "Billing is up to date",
             title: "No orders are waiting to freeze",
             description: "Open billing cycles to review transfer copies and completed-workbook history.",
             panel: "border-slate-200 bg-white",
@@ -161,7 +161,7 @@ const CommitteeDashboard = () => {
             onClick={() => navigate("/billing-export")}
             className={`flex h-14 shrink-0 items-center justify-center gap-2 rounded-2xl px-5 font-bold text-white transition-colors active:scale-95 ${content.button}`}
           >
-            Open fortnightly billing
+            Open billing cycles
             <ArrowRight className="h-5 w-5" />
           </button>
         </div>
@@ -195,7 +195,7 @@ const CommitteeDashboard = () => {
             <h1 className="mt-1 text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl" style={{ fontFamily: "Outfit" }}>
               Committee centre
             </h1>
-            <p className="mt-2 text-base text-slate-600 sm:text-lg">Everything needed to keep JoeRoom running, with billing set aside for each fortnight.</p>
+            <p className="mt-2 text-base text-slate-600 sm:text-lg">Everything needed to keep JoeRoom running, with billing ready whenever the committee runs a cycle.</p>
           </div>
           <button
             data-testid="logout-btn"
