@@ -292,29 +292,28 @@ const OrderingScreen = () => {
             {/* Keep the Surface Go controls outside the scroll area. This
                 avoids menu cards showing behind a sticky overlay. */}
             <div className="z-20 border-b border-slate-200 bg-white px-3 py-3 shadow-sm sm:px-4 2xl:hidden">
-              <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-2 sm:gap-3">
+              <div className="grid grid-cols-[minmax(116px,auto)_auto_minmax(0,1fr)] gap-2 sm:gap-3">
+                <button
+                  data-testid="open-cart-btn"
+                  onClick={() => setIsCartOpen(true)}
+                  className="relative flex h-14 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-base font-bold text-white shadow-md ring-4 ring-emerald-100 transition-colors hover:bg-emerald-700 active:scale-95"
+                  aria-label={`Open cart with ${cart.length} item${cart.length === 1 ? "" : "s"}`}
+                >
+                  <ShoppingCart className="h-6 w-6" />
+                  <span>Cart</span>
+                  <span className="min-w-7 rounded-full bg-white px-2 py-1 text-center text-sm font-extrabold text-emerald-700">
+                    {cart.length}
+                  </span>
+                </button>
                 <button
                   onClick={() => setIsBrowseOpen(true)}
-                  className="flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 active:scale-95 sm:px-4"
+                  className="flex h-14 shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 active:scale-95 sm:px-4"
                   aria-label="Browse menu categories"
                 >
                   <LayoutGrid className="h-5 w-5" />
                   <span className="hidden lg:inline">Browse</span>
                 </button>
-                <button
-                  onClick={() => setIsCartOpen(true)}
-                  className="relative flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 active:scale-95 sm:px-4"
-                  aria-label={`Open cart with ${cart.length} item${cart.length === 1 ? "" : "s"}`}
-                >
-                  <ShoppingCart className="h-5 w-5" />
-                  <span className="hidden lg:inline">Cart</span>
-                  {cart.length > 0 && (
-                    <span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold text-emerald-700">
-                      {cart.length}
-                    </span>
-                  )}
-                </button>
-                <div className="flex h-12 min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 sm:gap-3 sm:px-3">
+                <div className="flex h-14 min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 sm:gap-3 sm:px-3">
                   {currentEmployee.photo ? (
                     <img src={currentEmployee.photo} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover ring-2 ring-emerald-200" />
                   ) : (

@@ -2,881 +2,599 @@
 
 ## Scope and baseline
 
-This is the repository handover for JoeRoom's origin through the beta.2 release prepared on 20 July 2026. It combines the early shared ChatGPT development record with the later Codex development record. It replaces older handovers that describe the legacy balance-reset export or a pre-Electron version of the project.
+This document is the current developer handover for JoeRoom. It consolidates the inherited beta.2 project baseline with the confirmed work completed through the `1.0.1-beta.3` build. It deliberately records implementation decisions, verified behaviour, and known limits rather than chat speculation.
 
-The document records the agreed business workflow, technical design, safety decisions, release process, known defects, and future work. The early shared conversation contained prototypes, attempted fixes, and proposals as well as completed work; this document records a historical item as implemented only where it was subsequently confirmed by the conversation, repository history, or the beta.2 baseline. If the repository has later commits, review their diffs and update this document before treating them as part of this baseline.
+JoeRoom is a local-first Windows application. It is not a fully offline product: purchasing, stock, balances, billing, and backups run locally, while Gmail alerts and software updates require internet access.
 
-Key baseline commits:
+The most recent installer built during this handover is:
 
-- e4b1ecd — billing-cycle reconciliation workflow.
-- c8b7bd2 — UI, archiving, and application-data safety work.
-- b899768 — packaged backend connection and shutdown correction.
-- 1dac03c — backup and transfer-kit workflow.
-- c79198e — frontend dependency compatibility cleanup.
-- 6980e56 — inventory stock input focus fix.
-- 4c42692 — employee directory navigation and database Git cleanup.
+```text
+dist\JoeRoom Setup 1.0.1-beta.3.exe
+```
 
-The installer prepared from this baseline was JoeRoom Setup 1.0.1-beta.2.exe.
-
-Important earlier foundation commits, in order, are:
-
-- 88ba8b8 - working local JoeRoom baseline.
-- cb8b27a and 9c27ad2 - SQLite foundation and offline stabilization.
-- 19bbd2a - first production-ready release.
-- 012c8c9 - employee-selection/card UI overhaul.
-- 4656c19 - popular menu-items endpoint and live FastAPI development backend.
-- f943863 - menu item price-group dropdown.
-- 7068512 - stabilization after the pre-Codex debugging period.
+Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
 # 1. Project Overview
 
 ## Purpose of JoeRoom
 
-JoeRoom is a local Windows desktop application for operating a Joe Room: a small workplace food-and-drink service run by the social club committee. It records employee purchases, manages menu items and stock, tracks balances, supports committee administration, and prepares a safe handoff into the existing Joe Bill Manager Excel workbook.
+JoeRoom is a shared Windows kiosk application for running a workplace social-club food and drink room. It lets a person choose or create a card, add food and drinks to a cart, and record an order. Committee members use separate administration screens to manage the roster, menu, stock, balances, billing, reports, backups, and settings.
 
-The original process was a physical Joe fridge/cabinet: colleagues took food or drink and the committee later transferred ticks into the billing workbook. The committee asked for a practical digital replacement for the purchase-recording part of that process. JoeRoom was therefore designed for a shared work-device environment, not as a consumer e-commerce product.
-
-JoeRoom does not replace Joe Bill Manager. The Master workbook remains the authority for the final bill because it includes the committee's other financial activity, such as carried balances, payments, credits, subscriptions, and other charges. JoeRoom records the Joe Cabinet purchasing side of the process and reconciles official final totals back into its balance display.
+JoeRoom replaces the informal purchase-recording part of the Joe Cabinet/Joe Room process. It does not replace the existing Joe Bill Manager workbook. The Master workbook remains the authority for official billing totals because it includes balances carried forward, payments, credits, subscriptions, and financial activity outside JoeRoom.
 
 ## Target users
 
-- Employees and civilian staff placing kiosk-style orders.
-- Military staff whose official display names may contain suffixes such as AC, CPL, SGT, W/O, or F/S.
-- Civilian staff whose names may not have a suffix.
-- A committee, usually one trusted administrator, who manages people, stock, balances, billing, recovery, and releases.
-
-The roster used during this work contained 39 people.
+- Employees and civilian staff using a shared Surface Go 3 kiosk to record purchases.
+- New or visiting users who need to create a temporary or ongoing card without committee assistance.
+- Committee members who may be non-technical and need guided, low-risk workflows.
+- A trusted committee administrator using a four-digit PIN, rather than a multi-user enterprise identity system.
 
 ## Overall goals
 
-- Make ordering quick on a shared kiosk or touch-friendly Windows device.
-- Keep committee tasks understandable without specialist technical knowledge.
-- Preserve the existing Joe Bill Manager macro workbook and workflow.
-- Keep data safe across billing cycles, releases, restores, and computer moves.
-- Avoid silently losing balances, orders, stock history, or billing documents.
-- Keep source code, generated installers, and live data clearly separated.
+- Make ordering fast, obvious, touch-friendly, and appropriate for a small tablet display.
+- Keep important controls visible while browsing a long menu.
+- Preserve financial and stock history rather than silently overwriting it.
+- Integrate safely with the established Joe Bill Manager billing workflow.
+- Keep the installed application self-contained and easy to move between PCs.
+- Provide non-technical committee guides for routine operation, recovery, email setup, and updates.
 
 ## Business problem being solved
 
-The legacy billing export marked waiting orders exported and reset every employee balance to zero. That was unsafe because Joe Bill Manager produces the official balances only after the committee transfers ticks, runs Print Bill Cycle, and includes payments, credits, subscriptions, and other charges.
+The historic process relied on people taking items and the committee later transferring ticks into Joe Bill Manager. Earlier export behaviour could mark orders as exported and reset app balances before the official workbook had calculated the final totals. That risked losing later purchases and displaying incorrect balances.
 
-JoeRoom now freezes the completed Joe Cabinet order set, generates a transfer sheet, continues accepting new orders for the next cycle, then imports the official Print BILLS totals. This removes the unsafe reset and preserves a history of each cycle.
+The current design freezes a snapshot of waiting JoeRoom orders, creates a tick-transfer workbook, keeps new orders for the next cycle, then reconciles the official `Print BILLS` totals back into JoeRoom. This preserves the committee's existing financial process while giving the room a reliable digital operational record.
 
 # 2. Chronological Development Timeline
 
-## Pre-Codex foundation: Emergent handoff to a local desktop app (18-19 July 2026)
+## Foundation before the current beta.3 work
 
-### Project origin and local bootstrap
+### Local desktop conversion and SQLite foundation
 
-The initial application was generated in Emergent and then handed over as source code. The first objective was not a feature rewrite: it was to make the project run reliably on a local Windows computer, where the committee could eventually use an installed application without hosting a website.
+The inherited project began as an Emergent-generated application that used MongoDB. It was converted into a local Windows desktop system using Electron, a local FastAPI backend, and SQLite. The migration removed the need for a separate database server on a committee device while preserving much of the older collection-like route logic through a SQLite access wrapper.
 
-The work established the local development toolchain: Node.js and npm for the frontend, Python 3.13 and a virtual environment for the backend, VS Code, and a repository rooted at `C:\Users\getam\Desktop\JoeRoom`. Early issues included npm dependency resolution, Python interpreter selection in VS Code, virtual-environment setup, and learning the difference between the frontend development server and the FastAPI backend.
+Electron packages the React user interface and starts a local backend. Source-mode and packaged-mode databases are deliberately different so development work cannot overwrite the live installed roster and billing records.
 
-Git was introduced early as the recovery mechanism for source code. The project added a README, deployment notes, a Git quick-start guide, and documentation folders before the larger operational changes began. This matters because the user was new to source control and needed a repeatable way to checkpoint work and recover from experimentation.
+### Billing-cycle redesign
 
-### MongoDB-to-SQLite migration
+The unsafe balance-reset export was replaced with a frozen-cycle workflow. Freeze creates an immutable tick-transfer workbook and order snapshot; reconciliation imports official final totals from Joe Bill Manager. Purchases made after freeze are retained as the next cycle's open orders. This baseline also added permanent transfer/final-workbook snapshots, import preview checks, and backup/restore tooling.
 
-The Emergent version depended on MongoDB. Initial local running exposed the cost of that choice: connection configuration, environment variables, and an unnecessary external service for a small, offline workplace tool. The project deliberately migrated to a local `JoeRoom.db` SQLite database using SQLModel/SQLAlchemy.
+### Beta.2 stabilisation
 
-The migration retained a collection-style access facade (`find`, `find_one`, `update_one`, and similar operations) over SQL tables. That was a pragmatic compatibility decision: it allowed the existing route logic to move away from MongoDB without a risky, simultaneous rewrite of every API endpoint. The result was an offline-first app with a single database file that can be backed up and moved between computers.
+The inherited beta.2 baseline included employee search and recent cards, price groups and popular items, inventory improvements, archive/restore behaviour, backup and PC-transfer tools, production-data separation, and a fix for shutdown of the packaged backend.
 
-### First setup and API reliability work
+## Beta.3 development work
 
-The initial setup flow was made to work locally, but it exposed important development pitfalls. The frontend was at times configured for port 8001 while Uvicorn actually ran on port 8000; setup requests could reach the wrong service or appear to complete only after a browser refresh. Route-prefix confusion around `/api/setup` compounded the issue.
+### Employee self-registration, visitor cards, and committee notification
 
-The fixes aligned the frontend backend URL, FastAPI route shape, and local startup process. This established the rule still used by the project: distinguish the React development server from the FastAPI API, and verify which process owns port 8000 before diagnosing an application feature.
+**What was built:** The employee-selection screen gained a `New here? Add your card` flow. It creates either a temporary visitor card or an ongoing roster card, then starts an order immediately. The backend exposes `POST /api/employees/self-register` and sends a non-blocking committee email notification.
 
-### First Electron packaging and production release
+**Why:** A new person should be able to order without waiting for a committee member, while the committee still receives visibility of the new card.
 
-The project then moved from a browser-oriented local app to a Windows desktop app. The backend was packaged with PyInstaller, the frontend was built for production, and Electron became the shell that starts the local backend and displays the application. The first packaging attempts produced a yellow/blank Electron window and confusing developer-tool behaviour; these were resolved by correcting Electron's startup and frontend loading sequence.
+**Design decisions:** Temporary cards expire at the end of the local day and are hidden automatically without losing historical records. A notification failure does not prevent card creation; the person can still order and the committee can review the card later. New database fields are migrated in place for existing installations: `temporary`, `temporary_expires_at`, and `self_registered`.
 
-The root `npm run dev` workflow was also refined so development launches the intended Electron experience with the services it requires. The first NSIS installer followed. This established the release model used today: source/development work is separate from a packaged installer, and a production update requires rebuilding and testing the installer.
+### Blacklist correction
 
-### Touch-first employee and ordering UI
+**What was built:** The blacklist timing logic now tracks its own threshold timer through `blacklist_exceeded_since` instead of reusing the lower balance-warning timer.
 
-The early UI work focused on the screens used most often on a shared Windows tablet or Surface-style device. Employee selection was rebuilt around cards, readable names, photos/avatars, balance visibility, and touch targets. Several iterations solved card-name clipping, hover/animation conflicts, card sizing, and narrow-screen layouts.
+**Why:** A person who had been above the warning amount for a long time could otherwise become blacklisted immediately after only just crossing the higher blacklist amount.
 
-Operational rules were also clarified at this stage:
+**Problem and solution:** The warning and blacklist rules have different amounts and durations. The backend now refreshes blacklist state when the employee directory, card status, and ordering paths are used. Existing data is migrated conservatively by seeding the new timer once only for balances already over the blacklist threshold.
 
-- Negative balances are valid and represent a credit/surplus; they must be displayed clearly rather than treated as an error.
-- Blacklisting must prevent selection/ordering while still allowing committee review and removal.
-- The employee directory must stay usable for people who are less comfortable with computers.
-- Ordering is the highest-frequency task: select employee, choose a category/item, adjust quantity, and submit with minimal typing or scrolling.
+### Full-screen kiosk behaviour and Surface Go 3 layout work
 
-The resulting visual direction - compact responsive cards, persistent balance context, obvious actions, and touch-friendly controls - is still the governing UI philosophy.
+**What was built:** Electron starts in borderless full screen with `F11` or `Ctrl+Shift+F` as a toggle. The minimum window size is 1024 by 720. Ordering controls were reorganised for the Surface Go 3: browse and cart become drawers below desktop widths, the employee summary is compact, and search/sort controls remain outside the scrolling menu area.
 
-### Menu price groups, Quick Picks, and stabilization
+**Why:** The Surface Go 3 is the chosen kiosk device. The previous layout let the top controls scroll away or visually overlap menu cards.
 
-The menu had roughly thirty items across categories and price groups. To make ordering faster, menu items were grouped by category and price, and a popular-items/Quick Picks capability was introduced using actual order history rather than a fixed list. The requested definition was activity since the relevant billing period, rather than an arbitrary last-thirty-days window.
+**Design decisions:** The compact toolbar is part of the fixed menu pane rather than a sticky overlay in the scrolling content. The larger duplicated employee card is desktop-only. Quick picks have an explicit heading and the menu cards are shorter, with large Add buttons retained for touch use.
 
-Price-group work required a database/data migration and changes in both Menu Manager and Ordering Screen. During this period, stale backend processes, port conflicts, and differences between the packaged executable and source development run made changes appear not to take effect. An attempted price-group change became unstable enough that the user deliberately returned the source tree to a known Git checkpoint and requested a comprehensive stabilization audit.
+### Gmail API delivery instead of direct Gmail SMTP
 
-The audit and follow-up fixes produced the stabilized `7068512` baseline. Price groups then worked correctly in the development flow. This incident directly shaped later practice: make focused changes, inspect `git status` before a rollback, verify the running backend and database, and avoid treating a packaged executable as proof that source changes have loaded.
+**What was built:** Committee email alerts can use Gmail's HTTPS API using a local OAuth web-client configuration and token. The Settings screen saves the committee recipient addresses, accepts the Google client JSON, opens the standard browser for Google authorisation, reconnects Gmail when necessary, and sends a test email. SMTP remains a fallback only.
 
-### Transition into the current billing-cycle work
+**Why:** The device/network could send ordinary email but could not reach `smtp.gmail.com` on port 587. Gmail App Password availability was also not dependable for the account.
 
-Once the local app, SQLite storage, packaging, core employee flow, and price groups were stable, the committee's Master workbook was supplied for analysis. It was explicitly noted to contain macros and links. The next workstream was to integrate JoeRoom safely with Joe Bill Manager without altering the workbook - the billing-cycle redesign documented below.
+**Problems and decisions:** Google initially returned `403 access_denied` because the app was in Testing and the sender account was not added as an approved test user. This is a Google Cloud configuration requirement, not a JoeRoom application error. The Gmail sender account must be added to the OAuth project's test-user list. Testing-mode refresh tokens can expire after roughly seven days, so the Settings screen offers Reconnect Gmail.
 
-## Billing-cycle redesign
+**Security decisions:** OAuth client JSON and token files live under `%LOCALAPPDATA%\JoeRoom`, never in the source tree. Client-secret files are ignored by Git. Do not put OAuth files, Gmail tokens, SMTP passwords, database files, or real backups into GitHub, email, or a public transfer folder.
 
-### What was built
+### Employee feedback flow
 
-The destructive export was replaced by a frozen billing-cycle workflow:
+**What was built:** The employee-selection screen has `Share feedback`. A user can select suggestion, improvement, or problem/bug, supply a message and optional contact details, and send it to the committee with `POST /api/feedback`.
 
-1. Freeze all waiting orders into a named cycle.
-2. Generate a separate tick-transfer workbook.
-3. Store the generated workbook inside the cycle record.
-4. Mark only frozen orders exported.
-5. Continue accepting new purchases for the next cycle.
-6. Upload the saved Joe Bill Manager workbook after Print Bill Cycle.
-7. Preview and validate the imported final totals.
-8. Apply official totals plus all purchases made after the freeze.
-9. Store the returned final-bills workbook inside the cycle record.
+**Why:** The employee kiosk is the natural point for reporting menu, usability, or hardware problems.
 
-### Why it was built
+**Design decision:** Feedback is email-only; it is not silently stored in the database. The UI only reports success if email delivery succeeded. If email is not configured or cannot send, the user gets a clear error and can speak to a committee member.
 
-The committee must keep selling food and drinks while a previous period is processed in the Master workbook. Export is a financial boundary, not a reason to reset a balance.
+### Committee login and dashboard redesign
 
-### Problems and decisions
+**What was built:** The committee PIN screen was changed from an overly tall, centred keypad into a responsive two-column surface: clear committee context and PIN indicators on the left, a compact keypad on the right. The committee dashboard was redesigned as a management centre with status cards, routine management tools, reports/settings, and a prominent billing-cycle panel.
 
-- The original example named a five-dollar Tim Tams item. This was clarified: any item may be five dollars.
-- JoeRoom must not modify the Master workbook's macros or layout.
-- The committee needed a one-paste transfer rather than manual employee-by-employee work.
+**Why:** The old PIN screen required scrolling on the target device and the dashboard incorrectly implied that all tasks were daily.
 
-The resulting rules are:
+**Design decisions:** The dashboard calls billing a cycle workflow, not a fixed daily or fortnightly task. It uses status and management groupings: unbilled orders, restock, account checks, active cards, inventory, orders, employees, menu, reports, and settings. The login design avoids decorative gradients and keeps touch targets large.
 
-- Values from $0.50 to $4.50 map to their matching tick columns.
-- Every $5.00 item maps to two $2.50 ticks.
-- Unsupported prices block freezing instead of generating incorrect data.
-- The JoeRoom transfer is a new workbook; the Master workbook is not modified.
-- Every active employee appears alphabetically in the tick table, including zero-tick rows.
-- Only one unresolved frozen cycle is allowed at a time.
+### Employee-card and shared-header visual cleanup
 
-## Master roster import and name matching
+**What was built:** Employee cards use flat, readable avatar colours instead of gradients, stronger status labels, balance states, and a clear `Start order` action. The shared application header is responsive: it reduces logo/title density and shows a compact clock at tablet widths.
 
-Employee Management gained Master workbook import preview/import. It creates active employee records from the official roster and preserves full supplied display names.
+**Why:** The old round/count-style affordances and visual decoration made the employee directory less clear on a kiosk. The wide header competed with important controls on the Surface Go.
 
-This was needed when the first Print BILLS import reported unknown names because JoeRoom did not yet contain the Master roster. The committee imported 39 people.
+### Billing export attachment email
 
-Problems encountered:
+**What was built:** Freezing a billing cycle now emails the generated tick-transfer `.xlsx` file as an attachment to the committee address while also downloading it locally and retaining it in the billing-cycle history. The backend responds with `X-Committee-Email-Delivery`, and the frontend reports whether email succeeded.
 
-- A header TOTAL row was read as an invalid money row.
-- Military rank suffixes made short app names differ from Master names.
-- Jason appeared missing because the application record did not initially match Roh, Jason, AC.
+**Why:** The committee wanted the export to be delivered directly rather than requiring manual forwarding.
 
-Solutions:
+**Design decisions:** Local download and permanent snapshot remain mandatory fallbacks. A mail failure never cancels a successful freeze because freezing must not be rolled back after data has been safely snapshotted. CORS explicitly exposes the response header so the React app can show the correct result.
 
-- Import the roster before final-bill reconciliation.
-- Preserve full Master display names, including rank suffixes.
-- Ignore header-like rows and validate every TOTAL.
-- Block imports with unknown names, duplicate names, ambiguous names, frozen-cycle names missing from Print BILLS, or invalid totals.
-- Prefer the name snapshot saved at freeze time so a later roster rename does not automatically break a valid returned workbook.
+### Flexible billing-period dates
 
-## Billing instructions and test workflow
+**What was built:** Billing Cycles now defaults the displayed period from the previous freeze date through the current local date, rather than assuming a 14-day fortnight. Start and end dates are editable before freeze. The selected dates appear in the cycle name, history, workbook, filename, and committee email.
 
-The billing screen was given short instructions explaining:
+**Why:** Actual committee cycles can be eight days, three weeks, or another interval. The meaningful period is the time between freezes, not a fixed calendar assumption.
 
-- Transfer copy: the frozen tick-transfer workbook created by JoeRoom.
-- Final bills copy: the completed Joe Bill Manager workbook that supplied official totals.
+**Safety decision:** Edited dates label the cycle; they do not filter orders. Every waiting, unexported order is frozen together, and the interface says so explicitly. This prevents a date edit from accidentally leaving purchases behind. The backend rejects invalid dates, start dates after end dates, and future end dates.
 
-The user also tested controlled cycle resets. These were testing aids, not the intended production model. Production safety comes from immutable cycle snapshots and data backups.
+### Documentation and folder hygiene
 
-## UI, archive, and committee workflow improvements
+**What was built:** Root and `docs/` guides were rewritten for non-technical committee members. They cover normal operation, billing, email setup, backup/restore, PC transfer, release installation, feedback, and troubleshooting. Technical material is separated from committee-facing guides. Secret client files were removed from the source root and ignored.
 
-The user needed the app to remain practical with 39 employees. Improvements included:
+**Why:** The committee needs to operate the program without reading code or using developer terminology, while future developers need safe release and data-handling instructions.
 
-- Retaining the useful balance display on employee cards.
-- Recently used employee cards.
-- Employee search and stronger alphabetical navigation.
-- Roster-oriented employee management and clearer status filters.
-- Archive rather than permanent deletion for employees and menu items.
-- Improved Menu Manager visibility with status filtering, categories, and price groups.
-- In-app explanations for billing-history files.
-- Easier inventory adjustment controls.
+### Beta.3 build
 
-The design objective is task-first committee work: find people, stock, billing actions, and recovery options quickly.
+**What was built:** `JoeRoom Setup 1.0.1-beta.3.exe` was built successfully after installing the missing PyInstaller build tool into `backend\venv`. The production frontend build and NSIS packaging completed, with the backend executable included as an Electron extra resource.
 
-## Blacklisting and balance administration
-
-JoeRoom supports warning thresholds, automatic blacklisting after a threshold/time period, manual committee blacklisting, manual removal after payment, and practical balance adjustment controls.
-
-The user reported that one-cent balance increments were too small for real administration, so the balance controls were made more practical.
-
-The key decision is that automatic and committee-imposed blacklisting are separate. A committee blacklist remains in force until the committee removes it.
-
-## Installed app, development app, and backend shutdown
-
-The installed and development applications intentionally use different databases:
-
-~~~~text
-Installed app:    LocalAppData\JoeRoom\database\JoeRoom.db
-Development app:  backend\database\JoeRoom.db
-~~~~
-
-This prevents experimental work from changing live committee data.
-
-Electron shutdown was corrected after JoeRoomBackend.exe could remain running after the window closed. Electron now waits for Windows process-tree termination. This prevents hidden backend processes from locking the SQLite database and blocking copies, restores, or deletion.
-
-## Backup, restore, transfer kit, and database Git cleanup
-
-Settings gained in-app backup, transfer-kit, and restore controls. Restore requires typing RESTORE and creates a pre-restore safety copy before replacing active data.
-
-The PowerShell transfer-kit helper packages the newest installer, a safe application-created data backup, a README, and optionally the Joe Bill Manager workbook for a computer move.
-
-The development database was removed from Git tracking and added to .gitignore. It remains on disk and works locally, but normal test activity cannot accidentally become a source-control change.
-
-## Dependency compatibility cleanup
-
-The frontend had npm ci peer-dependency conflicts. The conservative compatible set is:
-
-- React and React DOM 18.3.1.
-- date-fns 3.6.0.
-- ESLint and @eslint/js 8.57.1.
-
-This preserves react-day-picker v8, which existing code uses, and fits Create React App. A clean npm ci and frontend production build passed without legacy-peer-deps.
-
-Create React App remains usable but old. Replacing it with Vite is a separate future maintenance task.
-
-## Beta.2 usability fixes
-
-Two user-reported issues were completed:
-
-1. Inventory stock adjustment fields no longer lose focus after the first digit.
-2. Employee selection gained surname-initial grouping and Jump to controls while retaining search, recent employees, balance cards, and blacklist behaviour.
-
-The stock field bug was caused by defining stock row/card components inside Inventory. Every state change recreated the component type and remounted the controlled input. The implementation now returns stable element trees, so values such as 35 can be typed continuously.
+**Problem and solution:** `npm dist` is not an npm command; the correct command is `npm run dist`. The first attempt then failed because `backend\venv\Scripts\pyinstaller.exe` was absent. PyInstaller is listed in `backend\requirements-dev.txt`; install the development requirements or PyInstaller into the virtual environment before packaging. The build process can take several minutes; do not assume failure solely because a tool session times out while child packaging processes continue.
 
 # 3. Architecture
 
 ## Frontend
 
-The frontend is a React application under frontend/.
+- **Technology:** React 18, React Router, Axios, Tailwind CSS, CRACO/Create React App, Lucide icons, Sonner notifications, and date-fns.
+- **Location:** `frontend/src`.
+- **Key screens:** `EmployeeSelect.js`, `OrderingScreen.js`, `BillingExport.js`, `CommitteeLogin.js`, `CommitteeDashboard.js`, and `Settings.js`.
+- **Shared UI:** `components/layout/AppHeader.jsx`, `components/layout/PageContainer.jsx`, and `components/ui/EmployeeCard.jsx`.
+- **Session state:** `contexts/SessionContext` holds the selected employee, cart, cart totals, session activity, and ordering-session reset behaviour.
+- **Network:** Axios points at `REACT_APP_BACKEND_URL` when supplied, otherwise `http://127.0.0.1:8000/api`.
 
-Primary technology:
-
-- React 18.3.1 and React DOM 18.3.1.
-- Create React App with CRACO.
-- HashRouter for desktop-safe routing.
-- Axios for local HTTP requests.
-- Tailwind CSS and reusable UI components.
-- Sonner toast messages.
-- Lucide icons.
-
-App.js checks setup status and routes between employee and committee pages. SessionContext holds current employee/order session state. EmployeeCard is the reusable employee-selection component and intentionally displays balance status.
-
-The frontend defaults to http://127.0.0.1:8000 for its backend. This is deliberate: packaged builds must work without an untracked frontend environment file.
-
-Important frontend files:
-
-- frontend/src/App.js — routes and setup gate.
-- frontend/src/contexts/SessionContext.js — active employee/order state.
-- frontend/src/pages/EmployeeSelect.js — search, recents, grouped directory, warnings.
-- frontend/src/components/ui/EmployeeCard.jsx — card and balance display.
-- frontend/src/pages/OrderingScreen.js and OrderConfirmation.js — ordering flow.
-- frontend/src/pages/EmployeeManagement.js — roster administration.
-- frontend/src/pages/MenuManager.js — menu administration.
-- frontend/src/pages/Inventory.js — stock adjustment and shopping list.
-- frontend/src/pages/BillingExport.js — billing cycle freeze, preview, reconcile.
-- frontend/src/pages/Settings.js — settings and data recovery.
+The frontend is a kiosk UI. Employee users should not need committee knowledge to order. Committee users pass through the PIN flow and see administration functions.
 
 ## Backend
 
-The backend is FastAPI in backend/server.py, served locally by Uvicorn on 127.0.0.1:8000.
+- **Technology:** Python 3.13, FastAPI, Pydantic, SQLModel/SQLAlchemy, openpyxl, requests, and PyInstaller for the Windows executable.
+- **Location:** `backend/server.py` and `backend/database.py`.
+- **API prefix:** `/api`.
+- **Runtime:** In development, Electron starts `uvicorn server:app` using `backend\venv\Scripts\python.exe`. In a packaged app, Electron starts `resources\backend\JoeRoomBackend.exe`.
 
-The API router is prefixed with /api. The backend owns all business rules: balances, blacklisting, inventory writes, order validation, billing freeze/reconciliation, workbook creation/parsing, backup validation, and restore safety.
-
-Important backend files:
-
-- backend/server.py — API routes and business logic.
-- backend/database.py — SQLite paths, SQLModel models, schema compatibility, collection façade.
-- backend/run_server.py — Uvicorn entry point.
-- backend/JoeRoomBackend.spec — PyInstaller definition.
-- backend/tests/test_billing_cycles.py — focused billing-cycle tests.
+`server.py` contains the FastAPI routes, billing workbook generation/import validation, committee email helpers, local Gmail OAuth handling, backup/restore routes, and operation rules. `database.py` contains the SQLModel tables, storage-path selection, additive schema compatibility migrations, and a compatibility wrapper that gives route code collection-like asynchronous operations.
 
 ## Database
 
-JoeRoom uses SQLite through SQLModel and SQLAlchemy.
+- **Engine:** one local SQLite database (`JoeRoom.db`).
+- **Development location:** `backend\database\JoeRoom.db` unless `JOE_ROOM_DB_PATH` overrides it.
+- **Packaged location:** `%LOCALAPPDATA%\JoeRoom\database\JoeRoom.db`.
+- **Key tables:** settings, employees, menu items, orders, inventory history, export history, and billing cycles.
+- **Billing snapshots:** `billing_cycles` stores immutable JSON employee/order details and binary transfer/final-workbook snapshots.
 
-This was an intentional migration from the MongoDB-backed Emergent handoff. SQLite removed the need for a separately running database server and made the small, local deployment practical. The collection-style access facade in `database.py` is historical compatibility infrastructure from that migration; it lets much of the older route code use document-like operations while the persisted data is relational SQLite.
-
-database.py contains:
-
-- SQLite path selection.
-- SQLModel tables.
-- compatibility updates for older local databases.
-- a collection-style façade supporting find, find_one, update_one, update_many, and to_list.
-
-Core models:
-
-- settings — committee PIN, setup state, settings, thresholds, billing metadata.
-- employees — names, service number, balance, active/archive state, blacklist state, photo.
-- menu_items — category, price group, price, stock, reorder level, active/archive state.
-- orders — employee, date, line items, total, exported state.
-- inventory_history — stock changes, action, reason, date.
-- export_history — legacy reporting/export metadata.
-- billing_cycles — frozen snapshots, transfer workbook, final-bills workbook, totals, status.
-
-The source database is live test data and must not be committed. The packaged database is live committee data and must not be edited or copied while the backend still holds it open.
+Additive compatibility migrations run in `create_db_and_tables()`. Do not replace that pattern with destructive schema recreation: installed databases must survive beta upgrades.
 
 ## Electron
 
-electron/main.js manages the desktop lifecycle.
+`electron/main.js` owns the desktop lifecycle.
 
-At launch it:
-
-1. Checks that the local backend port is free.
-2. Starts JoeRoomBackend.exe in packaged mode or Python/Uvicorn in development.
-3. Waits for the backend to respond.
-4. Loads the frontend build in packaged mode or the development server in dev mode.
-
-At shutdown it terminates the backend process tree. On Windows this is synchronous so Electron cannot exit before the backend has stopped.
-
-The root package configuration builds a Windows NSIS installer. It includes the backend executable and frontend build, but deliberately excludes JoeRoom.db.
+- Starts the FastAPI backend and waits for `/docs` to respond before opening the app.
+- Loads React from `http://localhost:3000` in development and `frontend/build/index.html` when packaged.
+- Starts in full screen, with F11 or Ctrl+Shift+F as the toggle.
+- Opens Google authorisation in the normal system browser, not inside Electron.
+- Refuses to start if something is already serving the local backend port.
+- Synchronously terminates the backend process on close to avoid a lingering process and locked SQLite database.
 
 ## APIs and communication
 
-~~~~text
-Employee or committee action
-        ↓
-React page and local state
-        ↓ Axios over localhost
-FastAPI route in backend/server.py
-        ↓
-Validation and business rule
-        ↓
-SQLite collection façade and SQLModel
-        ↓
-JoeRoom.db
-        ↓
-JSON response, spreadsheet download, or blocking validation error
-        ↓
-Updated screen, toast, preview, or confirmation
-~~~~
+The React app calls FastAPI over loopback HTTP. The main API groups are:
 
-Major API groups:
+- Setup and Settings: `/setup`, `/settings`, Gmail client configuration, Gmail authorisation, and test committee email.
+- Employees: list, create, update, archive/restore, self-registration, warning status, Master import, and blacklist actions.
+- Ordering: menu-item queries, popular items, order creation, order management, and stock updates.
+- Billing: current cycle, cycle freeze, transfer download, Print BILLS preview, reconcile, final-bills download, and history.
+- Data safety: backup, transfer-kit, and restore.
+- Feedback: `POST /feedback`.
 
-- Setup/settings and committee login.
-- Employees, roster import, archive, and blacklist.
-- Menu items and orders.
-- Inventory, history, low stock, shopping list, and exports.
-- Sales and inventory reports.
-- Billing cycles, transfer download, final-bill preview/reconcile, snapshots.
-- Backup, transfer kit, and restore.
+Email helpers choose Gmail API first when its OAuth token is ready; SMTP is only a fallback. The Gmail API uses `gmail.send` and the local OAuth redirect `http://127.0.0.1:8000/api/settings/gmail/oauth-callback`.
 
 ## Folder structure
 
-~~~~text
+```text
 JoeRoom/
-├── backend/
-│   ├── database.py
-│   ├── server.py
-│   ├── run_server.py
-│   ├── requirements.txt
-│   ├── requirements-dev.txt
-│   ├── JoeRoomBackend.spec
-│   └── tests/
-├── electron/
-│   └── main.js
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   ├── contexts/
-│   │   ├── pages/
-│   │   └── App.js
-│   ├── package.json
-│   └── craco.config.js
-├── scripts/
-│   └── create-transfer-kit.ps1
-├── docs/
-├── package.json
-└── DEVELOPMENT_HISTORY.md
-~~~~
+  backend/
+    server.py                 FastAPI routes and business rules
+    database.py               SQLite models, migrations, compatibility wrapper
+    requirements.txt          runtime Python dependencies
+    requirements-dev.txt      development/package dependencies, including PyInstaller
+    JoeRoomBackend.spec       PyInstaller configuration
+    tests/                    backend and workflow tests
+  electron/
+    main.js                   desktop lifecycle and packaged/development startup
+  frontend/
+    src/                      React screens, components, session state
+    build/                    generated production frontend; do not edit manually
+  docs/                       committee and technical guides
+  dist/                       generated installer and unpacked app; do not commit
+  package.json                root development, build, and Electron Builder config
+  README.md                   high-level project introduction
+  JOE_ROOM_MANAGER_GUIDE.md   committee-facing manager guide
+  DEVELOPMENT_HISTORY.md      this developer handover
+```
 
 # 4. Features Implemented
 
-## Setup and committee administration
+## Employee ordering and session flow
 
-JoeRoom provides initial setup, a committee PIN, a committee dashboard, configurable warning/blacklist thresholds, and administration for employees, menu, stock, orders, reports, billing, and data recovery.
+- Searchable alphabetical employee directory, recent cards, initials/photos, balance state, and jump-to-initial navigation.
+- Touch-first order screen with category/price browsing, menu search, sort controls, quick picks, cart drawer, quantity controls, stock checks, and total.
+- Session activity handling returns the shared kiosk to a safe selection state after inactivity.
+- Full-screen ordering shell for Surface Go 3 use.
 
-The current operating model assumes one committee administrator. Individual accounts, role separation, and password hashing were discussed but are not required for this model.
+Main files: `frontend/src/pages/EmployeeSelect.js`, `OrderingScreen.js`, `contexts/SessionContext`, and employee/order routes in `backend/server.py`.
 
-## Employee selection and ordering
+## New and temporary employee cards
 
-Employee selection supports:
+- A new person can create an ongoing card or temporary visitor card from the employee screen.
+- Temporary cards expire at the end of the local day and are archived automatically when active cards are queried.
+- The committee is notified by email when email delivery is configured.
+- The person enters ordering immediately; email is informative, not a blocking dependency.
 
-- Search by display, first, or last name.
-- Recently used cards stored locally in the browser.
-- Alphabetical directory grouped by surname/display-name initial.
-- Jump to initial controls.
-- Balance status and balance amount.
-- Balance warning before ordering when configured.
-- Suspension instead of ordering for blacklisted people.
+Main files: `EmployeeSelect.js`, `backend/server.py` self-registration route, and `backend/database.py` employee migrations.
 
-Relevant files include EmployeeSelect.js, EmployeeCard.jsx, OrderingScreen.js, OrderConfirmation.js, and SessionContext.js.
+## Employee feedback
 
-## Employee management
+- Employee users can email a suggestion, improvement, or problem/bug to the committee.
+- Contact details are optional.
+- The app does not display a false success if delivery fails.
 
-Committee users can create, edit, import, search, filter, archive, and restore employees. Records include names, optional service number, balance, photo, active state, and blacklist state.
+Main files: `EmployeeSelect.js` and `POST /api/feedback` in `server.py`.
 
-Master import preserves display names. This matters because Print BILLS matches by name and military suffixes are operationally significant.
+## Committee administration
 
-Employee removal archives the record by setting it inactive rather than permanently deleting history.
+- Four-digit committee PIN login with a responsive non-scrolling keypad.
+- Committee Centre with current status, billing-cycle priority, routine management, reports, and Settings.
+- Employee management, menu management, order management, stock/inventory, sales reports, inventory reports, and settings links.
 
-## Balances, warnings, and blacklisting
+Main files: `CommitteeLogin.js`, `CommitteeDashboard.js`, and relevant backend routes.
 
-Default baseline thresholds:
+## Balance, warning, and blacklist rules
 
-- Warning: balance over $40 for 14 days.
-- Automatic blacklist: balance over $100 for 28 days.
+- Warning and blacklist thresholds/durations are configurable in Settings.
+- Warning timing and blacklist timing are distinct.
+- Blacklisted cards cannot start an order.
+- Committee action can clear a committee-imposed blacklist when appropriate.
 
-Committee users can manually blacklist or remove a blacklist. A manual blacklist is independent from automatic calculation.
+Main files: `server.py`, `database.py`, `EmployeeSelect.js`, Settings, and Employee Management.
 
-## Menu and stock management
+## Menu, prices, and stock
 
-Menu items support name, category, price group, price, stock, reorder level, availability, and archive state.
+- Active menu items have categories, price groups, prices, stock, reorder levels, and archive state.
+- Orders reduce stock and affect the selected employee's balance.
+- Inventory supports signed adjustments, history, low-stock checks, and a shopping-list export.
+- Popular/quick-pick items are calculated from orders since the last billing export.
 
-Inventory supports:
+Main files: menu/inventory routes in `server.py`, `OrderingScreen.js`, Menu Manager, and Inventory screens.
 
-- Positive and negative adjustments.
-- Plus/minus controls.
-- Optional reason/note.
-- Saved inventory history.
-- Low-stock detection.
-- Shopping list generation, printing, and spreadsheet export.
+## Billing-cycle workflow
 
-The stock input accepts multi-digit signed values without losing focus.
+### Freeze
 
-## Orders and reports
+- Freeze includes every waiting, unexported order, prevents a second cycle while the current one awaits final totals, creates a tick-transfer workbook, and stores a permanent snapshot.
+- The date label defaults from the previous freeze date through today. Both dates are editable before freeze.
+- Custom period dates affect cycle metadata, history, workbook text, filename, and email subject/body. They never filter the waiting order set.
+- The tick-transfer workbook is downloaded locally and attached to a committee email when Gmail delivery is ready.
 
-Orders capture employee, date, line items, price at time of sale, total, and billing export state. Committee users can manage eligible orders and use sales/inventory reports.
+### Reconcile
 
-Historical order data is retained so reports and billing remain meaningful after a related employee or item is archived.
+- The committee uploads the saved Joe Bill Manager workbook containing `Print BILLS`.
+- JoeRoom previews names, duplicates, missing people, invalid totals, and resulting balances before applying anything.
+- Applying totals treats the official workbook total as authoritative, then adds purchases made after the freeze.
+- Frozen transfer and final workbook copies remain downloadable from cycle history.
 
-## Billing cycles
+Main files: `BillingExport.js`, billing helpers/routes in `server.py`, `BillingCycleDB` in `database.py`, and `backend/tests/test_billing_cycles.py`.
 
-### Freeze and transfer
+## Gmail committee alerts
 
-Freezing:
+- Committee recipient address settings support multiple comma-separated recipients.
+- Gmail OAuth client JSON is uploaded locally through Settings, then the normal browser completes authorisation.
+- Alerts cover self-added cards, employee feedback, billing export attachments, and manual test email.
+- Gmail API delivery is preferred because it uses HTTPS rather than a potentially blocked SMTP port.
+- SMTP environment variables remain a fallback for an approved relay.
 
-- Selects all waiting, unexported orders.
-- Generates Tick Transfer and Cycle Snapshot sheets.
-- Includes every active person alphabetically, including zero-tick rows.
-- Maps $0.50–$4.50 values directly.
-- Converts each $5.00 item to two $2.50 ticks.
-- Stores the transfer workbook in the cycle.
-- Marks the included orders exported.
-- Does not reset balances.
+Main files: Gmail helpers and Settings routes in `server.py`, `Settings.js`, `electron/main.js`, and the committee handbook.
 
-It blocks unsupported prices, duplicate employee names, unknown ordered employees, and a second unresolved frozen cycle.
+## Backup, restore, transfer, and documentation
 
-### Final-bill import and reconciliation
+- In-app ZIP backup and restore with safety-copy protection.
+- PC-transfer kit containing database/manifest/instructions; the destination still needs the installer and a fresh Gmail connection if alerts are required.
+- Committee handbook, quick-start, install, user guide, backup, Git, and manager guides updated for non-technical users.
 
-JoeRoom reads the Print BILLS sheet from a saved Joe Bill Manager workbook and previews:
-
-- Unknown spreadsheet names.
-- Duplicate names in the spreadsheet.
-- Ambiguous JoeRoom employee names.
-- Frozen-cycle names missing from Print BILLS.
-- Invalid TOTAL values.
-
-Only a clean preview can be applied.
-
-~~~~text
-New JoeRoom balance
-  = official Print BILLS TOTAL
-  + purchases created after cycle freeze
-~~~~
-
-Negative totals are valid credits/surplus and must not be clamped to zero. The uploaded final-bills workbook and resulting totals remain stored with the billing cycle.
-
-## Backup, restore, and transfer kit
-
-Settings supports backup download, transfer kit download, and restore from backup ZIP/database file.
-
-Restore requires typing RESTORE. It validates data, creates a pre-restore safety copy, and writes the replacement safely. Restart JoeRoom after restore.
-
-The transfer kit helper packages:
-
-- The newest production installer.
-- A safe backup from the running installed app.
-- A README.
-- The optional Joe Bill Manager workbook.
-
-Example command:
-
-~~~~powershell
-.\scripts\create-transfer-kit.ps1 -MasterWorkbookPath "C:\Users\getam\Desktop\Copy of Joe Bill Manager v1.0(2023).xlsm"
-~~~~
-
-The installed app must be open because the script requests a consistent backup through the local API.
-
-## Installer and beta workflow
-
-The root package process builds the PyInstaller backend, React production bundle, and Windows NSIS installer. The installer does not include live data, so updating the app preserves the LocalAppData database.
+Main files: backup/restore routes in `server.py`, Settings, `docs/`, and `JOE_ROOM_MANAGER_GUIDE.md`.
 
 # 5. Major Technical Decisions
 
-## Electron desktop shell
+## Electron rather than a hosted website
 
-Electron provides an ordinary Windows installer and a kiosk-friendly desktop shell while retaining a React frontend and local Python backend. Committee users do not need to run a server manually.
+Electron was selected because JoeRoom must run as an installable shared Windows kiosk with local data, no internal web hosting, and an existing Python/React codebase. Electron can start the local API, load the React build, run full-screen, and package the whole application into an NSIS installer.
 
-## MongoDB-to-SQLite local storage
+## SQLite rather than MongoDB
 
-The original handoff used MongoDB. SQLite replaced it early because JoeRoom is a small, local, offline-first application:
+MongoDB required a separate local service and configuration for a small single-device operational tool. SQLite provides a portable single-file database that works locally, is easy to back up, and suits the committee's installation model. SQLModel migrations are additive so upgrades preserve live data.
 
-- No database server or cloud credentials.
-- A portable data file.
-- Practical backup/restore and PC transfer.
-- Normal operation without network access.
+## Local-first, not falsely offline
 
-The backend uses a Mongo-like collection facade over SQLite so existing collection-style route code can continue. Do not add a Mongo service merely because code resembles document-store access.
+Core room operations do not require internet. Gmail alerts and installing/download-related functions do. Documentation must not describe the entire product as offline because that would conceal the email dependency.
 
-## Joe Bill Manager remains the financial authority
+## Gmail API rather than direct Gmail SMTP
 
-The Master workbook owns official billing calculations and macros. JoeRoom transfers ticks into that process and imports official totals around it. Direct Master automation was intentionally avoided because it risks macro/layout damage and would duplicate financial rules.
+SMTP port 587 was not reachable from the device/network. OAuth plus the Gmail HTTPS API avoids that network constraint and avoids reliance on an App Password. It also introduces Google Cloud configuration, test-user approval, and token lifecycle responsibilities, all of which are documented for the committee.
 
-## Immutable cycle snapshots
+## Joe Bill Manager is the billing authority
 
-Each billing cycle retains employee/order snapshots, generated transfer workbook, returned final-bills workbook, final totals, timing, and status. This is safer than recalculating old cycles from mutable current data or overwriting an old export.
+JoeRoom owns the Joe Room purchase record and transfer sheet. Joe Bill Manager owns the final balance because it processes broader club finances. Do not alter the Master workbook structure/macros as part of ordinary JoeRoom development.
 
-## Source and production data separation
+## Immutable snapshots and all-open-order freeze
 
-Development and production must not silently share the same live database. Test realistic workflows with a restored development copy; conduct real orders and billing in the installed app.
+Freezing is a financial boundary. The project stores the generated transfer workbook and cycle inputs permanently. Orders after freeze are next-cycle orders. Custom billing-period dates are labels only; filtering freeze by a manual date would introduce a high risk of missing a purchase.
 
-## Git is not a data backup
+## Surface Go UI principles
 
-Source, package locks, tests, and documentation belong in Git. Databases, credentials, backups, transfer workbooks with real data, and generated installers do not.
+The kiosk must work at a tablet width, not merely shrink a desktop dashboard. Preserve 48-56px touch targets, keep order controls outside scrolling content, favour drawers over permanently visible sidebars at compact widths, and avoid visual clutter. Use soft utility/POS styling, solid colours, readable status labels, and restrained animation rather than generic gradients or decorative panels.
 
-## UI philosophy
+## Data and credential separation
 
-JoeRoom is for non-technical operational users:
-
-- Search before scrolling.
-- Show recent people first.
-- Keep useful balance information visible.
-- Archive rather than delete.
-- Explain high-risk workflows where they occur.
-- Use preview and confirmation before restore/reconcile.
-
-The same principle applies to shared-device usability: prefer direct controls, practical wording, readable names, and visible current context over dense administration screens or hidden gestures. Employee Selection and Ordering Screen deserve more interaction testing than rarely used report pages because they carry the everyday workflow.
-
-## Manual files before automation
-
-The supported billing workflow starts with manual download/upload. It is transparent and retains the committee's existing email process. Do not add email automation without a separate design for credentials, permissions, delivery failure, and a manual fallback.
+Installers must not contain `JoeRoom.db`. Packaged data lives in Local AppData. OAuth client/token files are local device configuration and must not enter Git or a general transfer kit. Git is source-history protection, not a backup for live data.
 
 # 6. Bugs and Challenges
 
-## Initial local setup and API mismatch
+## Gmail App Password/SMTP delivery failure
 
-Cause: frontend environment configuration, Uvicorn's actual port, and `/api` route expectations were not aligned after the Emergent handoff. Setup could appear to succeed only after a refresh or send requests to the wrong local service.
+- **Cause:** Google App Passwords were unavailable for the account and/or port 587 was blocked by the network.
+- **Investigation:** Settings could be saved and the test button enabled, but delivery reported Gmail reachability failure despite normal internet/email use.
+- **Solution:** Added Gmail OAuth and HTTPS API delivery, retaining SMTP only as fallback.
+- **Lesson:** General internet access does not prove an SMTP port is reachable. Prefer the vendor's HTTPS API when a locked-down network is expected.
 
-Solution: align the frontend API URL with the FastAPI server, correct setup-route handling, and document the separate roles of the React server and the API backend.
+## Google OAuth access denied
 
-Lesson: an Electron/React/FastAPI app can have several local processes. Check the running URL, port owner, and current backend before assuming a route or UI change is defective.
+- **Cause:** The Google Cloud OAuth project was in Testing and the sender account was not an approved test user.
+- **Investigation:** Google showed `403 access_denied`, not a local JoeRoom error.
+- **Solution:** Document the exact Google Cloud path: configure an External OAuth app, enable Gmail API, add the sender as a test user, use the required local redirect URI, then reconnect Gmail.
+- **Lesson:** OAuth account policy is an external deployment dependency. Do not solve it by exposing credentials in the repository.
 
-## First Electron yellow/blank window
+## Test email was disabled or could not send
 
-Cause: the early Electron shell did not yet have a reliable startup/loading sequence for the packaged backend and frontend assets.
+- **Cause:** The UI correctly gated sending on recipient configuration and an available delivery method. Earlier wording made this look like an app fault rather than setup state.
+- **Solution:** Settings clearly reports whether an address is saved, whether Gmail is connected, and which account is used. A test email remains available once configuration is complete.
+- **Lesson:** A disabled action must explain the prerequisite in user language.
 
-Solution: correct Electron main-process startup, wait for the local backend, and distinguish development-server loading from packaged frontend loading.
+## Incorrect blacklist timing
 
-Lesson: package and test the whole application, not just the frontend or backend in isolation. A successful React page in a browser is not proof that the installed desktop app will start correctly.
+- **Cause:** Warning and blacklist logic shared a timer even though their thresholds differ.
+- **Solution:** Added a dedicated blacklist timer and refresh checks at card/list/order boundaries.
+- **Lesson:** Business rules that look similar still need distinct state when their clocks have different meaning.
 
-## Stale backend and price-group debugging incident
+## Ordering controls overlapped scrolling menu content
 
-Cause: source runs, packaged runs, and manually started Uvicorn processes could target different code, ports, or database files. A multi-step price-group migration was then hard to validate and left the tree unstable.
+- **Cause:** A sticky/scrolling layout allowed the browse/cart/employee area to cover or reveal parts of menu cards on a small display.
+- **Solution:** Moved the compact command bar outside the menu scroll region, hid the duplicated large employee summary at compact widths, and retained search/sort in the fixed bar.
+- **Lesson:** For tablet POS layouts, test scroll behaviour and occlusion, not just static screenshots.
 
-Solution: identify and stop the conflicting process, use the intended root development workflow, return deliberately to a known Git checkpoint when the experiment became unsafe, and complete a focused stabilization audit.
+## Committee PIN screen required scrolling
 
-Lesson: do not accumulate speculative patches around an uncertain runtime. Establish which executable, backend, port, and database are live; then make one small, verifiable change.
+- **Cause:** The original tall centred keypad did not fit the intended display height.
+- **Solution:** Replaced it with a responsive two-column layout and compact keypad.
+- **Lesson:** Kiosk authentication must fit entirely on-screen; it is an entry point, not a marketing page.
 
-## Unsafe export reset
+## Dashboard incorrectly implied daily work
 
-Cause: export was treated as a period end before official totals existed.
+- **Cause:** The first Committee Centre wording labelled tasks as daily and billing as fortnightly.
+- **Solution:** Reframed the dashboard around current status, routine management, and a billing cycle that runs whenever the committee freezes orders.
+- **Lesson:** UI labels must reflect the real committee process rather than generic task-management language.
 
-Solution: frozen cycle, permanent snapshots, final-bill preview, and official total plus post-freeze purchase reconciliation.
+## Billing period was tied to order dates/fixed assumptions
 
-Lesson: financial export must preserve history rather than erase balances.
+- **Cause:** Cycle metadata was derived from minimum/maximum order date and UI wording assumed a fortnight.
+- **Solution:** The default is now previous freeze date to current local date, with editable label dates. All waiting orders remain included.
+- **Lesson:** Accounting-cycle labels and record-selection rules are different concerns; make that distinction explicit.
 
-## Print BILLS import failures
+## Packaging failures
 
-Cause: incomplete roster, rank-bearing name differences, and header rows.
-
-Solution: Master roster import, display-name preservation, normalised matching, frozen-name snapshots, header filtering, and blocking preview errors.
-
-Lesson: financial imports must preview and explain mismatches. Never guess or partially apply.
-
-## Method Not Allowed during testing
-
-Cause: an old locally running backend had not loaded the newly added route.
-
-Solution: close and restart JoeRoom so FastAPI starts the current code.
-
-Lesson: the desktop window and backend are separate processes. Check port 8000 ownership before diagnosing a route.
-
-## Backend remained after close
-
-Cause: asynchronous Windows cleanup could end with Electron, leaving the backend alive and SQLite locked.
-
-Solution: synchronous Windows process-tree termination in Electron.
-
-Lesson: lifecycle control is data-integrity work.
-
-## Installed app used unexpected data
-
-Cause: packaged/source database paths were not originally separated clearly enough.
-
-Solution: packaged mode uses LocalAppData; source mode uses backend/database.
-
-Lesson: installer resources and mutable user data must not share a location.
-
-## Development database in Git status
-
-Cause: backend/database/JoeRoom.db was tracked.
-
-Solution: add it to .gitignore and remove it from Git's index without deleting the physical file.
-
-Lesson: ignoring an already-tracked file is not enough.
-
-## npm ci conflict
-
-Cause: React 19, react-day-picker v8, date-fns, ESLint 9, and Create React App had incompatible peer expectations.
-
-Solution: align React 18, date-fns 3, and ESLint 8, then regenerate the lockfile.
-
-Lesson: do not use npm audit fix --force as a shortcut for peer-dependency problems.
-
-## Inventory input focus loss
-
-Cause: nested component types were recreated on each Inventory render.
-
-Solution: use stable rendered element trees.
-
-Lesson: test typing 35, -30, Backspace, increment/decrement, and Save, not only builds.
-
-## Accidental deletion concern
-
-Cause: committee administrators need recovery from routine mistakes.
-
-Solution: archive employees/menu items rather than permanently delete history.
-
-Lesson: operational applications should prefer reversible state changes.
+- **Cause:** `npm dist` was used instead of `npm run dist`, then the virtual environment lacked PyInstaller.
+- **Solution:** Use `npm run dist`; install `backend\requirements-dev.txt` or PyInstaller into `backend\venv` before packaging. The final beta.3 NSIS installer was successfully produced.
+- **Lesson:** Treat the packaging toolchain as a documented development dependency, and distinguish a top-level build timeout from a child packaging process still running.
 
 # 7. Current Project State
 
-## Working at the beta.2 conversation baseline
+## Confirmed working
 
-- Frontend production build passed.
-- PyInstaller backend build passed.
-- Electron NSIS installer build passed.
-- The installer was checked to exclude JoeRoom.db.
-- The installed app uses AppData data.
-- The development app uses a separate project database.
-- The backend closes when Electron closes.
-- Billing freeze, tick transfer, preview, reconcile, and cycle snapshots exist.
-- Master roster import loaded 39 people.
-- Employee selection supports search, recents, balance cards, initials, and Jump to.
-- Inventory supports multi-digit signed adjustment.
-- Archive behaviour protects employee/menu history.
-- In-app backup/restore and PC transfer exist.
-- Beta.2 source changes were committed and pushed.
+- Local Electron application with packaged FastAPI backend and React frontend.
+- Separate development and packaged SQLite storage paths.
+- Full-screen Surface Go kiosk mode with keyboard toggle.
+- Employee directory, search, recents, cards, cart, ordering, stock reduction, menu search/sort, and quick picks.
+- Self-added ongoing and temporary cards with automatic temporary-card expiry.
+- Employee feedback email flow.
+- Distinct warning/blacklist timing and blacklist enforcement.
+- Committee PIN, Committee Centre, menu/employee/order/inventory/report/settings navigation.
+- Billing freeze, transfer workbook, permanent snapshots, Print BILLS preview/reconcile, later-purchase preservation, editable cycle labels, and emailed tick-transfer attachment.
+- Gmail API configuration and SMTP fallback code.
+- Backup, restore, PC transfer, documentation, and secret-file Git hygiene.
+- Focused backend checks: `tests/test_billing_cycles.py` and `tests/test_qol_updates.py` passed 15 tests after the editable-date work.
+- Production frontend build, PyInstaller backend build, and the beta.3 NSIS installer build completed.
 
-## Beta release status
+## Deployment state and verification still needed
 
-The beta.2 installer was prepared at:
+- The beta.3 installer exists at `dist\JoeRoom Setup 1.0.1-beta.3.exe`.
+- A real installed-app smoke test should still be performed after installation: open app, select employee, place a disposable test order, inspect menu/cart behaviour, log in to committee screens, check Settings, and close/reopen cleanly.
+- Gmail sending on a real device depends on completing Google OAuth configuration for that device. The implementation is present, but a Google `access_denied` response will continue until the sender account is approved as a test user or the OAuth app is appropriately published.
+- Do not treat an existing Gmail token as transferable. Reconnect Gmail on each new PC.
 
-~~~~text
-dist\JoeRoom Setup 1.0.1-beta.2.exe
-~~~~
+## Known deferred work
 
-Before a beta update, make an in-app backup. After installation, smoke-test employee count, billing history, employee selection, inventory adjustment, Settings backup, and clean shutdown.
-
-## Incomplete or deferred
-
-- No individual committee accounts, roles, or hashed credentials are required for the single-administrator model.
-- No conversation-approved email automation for billing.
+- No individual committee accounts, roles, salted password storage, or comprehensive audit log.
 - No scheduled automatic backup process.
-- No complete audit log for every committee action.
-- No formal schema-version ledger beyond in-code compatibility migrations.
-- Create React App has not been replaced with Vite.
-- Roster, billing-centre, and menu usability improvements remain iterative.
+- No automatic retry queue for failed email; the app preserves the local result and reports delivery failure.
+- No full schema-version ledger beyond the existing additive compatibility migrations.
+- Create React App/CRACO has not been migrated to Vite.
+- UI work remains iterative and should be evaluated on the actual Surface Go 3 after each sizeable change.
 
 # 8. Future Roadmap
 
-## Usability
+## High-value operational improvements
 
-1. Continue roster improvements: clearer active/archive/blacklist filters, restore workflow, bulk actions, and import preview refinements.
-2. Consolidate billing into a single Billing Centre: waiting orders, freeze, transfer, final-bill preview/apply, history, snapshots, and next action.
-3. Continue Menu Manager navigation: category/price filters, compact item browsing, archive/restore, and clearer low-stock cues.
+1. Perform a real beta.3 installer smoke test on the Surface Go 3, including full-screen exit/re-entry, screen rotation if used, touch targets, menu scrolling, cart drawer, and committee login.
+2. Complete the Gmail OAuth configuration and verify new-card, feedback, test-email, and billing-attachment delivery end-to-end.
+3. Add an email delivery history or small diagnostics screen that records success/failure without exposing sensitive message content.
+4. Add a clear review view for self-registered and temporary cards so the committee can confirm or archive them quickly.
+5. Continue refining inventory/menu management and employee-management filters based on committee use.
 
 ## Reliability and governance
 
-4. Create automatic safety backups before reconciliation, bulk roster changes, archive/restore, and data restore.
-5. Add an audit trail for balance changes, blacklisting, archived/restored records, and billing actions.
-6. Add explicit schema versions and tested database migrations.
-7. Add a diagnostics screen showing app version, database location, latest backup, and backend health.
+6. Add automatic safety backups before reconcile, restore, bulk roster import, or other irreversible administrative actions.
+7. Add a committee audit trail for balance edits, archive/restore, blacklisting, billing freeze/reconcile, and settings changes.
+8. Add explicit schema versions and test migrations against representative old databases.
+9. Add release automation/checklists that run focused tests, build backend/frontend/installer, and record installer version/date.
 
-## Security and maintenance
+## Maintenance and security
 
-If more than one administrator becomes necessary, design individual accounts, salted password hashes, roles, audit controls, and recovery authority as a dedicated project.
-
-Replace Create React App/CRACO with Vite only in a dedicated maintenance release, not alongside financial workflow changes. Keep installer versions and source commits aligned.
+10. If multiple committee administrators are required, design a role model and password hashing as a dedicated project rather than extending the four-digit PIN ad hoc.
+11. Consider moving from Create React App/CRACO to Vite in a dedicated maintenance release, not together with billing changes.
+12. Consider publishing the Google OAuth app only if the committee accepts Google's requirements; testing mode is free but requires periodic reconnects.
 
 # 9. Development Philosophy
 
 ## Safety before convenience
 
-JoeRoom holds money-adjacent operational records. Prefer:
+JoeRoom holds money-adjacent records. Prefer preview before import, archive before delete, snapshot before mutation, confirmation before reconcile/restore, and local backup before an update or billing action. A clear blocking error is safer than a silent guess.
 
-- Preview before import.
-- Archive before delete.
-- Snapshot before mutation.
-- Confirmation before reconcile/restore.
-- Backup before release or migration.
-- Clear blocking errors instead of hidden guesses.
+## Preserve the official billing workflow
 
-## Keep Joe Bill Manager intact
+Joe Bill Manager and its macros are outside JoeRoom's ordinary change scope. JoeRoom should produce transfer data and import official totals around that system. Do not reintroduce balance reset after freeze.
 
-Do not modify the Master workbook's macros, layout, or calculation columns unless a separate tested project explicitly authorises it. JoeRoom should generate transfer data and import final totals around it.
+## UI and coding conventions
 
-## Source code versus live data
-
-Source, package locks, tests, and documentation belong in Git. Live databases, backups, transfer workbooks with real data, credentials, and installers do not.
-
-Before touching data:
-
-1. Confirm whether the installed or development app is running.
-2. Confirm the database location.
-3. Make a safe backup.
-4. Confirm JoeRoomBackend.exe has stopped before copying/replacing a database.
-
-## Coding conventions
-
-- Frontend: React functional components, hooks, Axios, Tailwind utilities, Sonner feedback.
-- Backend: FastAPI routes, Pydantic models, explicit HTTP errors, local SQLite access.
-- Preserve defaults that let packaged apps work without developer-only configuration.
-- Comment non-obvious financial rules, schema migration, and process lifecycle behaviour.
-- Avoid nested React component types around controlled inputs if they can remount.
-- Preserve unrelated working-tree changes.
+- Use React functional components and hooks; preserve existing test IDs when changing screens.
+- Use Axios for API calls, Sonner for user feedback, and Tailwind utility classes for layout.
+- Keep compact tablet controls outside scrollable content when they are required to complete an order.
+- Use clear verbs and labels for non-technical committee users. Avoid wording such as "daily" or "fortnightly" when the real process is variable.
+- Maintain large touch targets and avoid decorative gradients or generic centred-card layouts when they reduce kiosk clarity.
+- Do not use `transition-all` for new interactive elements; target the changed property where practical.
+- Comment non-obvious billing, migration, mail, or process-lifecycle rules.
+- Preserve unrelated working-tree changes. Use `apply_patch` for source/document edits.
 
 ## Testing approach
 
-Test according to risk:
+Test in proportion to risk:
 
-- Billing work: focused backend tests and manual freeze, preview, reconcile with representative workbook copies.
-- Frontend work: production build and real interaction tests.
-- Packaging: build, install over known data, confirm no bundled database, confirm shutdown.
-- Backup/restore: use copied/disposable data and verify safety copies.
+- Billing, email attachment, self-registration, and blacklist changes require focused backend tests.
+- Parse changed JSX before relying on visual development reload.
+- Build frontend before release and build the PyInstaller/Electron installer before declaring a beta ready.
+- Test an installed app separately from development mode; they use different storage locations.
+- Test backup/restore and billing imports with copies/disposable data, never the only live database.
 
-Useful commands:
+Useful commands on a Windows development PC:
 
-~~~~powershell
-npm ci
-cd frontend
-npm ci
-npm run build
-cd ..
-
-py -3.13 -m venv backend\venv
+```powershell
+# Install Python dependencies for development and packaging
 backend\venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+backend\venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt
 
+# Focused current backend checks
 cd backend
-venv\Scripts\python.exe -m pytest tests\test_billing_cycles.py -q
+venv\Scripts\python.exe -m pytest tests\test_billing_cycles.py tests\test_qol_updates.py -n 0
 cd ..
 
+# Development app
 npm run dev
+
+# Production installer
 npm run dist
-~~~~
+```
+
+If `npm` is not on PATH in an automated environment, use the installed Node toolchain explicitly. On a normal development terminal, use `npm run dist`, not `npm dist`.
 
 ## Commit and release philosophy
 
-- Keep commits focused on one outcome.
-- Review git status and git diff --check before commit.
-- Never stage a database, backup, transfer workbook, build output, or credential file unintentionally.
-- Push only after explicit approval.
-- Give every beta installer a unique version.
-- A beta is not finished until installed-app smoke tests pass.
+- Keep commits focused: for example, `Add editable billing cycle dates` or `Improve tablet UI and email billing exports`.
+- Review `git status` and `git diff --check` before committing.
+- Never accidentally stage the live database, backups, transfer files, OAuth JSON/token, `.env`, or `dist/` artefacts.
+- Push only with explicit user approval.
+- Increment the package/backend version together before a new beta build.
+- A beta is complete only after the installer is installed over representative data and smoke-tested.
 
 # 10. Important Context
 
-## Employee name rules
+## Employee and card rules
 
-Employee display names should align with Joe Bill Manager:
-
-- Military names may have suffixes such as AC, CPL, SGT, W/O, or F/S.
-- Civilian names may not have a suffix.
+- Display names should align with Joe Bill Manager. Military ranks/suffixes may matter; civilian names may not have one.
 - Service number is optional but is the preferred stable identifier when available.
-- Do not casually shorten/reorder official display names after cycles exist.
-- Duplicate normalised display names block a freeze because Print BILLS imports by name.
+- A temporary self-created card expires at the end of the local day; an ongoing card remains active for committee review.
+- Employee self-registration does not require an email success to proceed. Feedback does require email success before the UI confirms it was sent.
 
-## Tick and price rules
+## Price and tick rules
 
-For the Joe Bill Manager transfer:
+- Direct tick prices are `$0.50`, `$1.00`, `$1.50`, `$2.00`, `$2.50`, `$3.00`, `$3.50`, `$4.00`, and `$4.50`.
+- Every `$5.00` item becomes two `$2.50` ticks in the transfer workbook.
+- Unsupported prices must be corrected before a safe freeze.
+- Price group is not merely decorative; it supports menu browsing and the tick-transfer process.
 
-- $0.50, $1.00, $1.50, $2.00, $2.50, $3.00, $3.50, $4.00, and $4.50 map directly.
-- Every $5.00 item becomes two $2.50 ticks.
-- Item name does not change the five-dollar rule.
-- Unsupported prices must be corrected before freeze.
+## Billing workflow
 
-## Official billing workflow
-
-~~~~text
-JoeRoom records purchases
-        ↓
-Committee freezes waiting orders and downloads Tick Transfer
-        ↓
-Committee pastes tick columns into Joe Bill Manager
-        ↓
-Committee runs existing Print Bill Cycle
-        ↓
-Committee sends the normal single bills spreadsheet
-        ↓
+```text
+Employee places an order
+        |
+JoeRoom records order, stock, and provisional employee balance
+        |
+Committee chooses the billing-period label and freezes all waiting orders
+        |
+JoeRoom snapshots and downloads/emails the Tick Transfer workbook
+        |
+Committee pastes ticks into Joe Bill Manager and runs Print Bill Cycle
+        |
 Committee saves the completed Master workbook
-        ↓
-JoeRoom previews Print BILLS totals and applies a clean import
-        ↓
-JoeRoom retains later purchases for the next cycle
-~~~~
+        |
+JoeRoom previews Print BILLS totals and applies only a clean import
+        |
+Official total plus after-freeze orders becomes the displayed balance
+```
 
-Do not reset balances after freeze. Do not alter a frozen transfer with a new purchase. Do not apply a file with unresolved preview errors.
+The displayed cycle period normally begins on the previous freeze date and ends today. The dates are editable because committee cycles vary. The order set is not date-filtered: all waiting orders freeze together.
 
-## Balance after final import
+```text
+New JoeRoom balance = official Print BILLS TOTAL + purchases after freeze
+```
 
-The Master workbook's final TOTAL is authoritative and can be positive or negative.
-
-~~~~text
-New JoeRoom balance
-  = official final TOTAL
-  + purchases made after frozen export
-~~~~
-
-Example: a person with $5 credit in Print BILLS who buys $12 after freeze should show $7 owing provisionally until the next official import.
+Never reset balances at freeze. Never alter a frozen transfer to include later purchases. Never apply an import with unresolved preview errors.
 
 ## Stock workflow
 
-1. Enter a positive number to add stock or a negative number to correct/remove stock.
-2. Use plus/minus controls if preferred.
-3. Add a reason if useful.
-4. Save.
-5. Use low-stock/shopping-list views for replenishment.
+Orders decrease stock. Committee members use Inventory to add, remove, or correct stock with signed adjustments and optional reasons. Low-stock and shopping-list views are for replenishment, not automatic purchasing.
 
-## Blacklist workflow after payment
+## Committee email and Gmail setup
 
-1. Update the employee balance.
-2. Confirm automatic warning/blacklist conditions have cleared.
-3. Remove a committee-imposed blacklist when appropriate.
-4. Confirm the employee can select their card again.
+- The committee address can contain multiple comma-separated recipients.
+- The Gmail sender is configured separately and must approve OAuth send access in the normal browser.
+- Required redirect URI: `http://127.0.0.1:8000/api/settings/gmail/oauth-callback`.
+- Testing-mode Google OAuth requires the sender account to be an approved test user and may need a reconnect after token expiry.
+- The device-specific files belong under `%LOCALAPPDATA%\JoeRoom`, not the repository or `JoeRoom\database` folder.
+- Gmail sending covers self-added cards, feedback, tests, and billing tick-transfer attachments.
 
-## Moving to another computer
+## Data movement and release workflow
 
-1. Create an in-app backup or transfer kit from the live installed app.
-2. Install JoeRoom on the destination computer and open it once.
-3. Restore through Settings > Data Backup & PC Transfer.
-4. Verify employee count, balances, and billing history.
-5. Keep the old device/data unchanged until verification succeeds.
+1. Create an in-app backup or PC transfer kit from the installed app before an update or PC move.
+2. Install the matching JoeRoom Setup EXE on the destination PC and open it once.
+3. Restore the data in Settings.
+4. Verify employees, balances, menu, billing history, and Settings before retiring the old device.
+5. Upload OAuth client JSON and reconnect Gmail on the new PC if alerts are needed.
 
-The transfer kit moves production app/data. Development continuity still requires a repository clone/pull plus Node LTS, Python, and an editor on the new machine.
+The installer updates program files. Live database and device email configuration are intentionally outside the program folder, so an ordinary installer update should not overwrite them.
 
 ## Operating model
 
-The Joe Room is a social-club workplace food/drink service. Staff select their name and record purchases on a shared Windows device; the committee later manages stock, balances, bill transfer, and recovery. The current model assumes one trusted committee administrator and intentionally favours a simple committee PIN and clear screens. If administration becomes shared, revisit credential storage, roles, audit history, and recovery authority before delegating access.
+JoeRoom is a small social-club workplace service, not a public retail site. One shared device accepts purchases; the committee manages the operational and billing process. Design changes should keep that model simple, fast, recoverable, and understandable by committee members who are not software specialists.
