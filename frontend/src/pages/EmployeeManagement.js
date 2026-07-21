@@ -16,6 +16,7 @@ import {
   UsersRound,
   Archive,
   RotateCcw,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { compressImageToBase64 } from "../utils/imageUtils";
@@ -126,6 +127,18 @@ const EmployeeManagement = () => {
       await loadEmployees();
     } catch (error) {
       toast.error(error.response?.data?.detail || "Failed to restore employee");
+    }
+  };
+
+  const handlePermanentDelete = async (employee) => {
+    if (!window.confirm(`Permanently remove ${employee.display_name}? This cannot be undone.`)) return;
+    if (!window.confirm(`Final check: remove ${employee.display_name} from JoeRoom permanently?`)) return;
+    try {
+      const response = await axios.delete(`${API}/employees/${employee.id}/permanent`);
+      toast.success(response.data.message);
+      await loadEmployees();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Could not permanently remove employee");
     }
   };
 
@@ -338,7 +351,7 @@ const EmployeeManagement = () => {
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-3xl font-bold text-slate-900 sm:text-5xl" style={{ fontFamily: "Outfit" }}>Employee Management</h1>
-            <p className="mt-2 text-slate-600">Search, maintain, and update the Joe Room roster.</p>
+            <p className="mt-2 text-slate-600">Search, maintain, and update the Joe Room roster. Unused archived test cards can be removed permanently.</p>
           </div>
           <div className="rounded-2xl bg-emerald-100 px-4 py-3 text-emerald-900"><span className="text-2xl font-bold">{rosterCounts.active}</span><span className="ml-2 text-sm font-semibold">active employees</span></div>
         </div>
@@ -382,7 +395,7 @@ const EmployeeManagement = () => {
                 <div className="min-w-0 flex-1"><div className="truncate font-bold text-slate-900">{employee.display_name}</div><div className="text-sm text-slate-500">{employee.service_number} · {employee.first_name} {employee.last_name}</div></div>
               </div>
               <div className="mt-3 flex items-center justify-between"><span className={`font-bold ${employee.balance > 50 ? "text-red-600" : "text-slate-900"}`}>${employee.balance.toFixed(2)}</span><div className="flex gap-1"><span className={`rounded-full px-3 py-1 text-sm font-medium ${employee.active ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}>{employee.active ? "Active" : "Inactive"}</span>{employee.blacklisted && <span className="rounded-full bg-red-100 px-3 py-1 text-sm font-medium text-red-700">Blacklisted</span>}</div></div>
-              <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3">{employee.blacklisted && <button data-testid={`remove-blacklist-${employee.id}`} onClick={() => handleRemoveBlacklist(employee.id)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-green-600 hover:bg-green-100"><Unlock className="h-5 w-5" />Clear blacklist</button>}<button data-testid={`edit-employee-${employee.id}`} onClick={() => handleEdit(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-blue-600 hover:bg-blue-100"><Edit className="h-5 w-5" />Edit</button>{employee.active ? <button data-testid={`archive-employee-${employee.id}`} onClick={() => handleArchive(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-amber-700 hover:bg-amber-100"><Archive className="h-5 w-5" />Archive</button> : <button data-testid={`restore-employee-${employee.id}`} onClick={() => handleRestoreEmployee(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-emerald-700 hover:bg-emerald-100"><RotateCcw className="h-5 w-5" />Restore</button>}</div>
+              <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">{employee.blacklisted && <button data-testid={`remove-blacklist-${employee.id}`} onClick={() => handleRemoveBlacklist(employee.id)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-green-600 hover:bg-green-100"><Unlock className="h-5 w-5" />Clear blacklist</button>}<button data-testid={`edit-employee-${employee.id}`} onClick={() => handleEdit(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-blue-600 hover:bg-blue-100"><Edit className="h-5 w-5" />Edit</button>{employee.active ? <button data-testid={`archive-employee-${employee.id}`} onClick={() => handleArchive(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-amber-700 hover:bg-amber-100"><Archive className="h-5 w-5" />Archive</button> : <><button data-testid={`restore-employee-${employee.id}`} onClick={() => handleRestoreEmployee(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-emerald-700 hover:bg-emerald-100"><RotateCcw className="h-5 w-5" />Restore</button><button data-testid={`permanent-delete-employee-${employee.id}`} onClick={() => handlePermanentDelete(employee)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-red-700 hover:bg-red-100"><Trash2 className="h-5 w-5" />Remove</button></>}</div>
             </div>
           ))}
         </div>
@@ -469,9 +482,14 @@ const EmployeeManagement = () => {
                             <Archive className="w-5 h-5" />
                           </button>
                         ) : (
-                          <button data-testid={`restore-employee-${employee.id}`} onClick={() => handleRestoreEmployee(employee)} className="flex h-10 items-center justify-center rounded-lg px-2 text-emerald-700 transition-all hover:bg-emerald-100 active:scale-95" title="Restore employee">
-                            <RotateCcw className="w-5 h-5" />
-                          </button>
+                          <>
+                            <button data-testid={`restore-employee-${employee.id}`} onClick={() => handleRestoreEmployee(employee)} className="flex h-10 items-center justify-center rounded-lg px-2 text-emerald-700 transition-all hover:bg-emerald-100 active:scale-95" title="Restore employee">
+                              <RotateCcw className="w-5 h-5" />
+                            </button>
+                            <button data-testid={`permanent-delete-employee-${employee.id}`} onClick={() => handlePermanentDelete(employee)} className="flex h-10 items-center justify-center rounded-lg px-2 text-red-700 transition-all hover:bg-red-100 active:scale-95" title="Permanently remove archived employee">
+                              <Trash2 className="w-5 h-5" />
+                            </button>
+                          </>
                         )}
                       </div>
                     </td>

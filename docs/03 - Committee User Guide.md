@@ -26,7 +26,7 @@ From the employee-selection screen, choose **Committee Login** and enter the com
 3. Check the display name and service number before saving.
 4. Use **Archive** rather than deleting a person who has order or balance history.
 
-An archived card does not show in ordering. Select **Restore** to make it active again.
+An archived card does not show in ordering. Select **Restore** to make it active again. For an accidental, unused card, select **Remove** after archiving it and confirm twice. JoeRoom blocks removal of a card with a balance, orders, or billing history; leave those cards archived.
 
 ### Import employees
 
@@ -46,7 +46,7 @@ The committee may clear a blacklist after a payment is settled by selecting **Cl
 2. Enter a clear product name, category, price, current stock, and reorder level.
 3. Save and check that the item appears in ordering.
 
-If a product is not sold temporarily, archive it. This hides it from ordering but keeps historical reports accurate.
+If a product is not sold temporarily, archive it. This hides it from ordering but keeps historical reports accurate. An unused archived test product can be permanently removed after two confirmations. Products with sales or stock history must remain archived.
 
 ### Stock adjustments
 

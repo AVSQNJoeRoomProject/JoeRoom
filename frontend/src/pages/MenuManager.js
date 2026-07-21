@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Archive, ArrowLeft, Edit, Plus, RotateCcw, Search, SlidersHorizontal } from "lucide-react";
+import { Archive, ArrowLeft, Edit, Plus, RotateCcw, Search, SlidersHorizontal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
@@ -133,6 +133,18 @@ const MenuManager = () => {
     }
   };
 
+  const handlePermanentDelete = async (item) => {
+    if (!window.confirm(`Permanently remove ${item.name}? This cannot be undone.`)) return;
+    if (!window.confirm(`Final check: remove ${item.name} from JoeRoom permanently?`)) return;
+    try {
+      const response = await axios.delete(`${API}/menu-items/${item.id}/permanent`);
+      toast.success(response.data.message);
+      await loadMenuItems();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Could not permanently remove menu item");
+    }
+  };
+
   const openNewItem = () => {
     setEditingItem(null);
     resetForm();
@@ -149,7 +161,7 @@ const MenuManager = () => {
         <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-3xl font-bold text-slate-900 sm:text-5xl" style={{ fontFamily: "Outfit" }}>Menu Manager</h1>
-            <p className="mt-2 text-slate-600">Find items by name, category, or price group. Archive instead of deleting so nothing is lost.</p>
+            <p className="mt-2 text-slate-600">Find items by name, category, or price group. In the Archived view, unused test items can be removed permanently.</p>
           </div>
           <button data-testid="add-menu-item-btn" onClick={openNewItem} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 font-semibold text-white transition hover:bg-emerald-700 active:scale-95 sm:h-14">
             <Plus className="h-5 w-5" /> Add menu item
@@ -184,7 +196,7 @@ const MenuManager = () => {
                 <article key={item.id} className={`rounded-2xl border bg-white p-4 shadow-sm ${item.active ? "border-slate-200" : "border-slate-300 bg-slate-50"}`}>
                   <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate font-bold text-slate-900">{item.name}</h2><p className="mt-1 line-clamp-2 text-sm text-slate-500">{item.category}</p></div><span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${item.active ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-700"}`}>{item.active ? "Active" : "Archived"}</span></div>
                   <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center text-sm"><div><div className="text-slate-500">Price</div><div className="mt-1 font-bold text-emerald-700">{item.price_group || `$${item.price.toFixed(2)}`}</div></div><div><div className="text-slate-500">Stock</div><div className={`mt-1 font-bold ${lowStock ? "text-red-600" : "text-slate-900"}`}>{item.current_stock}</div></div><div><div className="text-slate-500">Reorder</div><div className="mt-1 font-bold text-slate-900">{item.reorder_level}</div></div></div>
-                  <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-3"><button data-testid={`edit-menu-item-${item.id}`} onClick={() => handleEdit(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-blue-700 transition hover:bg-blue-100"><Edit className="h-5 w-5" />Edit</button>{item.active ? <button data-testid={`archive-menu-item-${item.id}`} onClick={() => handleArchive(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-amber-700 transition hover:bg-amber-100"><Archive className="h-5 w-5" />Archive</button> : <button data-testid={`restore-menu-item-${item.id}`} onClick={() => handleRestore(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-emerald-700 transition hover:bg-emerald-100"><RotateCcw className="h-5 w-5" />Restore</button>}</div>
+                  <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3"><button data-testid={`edit-menu-item-${item.id}`} onClick={() => handleEdit(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-blue-700 transition hover:bg-blue-100"><Edit className="h-5 w-5" />Edit</button>{item.active ? <button data-testid={`archive-menu-item-${item.id}`} onClick={() => handleArchive(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-amber-700 transition hover:bg-amber-100"><Archive className="h-5 w-5" />Archive</button> : <><button data-testid={`restore-menu-item-${item.id}`} onClick={() => handleRestore(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-emerald-700 transition hover:bg-emerald-100"><RotateCcw className="h-5 w-5" />Restore</button><button data-testid={`permanent-delete-menu-item-${item.id}`} onClick={() => handlePermanentDelete(item)} className="flex h-10 items-center gap-2 rounded-lg px-3 text-red-700 transition hover:bg-red-100"><Trash2 className="h-5 w-5" />Remove</button></>}</div>
                 </article>
               );
             })}

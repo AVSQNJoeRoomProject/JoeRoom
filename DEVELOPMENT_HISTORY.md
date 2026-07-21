@@ -136,6 +136,14 @@ The inherited beta.2 baseline included employee search and recent cards, price g
 
 **Safety decision:** Edited dates label the cycle; they do not filter orders. Every waiting, unexported order is frozen together, and the interface says so explicitly. This prevents a date edit from accidentally leaving purchases behind. The backend rejects invalid dates, start dates after end dates, and future end dates.
 
+### Safe archive cleanup
+
+**What was built:** Employee Management and Menu Management now offer a red **Remove** action for archived records. It requires two confirmations and calls dedicated permanent-delete endpoints rather than changing the meaning of the normal Archive action.
+
+**Why:** Committee members need to remove accidental, duplicate, or test cards and products rather than leaving an ever-growing archive.
+
+**Safety decision:** Permanent removal is allowed only for unused records. An employee is blocked if they have a non-zero balance, an order, or a frozen billing-cycle reference. A menu item is blocked if it has an order or inventory-history reference. In these cases Archive remains the correct outcome because reporting and billing must retain their original links.
+
 ### Documentation and folder hygiene
 
 **What was built:** Root and `docs/` guides were rewritten for non-technical committee members. They cover normal operation, billing, email setup, backup/restore, PC transfer, release installation, feedback, and troubleshooting. Technical material is separated from committee-facing guides. Secret client files were removed from the source root and ignored.
@@ -196,7 +204,7 @@ Additive compatibility migrations run in `create_db_and_tables()`. Do not replac
 The React app calls FastAPI over loopback HTTP. The main API groups are:
 
 - Setup and Settings: `/setup`, `/settings`, Gmail client configuration, Gmail authorisation, and test committee email.
-- Employees: list, create, update, archive/restore, self-registration, warning status, Master import, and blacklist actions.
+- Employees: list, create, update, archive/restore, safe permanent removal of unused cards, self-registration, warning status, Master import, and blacklist actions.
 - Ordering: menu-item queries, popular items, order creation, order management, and stock updates.
 - Billing: current cycle, cycle freeze, transfer download, Print BILLS preview, reconcile, final-bills download, and history.
 - Data safety: backup, transfer-kit, and restore.
@@ -421,11 +429,12 @@ Installers must not contain `JoeRoom.db`. Packaged data lives in Local AppData. 
 - Self-added ongoing and temporary cards with automatic temporary-card expiry.
 - Employee feedback email flow.
 - Distinct warning/blacklist timing and blacklist enforcement.
+- Archive/restore plus protected permanent removal for unused employee cards and menu products.
 - Committee PIN, Committee Centre, menu/employee/order/inventory/report/settings navigation.
 - Billing freeze, transfer workbook, permanent snapshots, Print BILLS preview/reconcile, later-purchase preservation, editable cycle labels, and emailed tick-transfer attachment.
 - Gmail API configuration and SMTP fallback code.
 - Backup, restore, PC transfer, documentation, and secret-file Git hygiene.
-- Focused backend checks: `tests/test_billing_cycles.py` and `tests/test_qol_updates.py` passed 15 tests after the editable-date work.
+- Focused backend checks: billing/date coverage passed 15 tests after the editable-date work; archive-cleanup coverage passed 10 tests in `tests/test_qol_updates.py`.
 - Production frontend build, PyInstaller backend build, and the beta.3 NSIS installer build completed.
 
 ## Deployment state and verification still needed
@@ -457,7 +466,7 @@ Installers must not contain `JoeRoom.db`. Packaged data lives in Local AppData. 
 ## Reliability and governance
 
 6. Add automatic safety backups before reconcile, restore, bulk roster import, or other irreversible administrative actions.
-7. Add a committee audit trail for balance edits, archive/restore, blacklisting, billing freeze/reconcile, and settings changes.
+7. Add a committee audit trail for balance edits, archive/restore/permanent removal, blacklisting, billing freeze/reconcile, and settings changes.
 8. Add explicit schema versions and test migrations against representative old databases.
 9. Add release automation/checklists that run focused tests, build backend/frontend/installer, and record installer version/date.
 

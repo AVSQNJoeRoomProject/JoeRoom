@@ -1384,6 +1384,44 @@ async def delete_employee(employee_id: str):
     await db.employees.update_one({"id": employee_id}, {"$set": {"active": False}})
     return {"message": "Employee archived. Their history is kept and they can be restored later."}
 
+
+@api_router.delete("/employees/{employee_id}/permanent")
+async def permanently_delete_employee(employee_id: str):
+    """Remove an unused archived card without putting financial history at risk."""
+    employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if employee.get("active", True):
+        raise HTTPException(
+            status_code=400,
+            detail="Archive this employee before permanently removing them.",
+        )
+    if abs(float(employee.get("balance", 0))) > 0.0001:
+        raise HTTPException(
+            status_code=409,
+            detail="This employee has a balance, so their card must stay archived to protect the account record.",
+        )
+    if await db.orders.find_one({"employee_id": employee_id}, {"_id": 0}):
+        raise HTTPException(
+            status_code=409,
+            detail="This employee has order history, so their card must stay archived to protect billing history.",
+        )
+
+    billing_cycles = await db.billing_cycles.find({}, {"_id": 0}).to_list(10000)
+    if any(
+        snapshot.get("employee_id") == employee_id
+        for cycle in billing_cycles
+        for snapshot in cycle.get("employee_snapshot", [])
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="This employee appears in a billing cycle, so their card must stay archived to protect billing history.",
+        )
+
+    await db.employees.delete_one({"id": employee_id})
+    return {"message": "Archived employee permanently removed."}
+
+
 @api_router.post("/employees/{employee_id}/remove-blacklist")
 async def remove_blacklist(employee_id: str):
     employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
@@ -1626,6 +1664,37 @@ async def delete_menu_item(item_id: str):
         raise HTTPException(status_code=404, detail="Menu item not found")
     await db.menu_items.update_one({"id": item_id}, {"$set": {"active": False}})
     return {"message": "Menu item archived. It is hidden from ordering and can be restored later."}
+
+
+@api_router.delete("/menu-items/{item_id}/permanent")
+async def permanently_delete_menu_item(item_id: str):
+    """Remove an unused archived menu item while retaining all sale and stock audit data."""
+    item = await db.menu_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Menu item not found")
+    if item.get("active", True):
+        raise HTTPException(
+            status_code=400,
+            detail="Archive this menu item before permanently removing it.",
+        )
+    orders = await db.orders.find({}, {"_id": 0}).to_list(10000)
+    if any(
+        order_item.get("menu_item_id") == item_id
+        for order in orders
+        for order_item in order.get("items", [])
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="This menu item has order history, so it must stay archived to protect billing history.",
+        )
+    if await db.inventory_history.find_one({"menu_item_id": item_id}, {"_id": 0}):
+        raise HTTPException(
+            status_code=409,
+            detail="This menu item has stock history, so it must stay archived to protect inventory reports.",
+        )
+
+    await db.menu_items.delete_one({"id": item_id})
+    return {"message": "Archived menu item permanently removed."}
 
 # =====================
 # ORDERS

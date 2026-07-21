@@ -110,6 +110,7 @@ Use this page to keep the roster correct.
 
 - **Archive** hides a card from ordering but preserves its history. It is safer than deleting.
 - **Restore** returns an archived card to ordering.
+- **Remove** is available only for archived cards that were never used. It permanently removes an accidental or test card after two confirmation prompts. If JoeRoom says the card must stay archived, it has a balance, order, or billing history and must be kept for the records.
 - **Clear blacklist** should be used only after the account has been resolved.
 - Use committee blacklist only when a manual suspension is necessary. Automatic blacklist rules are managed in Settings.
 
@@ -117,7 +118,7 @@ Use this page to keep the roster correct.
 
 ### Menu Management
 
-Use **Menu Management** to add or edit a product name, category, price, current stock, and reorder level. Archive a product instead of deleting it when it may appear in past orders.
+Use **Menu Management** to add or edit a product name, category, price, current stock, and reorder level. Archive a product instead of deleting it when it may appear in past orders. An unused archived test product can be selected and permanently removed; products with sales or stock history must remain archived.
 
 ### Inventory
 

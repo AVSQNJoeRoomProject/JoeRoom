@@ -25,7 +25,7 @@ def run(coroutine):
 
 def reset_database():
     create_db_and_tables()
-    for collection in (db.billing_cycles, db.orders, db.menu_items, db.employees, db.settings):
+    for collection in (db.billing_cycles, db.inventory_history, db.orders, db.menu_items, db.employees, db.settings):
         run(collection.delete_many({}))
 
 
@@ -49,6 +49,60 @@ def create_employee(client, balance=0):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def create_menu_item(client, name="Temporary test item"):
+    response = client.post(
+        "/api/menu-items",
+        json={
+            "name": name,
+            "category": "Misc",
+            "price_group": "$2.50",
+            "price": 2.5,
+            "current_stock": 10,
+            "reorder_level": 1,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_unused_archived_cards_and_menu_items_can_be_removed_permanently():
+    with setup_client() as client:
+        employee = create_employee(client)
+        archive_employee = client.delete(f"/api/employees/{employee['id']}")
+        assert archive_employee.status_code == 200, archive_employee.text
+        remove_employee = client.delete(f"/api/employees/{employee['id']}/permanent")
+        assert remove_employee.status_code == 200, remove_employee.text
+        assert client.get(f"/api/employees/{employee['id']}").status_code == 404
+
+        menu_item = create_menu_item(client)
+        archive_menu_item = client.delete(f"/api/menu-items/{menu_item['id']}")
+        assert archive_menu_item.status_code == 200, archive_menu_item.text
+        remove_menu_item = client.delete(f"/api/menu-items/{menu_item['id']}/permanent")
+        assert remove_menu_item.status_code == 200, remove_menu_item.text
+        assert client.get(f"/api/menu-items/{menu_item['id']}").status_code == 404
+
+
+def test_archived_records_with_history_cannot_be_removed_permanently():
+    with setup_client() as client:
+        employee = create_employee(client)
+        menu_item = create_menu_item(client, "Sold test item")
+        order = client.post(
+            "/api/orders",
+            json={"employee_id": employee["id"], "items": [{"menu_item_id": menu_item["id"], "quantity": 1}]},
+        )
+        assert order.status_code == 200, order.text
+
+        assert client.delete(f"/api/employees/{employee['id']}").status_code == 200
+        employee_remove = client.delete(f"/api/employees/{employee['id']}/permanent")
+        assert employee_remove.status_code == 409
+        assert "must stay archived" in employee_remove.json()["detail"]
+
+        assert client.delete(f"/api/menu-items/{menu_item['id']}").status_code == 200
+        menu_remove = client.delete(f"/api/menu-items/{menu_item['id']}/permanent")
+        assert menu_remove.status_code == 409
+        assert "order history" in menu_remove.json()["detail"]
 
 
 def test_self_registered_temporary_card_is_active_and_email_is_non_blocking():

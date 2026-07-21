@@ -100,7 +100,7 @@ JoeRoom sends card alerts through Gmail API over HTTPS. It does not need a Gmail
 
 - Keep user-facing documentation in `docs/` and update it whenever a workflow changes.
 - Never commit `node_modules`, `venv`, build output, local databases, backups, OAuth files, or `.env` files.
-- Prefer archive/restore application features over deleting real records.
+- Prefer archive/restore application features over deleting real records. Permanent removal is deliberately limited to archived employees with no balance, order, or billing history, and archived menu items with no order or stock history.
 - Before pushing, run `git status` and review every file listed.
 - Use a clear commit message and do not use `git push --force` on the shared branch.
 
