@@ -1,9 +1,115 @@
-# Developer Guide
+# JoeRoom Technical Administrator Guide
 
-Frontend: - React - Electron
+This guide is only for the person maintaining the JoeRoom source code and creating installers. Committee members should use the installed app and the [Committee Handbook](00%20-%20Committee%20Handbook.md), not these commands.
 
-Backend: - FastAPI
+## What this project contains
 
-Target database: - SQLite (planned migration)
+| Folder/file | Purpose |
+| --- | --- |
+| `frontend/` | React user interface and touch-screen styling. |
+| `backend/` | FastAPI server, SQLite database models, imports, exports, backups, and Gmail integration. |
+| `electron/` | Desktop window and packaged-app startup logic. |
+| `docs/` | Committee and technical instructions. |
+| `package.json` | Root commands, installer settings, and release version. |
+| `backend/database/` | Development-only local SQLite data. It must not be committed. |
 
-Always commit working code before major changes.
+## Development workstation prerequisites
+
+- Windows
+- Git
+- Node.js and npm
+- Python 3.13 or compatible version used by the project
+
+## First source-code setup
+
+From the project root in PowerShell:
+
+```powershell
+npm install
+cd frontend
+npm install
+cd ..
+py -3.13 -m venv backend\venv
+backend\venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+```
+
+If `py -3.13` is unavailable, use the installed Python launcher/version approved for the project. Do not create a virtual environment inside the installed JoeRoom application folder.
+
+## Run the development app
+
+From the project root:
+
+```powershell
+npm run dev
+```
+
+This starts the React development server, Electron desktop window, and local FastAPI backend. The backend listens only on `127.0.0.1:8000`. Development mode uses `backend\database\JoeRoom.db`; this is separate from the installed app’s database.
+
+Stop development mode with `Ctrl+C` in the terminal that started it.
+
+## Tests and quick checks
+
+Run focused backend tests from the `backend` folder:
+
+```powershell
+venv\Scripts\python.exe -m pytest tests\test_billing_cycles.py tests\test_qol_updates.py -n 0
+```
+
+Run the complete test suite only after checking the project test requirements, because some legacy tests expect extra environment configuration. Check the development app manually on a Surface Go-sized display after changes to ordering, login, or Settings.
+
+## Create a beta installer
+
+Before building:
+
+1. Confirm the working tree contains only intended changes.
+2. Update the version in the root `package.json` when making a new beta.
+3. Run the relevant tests.
+4. Make a backup from the installed test device before installing a new build.
+
+Then run from the project root:
+
+```powershell
+npm run dist
+```
+
+This builds the FastAPI executable, production frontend, and Windows NSIS installer. The installer output is written to the root `dist` folder. Install and test the resulting installer on a test device before distributing it.
+
+Do not run `npm run dist` while another person is using the same source checkout for active work.
+
+## Installed-app data locations
+
+| Item | Installed-app location |
+| --- | --- |
+| Live SQLite database | `%LOCALAPPDATA%\JoeRoom\database\JoeRoom.db` |
+| Gmail OAuth client configuration | `%LOCALAPPDATA%\JoeRoom\gmail-oauth-client.json` |
+| Gmail OAuth token | `%LOCALAPPDATA%\JoeRoom\gmail-oauth-token.json` |
+
+The installer deliberately does not overwrite these files. Use the in-app backup/restore process rather than manually replacing the live database.
+
+## Gmail alert maintenance
+
+JoeRoom sends card alerts through Gmail API over HTTPS. It does not need a Gmail app password when Gmail API is connected.
+
+- The source template is `backend/gmail-oauth-client.example.json`; it contains no real credentials.
+- Never commit a downloaded Google client JSON, OAuth token, `.env`, or password.
+- Use the JoeRoom Settings page to upload a client JSON and authorise the Gmail sender account.
+- A Google OAuth project in Testing mode expires the Gmail refresh connection after seven days. The app’s **Reconnect Gmail** button allows the authorised sender to reconnect.
+- For a new PC, upload the client JSON again and reconnect Gmail. Never copy a token between PCs.
+
+## Source hygiene
+
+- Keep user-facing documentation in `docs/` and update it whenever a workflow changes.
+- Never commit `node_modules`, `venv`, build output, local databases, backups, OAuth files, or `.env` files.
+- Prefer archive/restore application features over deleting real records.
+- Before pushing, run `git status` and review every file listed.
+- Use a clear commit message and do not use `git push --force` on the shared branch.
+
+## Release handover checklist
+
+- [ ] Installer builds successfully.
+- [ ] Installer has been tested on a clean/non-development PC.
+- [ ] Existing-device update preserves data.
+- [ ] Backup, restore, and PC-transfer instructions are current.
+- [ ] Surface Go login and ordering screens fit without scrolling.
+- [ ] Gmail connection/test email has been checked when alerts are part of the release.
+- [ ] Version and committee documentation match the delivered beta.

@@ -1,0 +1,211 @@
+"""Tests for visitor cards, card notifications, and blacklist timing."""
+import asyncio
+import os
+import tempfile
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import smtplib
+import json
+
+os.environ["JOE_ROOM_DB_PATH"] = str(
+    Path(tempfile.gettempdir()) / f"joeroom-qol-{uuid.uuid4()}.db"
+)
+
+from fastapi.testclient import TestClient  # noqa: E402
+from database import create_db_and_tables, db  # noqa: E402
+import server  # noqa: E402
+from server import app  # noqa: E402
+from server import _email_failure_reason  # noqa: E402
+
+
+def run(coroutine):
+    return asyncio.run(coroutine)
+
+
+def reset_database():
+    create_db_and_tables()
+    for collection in (db.orders, db.menu_items, db.employees, db.settings):
+        run(collection.delete_many({}))
+
+
+def setup_client():
+    reset_database()
+    client = TestClient(app)
+    client.post("/api/setup", json={"committee_pin": "1234"})
+    return client
+
+
+def create_employee(client, balance=0):
+    response = client.post(
+        "/api/employees",
+        json={
+            "service_number": f"QOL-{uuid.uuid4()}",
+            "first_name": "Quality",
+            "last_name": "Tester",
+            "display_name": "Tester, Quality",
+            "balance": balance,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_self_registered_temporary_card_is_active_and_email_is_non_blocking():
+    with setup_client() as client:
+        response = client.post(
+            "/api/employees/self-register",
+            json={"first_name": "Ava", "last_name": "Visitor", "temporary": True},
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["employee"]["display_name"] == "Visitor, Ava"
+        assert body["employee"]["temporary"] is True
+        assert body["employee"]["temporary_expires_at"]
+        assert body["employee"]["self_registered"] is True
+        assert body["notification"]["sent"] is False
+
+        active_cards = client.get("/api/employees?active_only=true").json()
+        assert any(card["id"] == body["employee"]["id"] for card in active_cards)
+
+
+def test_temporary_card_is_archived_after_expiry():
+    with setup_client() as client:
+        body = client.post(
+            "/api/employees/self-register",
+            json={"first_name": "Ava", "last_name": "Visitor", "temporary": True},
+        ).json()
+        employee_id = body["employee"]["id"]
+        expired = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        run(db.employees.update_one({"id": employee_id}, {"$set": {"temporary_expires_at": expired}}))
+
+        active_cards = client.get("/api/employees?active_only=true").json()
+        assert not any(card["id"] == employee_id for card in active_cards)
+        assert client.get(f"/api/employees/{employee_id}").json()["active"] is False
+
+
+def test_blacklist_timer_starts_at_blacklist_threshold_and_is_refreshed_on_list():
+    with setup_client() as client:
+        client.put(
+            "/api/settings",
+            json={
+                "warning_balance_threshold": 40,
+                "warning_days_threshold": 14,
+                "blacklist_balance_threshold": 100,
+                "blacklist_days_threshold": 28,
+            },
+        )
+        employee = create_employee(client, balance=105)
+        employee_id = employee["id"]
+
+        # An old warning must not cause immediate blacklisting after the
+        # employee only just crossed the higher blacklist balance.
+        run(
+            db.employees.update_one(
+                {"id": employee_id},
+                {"$set": {
+                    "balance_exceeded_since": (datetime.now(timezone.utc) - timedelta(days=40)).isoformat(),
+                    "blacklist_exceeded_since": datetime.now(timezone.utc).isoformat(),
+                    "blacklisted": False,
+                }},
+            )
+        )
+        fresh = client.get(f"/api/employees/{employee_id}").json()
+        assert fresh["blacklisted"] is False
+
+        # Once the blacklist-specific timer is aged, merely opening the card
+        # directory enforces the suspension; a balance edit is not required.
+        run(
+            db.employees.update_one(
+                {"id": employee_id},
+                {"$set": {"blacklist_exceeded_since": (datetime.now(timezone.utc) - timedelta(days=29)).isoformat()}},
+            )
+        )
+        cards = client.get("/api/employees?active_only=true").json()
+        refreshed = next(card for card in cards if card["id"] == employee_id)
+        assert refreshed["blacklisted"] is True
+
+
+def test_mail_failure_message_is_safe_and_actionable():
+    reason = _email_failure_reason(smtplib.SMTPAuthenticationError(535, b"Credentials rejected"))
+    assert "App Password" in reason
+    assert "Credentials rejected" not in reason
+
+
+def test_gmail_client_file_can_be_saved_and_starts_https_authorization(tmp_path, monkeypatch):
+    client_path = tmp_path / "gmail-oauth-client.json"
+    token_path = tmp_path / "gmail-oauth-token.json"
+    monkeypatch.setattr(server, "GMAIL_OAUTH_CLIENT_PATH", client_path)
+    monkeypatch.setattr(server, "GMAIL_OAUTH_TOKEN_PATH", token_path)
+    client_file = {
+        "web": {
+            "client_id": "joe-room-test.apps.googleusercontent.com",
+            "client_secret": "test-secret",
+            "redirect_uris": [server.GMAIL_OAUTH_REDIRECT_URI],
+        }
+    }
+
+    with setup_client() as client:
+        save_response = client.post(
+            "/api/settings/gmail/client-configuration",
+            files={"file": ("google-client.json", json.dumps(client_file), "application/json")},
+        )
+        assert save_response.status_code == 200, save_response.text
+        assert client_path.exists()
+
+        settings = client.get("/api/settings").json()
+        assert settings["gmail_oauth_client_configured"] is True
+        assert settings["gmail_api_ready"] is False
+
+        start_response = client.post("/api/settings/gmail/start-authorization")
+        assert start_response.status_code == 200, start_response.text
+        assert start_response.json()["authorization_url"].startswith(
+            "https://accounts.google.com/o/oauth2/v2/auth?"
+        )
+        assert "joe-room-test.apps.googleusercontent.com" in start_response.json()["authorization_url"]
+
+
+def test_gmail_client_file_requires_the_exact_local_redirect_uri(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "GMAIL_OAUTH_CLIENT_PATH", tmp_path / "gmail-oauth-client.json")
+    invalid_client_file = {
+        "web": {
+            "client_id": "joe-room-test.apps.googleusercontent.com",
+            "client_secret": "test-secret",
+            "redirect_uris": ["http://localhost:8000/not-joeroom"],
+        }
+    }
+
+    with setup_client() as client:
+        response = client.post(
+            "/api/settings/gmail/client-configuration",
+            files={"file": ("google-client.json", json.dumps(invalid_client_file), "application/json")},
+        )
+        assert response.status_code == 422
+        assert server.GMAIL_OAUTH_REDIRECT_URI in response.json()["detail"]
+
+
+def test_employee_feedback_is_sent_to_the_committee(monkeypatch):
+    sent = {}
+
+    async def fake_send_committee_email(subject, body):
+        sent["subject"] = subject
+        sent["body"] = body
+        return {"sent": True, "delivery_method": "gmail_api"}
+
+    monkeypatch.setattr(server, "_send_committee_email", fake_send_committee_email)
+    with setup_client() as client:
+        response = client.post(
+            "/api/feedback",
+            json={
+                "category": "improvement",
+                "message": "Please add more vegetarian options.",
+                "contact_details": "A. Employee",
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    assert "sent to the committee" in response.json()["message"]
+    assert sent["subject"] == "JoeRoom feedback: Improvement idea"
+    assert "vegetarian options" in sent["body"]
+    assert "A. Employee" in sent["body"]

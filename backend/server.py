@@ -2,8 +2,17 @@ from database import DATABASE_PATH, create_db_and_tables, db, engine
 from fastapi import FastAPI, APIRouter, File, HTTPException, UploadFile
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
+import asyncio
+import base64
+import json
 import os
 import logging
+import secrets
+import smtplib
+import ssl
+import sys
+from email.message import EmailMessage
+from email.utils import getaddresses
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
 from typing import Any, Dict, List, Optional, Tuple
@@ -18,10 +27,16 @@ import io
 import json
 import sqlite3
 import zipfile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
+from urllib.parse import urlencode
+import requests
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
+# Keep mail settings outside the installed application files so updates do not
+# overwrite them. Loading this in development too means the exact same email
+# setup can be tested before a beta installer is built.
+load_dotenv(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JoeRoom" / ".env")
 
 # Create the main app without a prefix
 app = FastAPI()
@@ -30,6 +45,368 @@ app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
 MAX_BACKUP_BYTES = 128 * 1024 * 1024
+APP_VERSION = "1.0.1-beta.3"
+APP_DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JoeRoom"
+GMAIL_OAUTH_CLIENT_PATH = APP_DATA_DIR / "gmail-oauth-client.json"
+GMAIL_OAUTH_TOKEN_PATH = APP_DATA_DIR / "gmail-oauth-token.json"
+GMAIL_OAUTH_REDIRECT_URI = "http://127.0.0.1:8000/api/settings/gmail/oauth-callback"
+GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
+GMAIL_OAUTH_STATES: Dict[str, datetime] = {}
+
+
+def _parse_timestamp(value: Optional[str]) -> Optional[datetime]:
+    """Parse legacy and current ISO timestamps as UTC-aware datetimes."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _committee_recipients(value: str) -> List[str]:
+    """Accept a comma or semicolon separated list of committee email addresses."""
+    addresses = []
+    for _, address in getaddresses([value.replace(";", ",")]):
+        address = address.strip()
+        if address and "@" in address:
+            addresses.append(address)
+    return addresses
+
+
+def _mail_delivery_configured() -> bool:
+    host = os.environ.get("JOEROOM_SMTP_HOST")
+    username = os.environ.get("JOEROOM_SMTP_USERNAME", "")
+    password = os.environ.get("JOEROOM_SMTP_PASSWORD", "")
+    sender = os.environ.get("JOEROOM_SMTP_SENDER") or username
+    # Some internal SMTP relays authenticate by network address rather than
+    # password; authenticated providers such as Gmail need all three fields.
+    return bool(host and sender and (not username or password))
+
+
+class GmailAPIError(RuntimeError):
+    """A safe, user-facing failure while using Gmail's HTTPS API."""
+
+
+def _read_json_object(path: Path) -> Optional[Dict[str, Any]]:
+    """Read a small local JSON object, returning None when it does not exist."""
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise GmailAPIError(f"The Gmail setup file at {path.name} is not valid JSON.") from exc
+    if not isinstance(payload, dict):
+        raise GmailAPIError(f"The Gmail setup file at {path.name} must contain a JSON object.")
+    return payload
+
+
+def _write_gmail_private_json(path: Path, payload: Dict[str, Any]) -> None:
+    """Keep OAuth material outside the installed application and source tree."""
+    try:
+        APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except OSError as exc:
+        raise GmailAPIError("JoeRoom could not save the Gmail connection on this device.") from exc
+
+
+def _validate_gmail_oauth_client(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate a downloaded Google OAuth Web application client file."""
+    client = payload.get("web")
+    if not isinstance(client, dict):
+        raise GmailAPIError(
+            "Choose the JSON downloaded for a Google OAuth Web application client."
+        )
+
+    client_id = str(client.get("client_id", "")).strip()
+    client_secret = str(client.get("client_secret", "")).strip()
+    redirect_uris = client.get("redirect_uris", [])
+    if not client_id or not client_secret:
+        raise GmailAPIError("The Google client file is missing its client ID or client secret.")
+    if not isinstance(redirect_uris, list) or GMAIL_OAUTH_REDIRECT_URI not in redirect_uris:
+        raise GmailAPIError(
+            "The Google client must include this authorised redirect URI: "
+            f"{GMAIL_OAUTH_REDIRECT_URI}"
+        )
+    return client
+
+
+def _load_gmail_oauth_client() -> Dict[str, Any]:
+    payload = _read_json_object(GMAIL_OAUTH_CLIENT_PATH)
+    if payload is None:
+        raise GmailAPIError(
+            "Add the Google OAuth client JSON first, then connect the Gmail sender account."
+        )
+    return _validate_gmail_oauth_client(payload)
+
+
+def _gmail_oauth_client_configured() -> bool:
+    try:
+        _load_gmail_oauth_client()
+    except GmailAPIError:
+        return False
+    return True
+
+
+def _load_gmail_oauth_token() -> Optional[Dict[str, Any]]:
+    return _read_json_object(GMAIL_OAUTH_TOKEN_PATH)
+
+
+def _gmail_api_ready() -> bool:
+    try:
+        token = _load_gmail_oauth_token() or {}
+        _load_gmail_oauth_client()
+    except GmailAPIError:
+        return False
+    return bool(token.get("refresh_token") and token.get("email"))
+
+
+def _gmail_account_email() -> str:
+    try:
+        token = _load_gmail_oauth_token() or {}
+    except GmailAPIError:
+        return ""
+    return str(token.get("email", "")).strip()
+
+
+def _google_response_json(response: requests.Response, failure_message: str) -> Dict[str, Any]:
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise GmailAPIError(failure_message) from exc
+    if not isinstance(payload, dict):
+        raise GmailAPIError(failure_message)
+    return payload
+
+
+def _refresh_gmail_access_token_sync() -> Dict[str, Any]:
+    """Refresh a saved Gmail OAuth token only when its short-lived access token expires."""
+    client = _load_gmail_oauth_client()
+    token = _load_gmail_oauth_token() or {}
+    refresh_token = str(token.get("refresh_token", "")).strip()
+    if not refresh_token:
+        raise GmailAPIError("Gmail is not connected. Select Connect Gmail and authorise the sender account.")
+
+    expires_at = _parse_timestamp(token.get("expires_at"))
+    if token.get("access_token") and expires_at and expires_at > datetime.now(timezone.utc) + timedelta(seconds=60):
+        return token
+
+    try:
+        response = requests.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "client_id": client["client_id"],
+                "client_secret": client["client_secret"],
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        raise GmailAPIError("JoeRoom could not reach Google over HTTPS. Check the internet connection.") from exc
+
+    if not response.ok:
+        raise GmailAPIError("Google rejected the saved Gmail connection. Select Connect Gmail and try again.")
+    refreshed = _google_response_json(response, "Google returned an invalid Gmail access response.")
+    access_token = str(refreshed.get("access_token", "")).strip()
+    if not access_token:
+        raise GmailAPIError("Google did not provide an access token. Select Connect Gmail and try again.")
+
+    token["access_token"] = access_token
+    token["expires_at"] = (
+        datetime.now(timezone.utc) + timedelta(seconds=int(refreshed.get("expires_in", 3600)))
+    ).isoformat()
+    _write_gmail_private_json(GMAIL_OAUTH_TOKEN_PATH, token)
+    return token
+
+
+def _complete_gmail_oauth_sync(code: str) -> str:
+    """Exchange the one-time browser code and remember the authorised Gmail account."""
+    client = _load_gmail_oauth_client()
+    try:
+        response = requests.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": client["client_id"],
+                "client_secret": client["client_secret"],
+                "redirect_uri": GMAIL_OAUTH_REDIRECT_URI,
+                "grant_type": "authorization_code",
+            },
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        raise GmailAPIError("JoeRoom could not reach Google over HTTPS. Check the internet connection.") from exc
+
+    if not response.ok:
+        raise GmailAPIError(
+            "Google could not complete the sign-in. Check the redirect URI in the Google client setup and try again."
+        )
+    token = _google_response_json(response, "Google returned an invalid Gmail sign-in response.")
+    access_token = str(token.get("access_token", "")).strip()
+    refresh_token = str(token.get("refresh_token", "")).strip()
+    if not access_token or not refresh_token:
+        raise GmailAPIError(
+            "Google did not provide a reusable Gmail connection. Select Connect Gmail again and approve access."
+        )
+
+    try:
+        profile_response = requests.get(
+            "https://www.googleapis.com/oauth2/v3/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        raise GmailAPIError("Gmail was authorised, but JoeRoom could not confirm the sender account.") from exc
+    if not profile_response.ok:
+        raise GmailAPIError("Gmail was authorised, but JoeRoom could not confirm the sender account.")
+    profile = _google_response_json(profile_response, "Google returned an invalid sender account response.")
+    email = str(profile.get("email", "")).strip()
+    if not email or "@" not in email:
+        raise GmailAPIError("Google did not return a valid sender email address.")
+
+    token["email"] = email
+    token["expires_at"] = (
+        datetime.now(timezone.utc) + timedelta(seconds=int(token.get("expires_in", 3600)))
+    ).isoformat()
+    _write_gmail_private_json(GMAIL_OAUTH_TOKEN_PATH, token)
+    return email
+
+
+def _send_gmail_api_email_sync(recipients: List[str], subject: str, body: str) -> None:
+    """Send a committee alert through Gmail's HTTPS API instead of blocked SMTP."""
+    token = _refresh_gmail_access_token_sync()
+    sender = str(token.get("email", "")).strip()
+    access_token = str(token.get("access_token", "")).strip()
+    if not sender or not access_token:
+        raise GmailAPIError("Gmail is not connected. Select Connect Gmail and authorise the sender account.")
+
+    message = EmailMessage()
+    message["From"] = sender
+    message["To"] = ", ".join(recipients)
+    message["Subject"] = subject
+    message.set_content(body)
+    raw_message = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
+
+    try:
+        response = requests.post(
+            "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={"raw": raw_message},
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        raise GmailAPIError("JoeRoom could not reach Gmail over HTTPS. Check the internet connection.") from exc
+
+    if response.status_code == 401:
+        raise GmailAPIError("The Gmail connection has expired. Select Connect Gmail and authorise it again.")
+    if response.status_code == 403:
+        raise GmailAPIError("Google did not allow JoeRoom to send from this account. Reconnect Gmail and approve send access.")
+    if not response.ok:
+        raise GmailAPIError("Gmail could not send the email. Check the connected Gmail account and try again.")
+
+
+def _send_email_sync(recipients: List[str], subject: str, body: str) -> None:
+    """Send a small plain-text email through the committee's configured SMTP service."""
+    host = os.environ["JOEROOM_SMTP_HOST"]
+    try:
+        port = int(os.environ.get("JOEROOM_SMTP_PORT", "587"))
+    except ValueError as exc:
+        raise RuntimeError("JOEROOM_SMTP_PORT must be a number") from exc
+
+    username = os.environ.get("JOEROOM_SMTP_USERNAME", "")
+    password = os.environ.get("JOEROOM_SMTP_PASSWORD", "")
+    sender = os.environ.get("JOEROOM_SMTP_SENDER") or username
+    use_ssl = os.environ.get("JOEROOM_SMTP_USE_SSL", "false").lower() == "true"
+    use_starttls = os.environ.get("JOEROOM_SMTP_USE_STARTTLS", "true").lower() != "false"
+
+    message = EmailMessage()
+    message["From"] = sender
+    message["To"] = ", ".join(recipients)
+    message["Subject"] = subject
+    message.set_content(body)
+
+    if use_ssl:
+        client = smtplib.SMTP_SSL(host, port, timeout=12, context=ssl.create_default_context())
+    else:
+        client = smtplib.SMTP(host, port, timeout=12)
+
+    with client:
+        if not use_ssl and use_starttls:
+            client.starttls(context=ssl.create_default_context())
+        if username:
+            client.login(username, password)
+        client.send_message(message)
+
+
+def _email_failure_reason(error: Exception) -> str:
+    """Return an actionable SMTP error without exposing account credentials."""
+    if isinstance(error, smtplib.SMTPAuthenticationError):
+        return (
+            "Gmail rejected the sign-in. Use a current 16-character Google App Password "
+            "(without spaces), not the normal Gmail password."
+        )
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        return "The committee email address was refused. Check the address and try again."
+    if isinstance(error, smtplib.SMTPNotSupportedError):
+        return "The mail server does not support the selected security setting."
+    if isinstance(error, (smtplib.SMTPConnectError, smtplib.SMTPServerDisconnected, TimeoutError, OSError)):
+        return (
+            "JoeRoom could not reach Gmail. Check the internet connection and ensure "
+            "smtp.gmail.com on port 587 is allowed by the network."
+        )
+    return "The mail server could not send the email. Check the Gmail SMTP settings and try again."
+
+
+async def _send_committee_email(subject: str, body: str) -> Dict[str, Any]:
+    settings = await db.settings.find_one({}, {"_id": 0}) or {}
+    recipients = _committee_recipients(settings.get("committee_notification_email", ""))
+    if not recipients:
+        return {"sent": False, "reason": "No committee notification email is configured."}
+    if _gmail_api_ready():
+        try:
+            await asyncio.to_thread(_send_gmail_api_email_sync, recipients, subject, body)
+        except GmailAPIError as exc:
+            logger.warning("Could not send JoeRoom Gmail API notification: %s", exc)
+            return {"sent": False, "reason": str(exc)}
+        except Exception:
+            logger.exception("Could not send JoeRoom Gmail API notification")
+            return {"sent": False, "reason": "Gmail could not send the email. Check the connection and try again."}
+        return {"sent": True, "delivery_method": "gmail_api"}
+
+    if _mail_delivery_configured():
+        try:
+            await asyncio.to_thread(_send_email_sync, recipients, subject, body)
+        except Exception as exc:  # The card is still created when email is unavailable.
+            logger.exception("Could not send JoeRoom committee notification: %s", exc)
+            return {"sent": False, "reason": _email_failure_reason(exc)}
+        return {"sent": True, "delivery_method": "smtp"}
+
+    return {
+        "sent": False,
+        "reason": "Email delivery has not been configured. Add the Google OAuth client file and connect Gmail.",
+    }
+
+
+async def _archive_expired_temporary_employees() -> None:
+    """Hide visitor cards after their stated expiry while preserving their history."""
+    now = datetime.now(timezone.utc)
+    active_employees = await db.employees.find({"active": True}, {"_id": 0}).to_list(10000)
+    for employee in active_employees:
+        expires_at = _parse_timestamp(employee.get("temporary_expires_at"))
+        if employee.get("temporary") and expires_at and expires_at <= now:
+            await db.employees.update_one(
+                {"id": employee["id"]},
+                {"$set": {"active": False}},
+            )
+
+
+def _temporary_expiry_at_end_of_day() -> str:
+    local_now = datetime.now().astimezone()
+    return local_now.replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
 
 
 def _backup_timestamp() -> str:
@@ -144,11 +521,17 @@ class Settings(BaseModel):
     committee_pin: str
     setup_completed: bool = False
     last_billing_export_date: Optional[str] = None
-    app_version: str = "1.0.0"
+    app_version: str = APP_VERSION
     warning_balance_threshold: float = 40.0
     warning_days_threshold: int = 14
     blacklist_balance_threshold: float = 100.0
     blacklist_days_threshold: int = 28
+    committee_notification_email: str = ""
+    email_notifications_ready: bool = False
+    email_delivery_method: str = ""
+    gmail_oauth_client_configured: bool = False
+    gmail_api_ready: bool = False
+    gmail_account_email: str = ""
 
 class SettingsUpdate(BaseModel):
     committee_pin: Optional[str] = None
@@ -157,6 +540,7 @@ class SettingsUpdate(BaseModel):
     warning_days_threshold: Optional[int] = None
     blacklist_balance_threshold: Optional[float] = None
     blacklist_days_threshold: Optional[int] = None
+    committee_notification_email: Optional[str] = None
 
 class SetupRequest(BaseModel):
     committee_pin: str
@@ -178,7 +562,11 @@ class Employee(BaseModel):
     active: bool = True
     blacklisted: bool = False
     balance_exceeded_since: Optional[str] = None
+    blacklist_exceeded_since: Optional[str] = None
     committee_blacklisted: bool = False
+    temporary: bool = False
+    temporary_expires_at: Optional[str] = None
+    self_registered: bool = False
     photo: Optional[str] = None
 
 class EmployeeCreate(BaseModel):
@@ -198,7 +586,23 @@ class EmployeeUpdate(BaseModel):
     balance: Optional[float] = None
     active: Optional[bool] = None
     blacklisted: Optional[bool] = None
+    temporary: Optional[bool] = None
+    temporary_expires_at: Optional[str] = None
     photo: Optional[str] = None
+
+
+class SelfRegistrationRequest(BaseModel):
+    first_name: str = Field(min_length=1, max_length=80)
+    last_name: str = Field(min_length=1, max_length=80)
+    service_number: Optional[str] = Field(default="", max_length=80)
+    temporary: bool = True
+
+
+class FeedbackRequest(BaseModel):
+    category: str = Field(min_length=1, max_length=40)
+    message: str = Field(min_length=1, max_length=2000)
+    contact_details: Optional[str] = Field(default="", max_length=160)
+
 
 class MenuItem(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -418,11 +822,12 @@ async def complete_setup(request: SetupRequest):
         "committee_pin": request.committee_pin,
         "setup_completed": True,
         "last_billing_export_date": None,
-        "app_version": "1.0.0",
+        "app_version": APP_VERSION,
         "warning_balance_threshold": 40.0,
         "warning_days_threshold": 14,
         "blacklist_balance_threshold": 100.0,
-        "blacklist_days_threshold": 28
+        "blacklist_days_threshold": 28,
+        "committee_notification_email": "",
     }
     await db.settings.delete_many({})
     await db.settings.insert_one(settings)
@@ -435,19 +840,32 @@ async def get_settings():
         raise HTTPException(status_code=404, detail="Settings not found")
     # Migrate old settings that may not have new fields
     defaults = {
-        "app_version": "1.0.0",
+        "app_version": APP_VERSION,
         "warning_balance_threshold": 40.0,
         "warning_days_threshold": 14,
         "blacklist_balance_threshold": 100.0,
-        "blacklist_days_threshold": 28
+        "blacklist_days_threshold": 28,
+        "committee_notification_email": "",
     }
     updates = {}
     for k, v in defaults.items():
         if k not in settings:
             settings[k] = v
             updates[k] = v
+    if settings.get("app_version") != APP_VERSION:
+        settings["app_version"] = APP_VERSION
+        updates["app_version"] = APP_VERSION
     if updates:
         await db.settings.update_one({}, {"$set": updates})
+    gmail_ready = _gmail_api_ready()
+    smtp_ready = _mail_delivery_configured()
+    settings["gmail_oauth_client_configured"] = _gmail_oauth_client_configured()
+    settings["gmail_api_ready"] = gmail_ready
+    settings["gmail_account_email"] = _gmail_account_email() if gmail_ready else ""
+    settings["email_delivery_method"] = "gmail_api" if gmail_ready else ("smtp" if smtp_ready else "")
+    settings["email_notifications_ready"] = bool(
+        _committee_recipients(settings.get("committee_notification_email", ""))
+    ) and (gmail_ready or smtp_ready)
     return settings
 
 @api_router.put("/settings")
@@ -455,9 +873,117 @@ async def update_settings(update: SettingsUpdate):
     update_dict = {k: v for k, v in update.model_dump().items() if v is not None}
     if not update_dict:
         raise HTTPException(status_code=400, detail="No fields to update")
+
+    if "committee_notification_email" in update_dict:
+        address = update_dict["committee_notification_email"].strip()
+        if address and not _committee_recipients(address):
+            raise HTTPException(status_code=422, detail="Enter a valid committee email address.")
+        update_dict["committee_notification_email"] = address
     
     await db.settings.update_one({}, {"$set": update_dict})
     return {"message": "Settings updated successfully"}
+
+
+@api_router.post("/settings/gmail/client-configuration")
+async def save_gmail_oauth_client(file: UploadFile = File(...)):
+    """Store the downloaded Google OAuth Web client file in the local app-data folder."""
+    if not file.filename or not file.filename.lower().endswith(".json"):
+        raise HTTPException(status_code=422, detail="Choose the Google OAuth client JSON file.")
+    contents = await file.read()
+    if not contents or len(contents) > 1024 * 1024:
+        raise HTTPException(status_code=422, detail="Choose a valid Google OAuth client JSON file.")
+    try:
+        payload = json.loads(contents.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=422, detail="That Google client file is not valid JSON.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="That Google client file must contain a JSON object.")
+    try:
+        _validate_gmail_oauth_client(payload)
+        _write_gmail_private_json(GMAIL_OAUTH_CLIENT_PATH, payload)
+    except GmailAPIError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"message": "Google client file saved. You can now connect Gmail."}
+
+
+@api_router.post("/settings/gmail/start-authorization")
+async def start_gmail_authorization():
+    """Create the one-time Google sign-in link for the local JoeRoom device."""
+    try:
+        client = _load_gmail_oauth_client()
+    except GmailAPIError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    now = datetime.now(timezone.utc)
+    for saved_state, expires_at in list(GMAIL_OAUTH_STATES.items()):
+        if expires_at <= now:
+            GMAIL_OAUTH_STATES.pop(saved_state, None)
+    state = secrets.token_urlsafe(32)
+    GMAIL_OAUTH_STATES[state] = now + timedelta(minutes=10)
+    authorization_url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(
+        {
+            "client_id": client["client_id"],
+            "redirect_uri": GMAIL_OAUTH_REDIRECT_URI,
+            "response_type": "code",
+            "scope": f"openid email {GMAIL_SEND_SCOPE}",
+            "access_type": "offline",
+            "prompt": "consent",
+            "state": state,
+        }
+    )
+    return {"authorization_url": authorization_url}
+
+
+def _gmail_oauth_page(title: str, message: str, success: bool = False) -> HTMLResponse:
+    accent = "#059669" if success else "#dc2626"
+    return HTMLResponse(
+        "<!doctype html><html><head><meta charset='utf-8'><title>JoeRoom Gmail</title>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'></head>"
+        "<body style='font-family:Segoe UI,Arial,sans-serif;background:#f8fafc;margin:0;padding:32px;'>"
+        "<main style='max-width:560px;margin:40px auto;background:white;border-radius:16px;"
+        "padding:32px;box-shadow:0 4px 20px #0f172a18;'>"
+        f"<h1 style='color:{accent};margin-top:0'>{title}</h1>"
+        f"<p style='font-size:18px;line-height:1.5;color:#334155'>{message}</p>"
+        "<p style='color:#64748b'>You may close this browser tab and return to JoeRoom.</p>"
+        "</main></body></html>",
+        status_code=200 if success else 400,
+    )
+
+
+@api_router.get("/settings/gmail/oauth-callback", include_in_schema=False)
+async def complete_gmail_authorization(
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+):
+    """Receive the browser sign-in result on the same local device that runs JoeRoom."""
+    if error:
+        return _gmail_oauth_page("Gmail was not connected", "Google sign-in was cancelled or not approved.")
+
+    expiry = GMAIL_OAUTH_STATES.pop(state or "", None)
+    if not code or not expiry or expiry <= datetime.now(timezone.utc):
+        return _gmail_oauth_page("Gmail connection expired", "Return to JoeRoom and select Connect Gmail again.")
+
+    try:
+        email = await asyncio.to_thread(_complete_gmail_oauth_sync, code)
+    except GmailAPIError as exc:
+        logger.warning("Could not complete JoeRoom Gmail authorisation: %s", exc)
+        return _gmail_oauth_page("Gmail was not connected", str(exc))
+    except Exception:
+        logger.exception("Unexpected Gmail OAuth failure")
+        return _gmail_oauth_page("Gmail was not connected", "JoeRoom could not complete the Gmail connection. Try again.")
+    return _gmail_oauth_page("Gmail connected", f"JoeRoom can now send alerts from {email}.", success=True)
+
+
+@api_router.post("/settings/test-committee-email")
+async def send_test_committee_email():
+    result = await _send_committee_email(
+        "JoeRoom email alerts are ready",
+        "This is a test from JoeRoom. New self-added employee cards will be sent to this address.",
+    )
+    if not result["sent"]:
+        raise HTTPException(status_code=503, detail=result["reason"])
+    return {"message": "Test email sent."}
 
 
 @api_router.get("/data/backup")
@@ -556,15 +1082,22 @@ async def committee_login(request: CommitteeLoginRequest):
 
 @api_router.get("/employees", response_model=List[Employee])
 async def get_employees(active_only: bool = False):
+    await _archive_expired_temporary_employees()
+    active_employees = await db.employees.find({"active": True}, {"_id": 0}).to_list(10000)
+    for employee in active_employees:
+        await check_and_update_blacklist(employee["id"])
     query = {"active": True} if active_only else {}
     employees = await db.employees.find(query, {"_id": 0}).sort("display_name", 1).to_list(1000)
     return employees
 
 @api_router.get("/employees/{employee_id}", response_model=Employee)
 async def get_employee(employee_id: str):
+    await _archive_expired_temporary_employees()
     employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
+    await check_and_update_blacklist(employee_id)
+    employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
     return employee
 
 @api_router.post("/employees", response_model=Employee)
@@ -577,7 +1110,77 @@ async def create_employee(employee: EmployeeCreate):
     
     employee_obj = Employee(**employee.model_dump())
     await db.employees.insert_one(employee_obj.model_dump())
+    await check_and_update_blacklist(employee_obj.id)
     return employee_obj
+
+
+@api_router.post("/employees/self-register")
+async def self_register_employee(registration: SelfRegistrationRequest):
+    """Let a new visitor create a usable card without committee sign-in."""
+    first_name = registration.first_name.strip()
+    last_name = registration.last_name.strip()
+    service_number = (registration.service_number or "").strip()
+    if not first_name or not last_name:
+        raise HTTPException(status_code=422, detail="Enter both a first and last name.")
+
+    if service_number:
+        existing = await db.employees.find_one({"service_number": service_number})
+        if existing:
+            raise HTTPException(status_code=409, detail="A card with that service number already exists.")
+
+    display_name = f"{last_name}, {first_name}"
+    expires_at = _temporary_expiry_at_end_of_day() if registration.temporary else None
+    employee = Employee(
+        service_number=service_number,
+        first_name=first_name,
+        last_name=last_name,
+        display_name=display_name,
+        temporary=registration.temporary,
+        temporary_expires_at=expires_at,
+        self_registered=True,
+    )
+    await db.employees.insert_one(employee.model_dump())
+
+    card_type = "temporary visitor card (expires at the end of today)" if registration.temporary else "ongoing roster card"
+    notification = await _send_committee_email(
+        "JoeRoom: new employee card added",
+        "A new person added their own JoeRoom card.\n\n"
+        f"Name: {employee.display_name}\n"
+        f"Service number: {service_number or 'Not provided'}\n"
+        f"Card type: {card_type}\n"
+        f"Created: {datetime.now().astimezone().strftime('%d %b %Y, %I:%M %p %Z')}\n\n"
+        "They can now place Joe Room food and drink orders. Review this card in Employee Management if any changes are needed.",
+    )
+    return {"employee": employee, "notification": notification}
+
+
+@api_router.post("/feedback")
+async def submit_employee_feedback(feedback: FeedbackRequest):
+    """Let any user send a short suggestion or issue directly to the committee."""
+    category_labels = {
+        "suggestion": "Suggestion",
+        "improvement": "Improvement idea",
+        "bug": "Problem or bug",
+    }
+    category = feedback.category.strip().lower()
+    message = feedback.message.strip()
+    contact_details = (feedback.contact_details or "").strip()
+    if category not in category_labels:
+        raise HTTPException(status_code=422, detail="Choose suggestion, improvement idea, or problem/bug.")
+    if not message:
+        raise HTTPException(status_code=422, detail="Write your feedback before sending it.")
+
+    notification = await _send_committee_email(
+        f"JoeRoom feedback: {category_labels[category]}",
+        "Feedback submitted from the JoeRoom employee screen.\n\n"
+        f"Type: {category_labels[category]}\n"
+        f"Submitted: {datetime.now().astimezone().strftime('%d %b %Y, %I:%M %p %Z')}\n"
+        f"Contact (optional): {contact_details or 'Not provided'}\n\n"
+        f"Message:\n{message}\n",
+    )
+    if not notification["sent"]:
+        raise HTTPException(status_code=503, detail=notification["reason"])
+    return {"message": "Thanks — your feedback has been sent to the committee."}
 
 class BulkEmployeeImportItem(BaseModel):
     service_number: Optional[str] = ""
@@ -735,14 +1338,23 @@ async def delete_employee(employee_id: str):
 
 @api_router.post("/employees/{employee_id}/remove-blacklist")
 async def remove_blacklist(employee_id: str):
+    employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
     await db.employees.update_one(
         {"id": employee_id},
-        {"$set": {"blacklisted": False, "committee_blacklisted": False, "balance_exceeded_since": None}}
+        {"$set": {
+            "blacklisted": False,
+            "committee_blacklisted": False,
+            # Clearing a blacklist starts a fresh automatic grace period if the
+            # balance remains high, rather than immediately suspending the card again.
+            "blacklist_exceeded_since": None,
+        }}
     )
     return {"message": "Blacklist removed"}
 
 async def check_and_update_blacklist(employee_id: str):
-    """Check employee's balance against thresholds and update blacklist/warning status."""
+    """Apply warning and blacklist rules using separate, durable grace periods."""
     settings = await db.settings.find_one({}, {"_id": 0}) or {}
     warning_threshold = settings.get("warning_balance_threshold", 40.0)
     blacklist_threshold = settings.get("blacklist_balance_threshold", 100.0)
@@ -754,35 +1366,48 @@ async def check_and_update_blacklist(employee_id: str):
 
     updates = {}
     balance = employee.get("balance", 0.0)
-    exceeded_since = employee.get("balance_exceeded_since")
+    warning_exceeded_since = employee.get("balance_exceeded_since")
+    blacklist_exceeded_since = employee.get("blacklist_exceeded_since")
     committee_blacklisted = employee.get("committee_blacklisted", False)
+    now = datetime.now(timezone.utc)
 
     # Track when balance first exceeded warning threshold
     if balance > warning_threshold:
-        if not exceeded_since:
-            updates["balance_exceeded_since"] = datetime.now(timezone.utc).isoformat()
-            exceeded_since = updates["balance_exceeded_since"]
-    else:
-        if exceeded_since:
-            updates["balance_exceeded_since"] = None
-            exceeded_since = None
+        if not warning_exceeded_since:
+            updates["balance_exceeded_since"] = now.isoformat()
+    elif warning_exceeded_since:
+        updates["balance_exceeded_since"] = None
 
-    # Auto blacklist logic: balance > blacklist_threshold for > blacklist_days
+    # The blacklist timer starts only after crossing the blacklist balance,
+    # not when the lower warning threshold is crossed.
+    if balance > blacklist_threshold:
+        if not blacklist_exceeded_since:
+            updates["blacklist_exceeded_since"] = now.isoformat()
+            blacklist_exceeded_since = updates["blacklist_exceeded_since"]
+    elif blacklist_exceeded_since:
+        updates["blacklist_exceeded_since"] = None
+        blacklist_exceeded_since = None
+
     should_blacklist = False
-    if exceeded_since and balance > blacklist_threshold:
-        exceeded_date = datetime.fromisoformat(exceeded_since)
-        days_diff = (datetime.now(timezone.utc) - exceeded_date).days
-        if days_diff >= blacklist_days:
-            should_blacklist = True
+    exceeded_date = _parse_timestamp(blacklist_exceeded_since)
+    if exceeded_date and balance > blacklist_threshold:
+        days_diff = (now - exceeded_date).days
+        should_blacklist = days_diff >= blacklist_days
 
-    # Committee blacklist stays regardless; combine with auto
-    updates["blacklisted"] = should_blacklist or committee_blacklisted
+    # A committee suspension always wins; automatic suspension is recalculated
+    # so it is removed when a balance falls below the configured threshold.
+    effective_blacklist = should_blacklist or committee_blacklisted
+    if employee.get("blacklisted", False) != effective_blacklist:
+        updates["blacklisted"] = effective_blacklist
 
     if updates:
         await db.employees.update_one({"id": employee_id}, {"$set": updates})
 
 @api_router.post("/employees/{employee_id}/committee-blacklist")
 async def committee_blacklist_employee(employee_id: str):
+    employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
     await db.employees.update_one(
         {"id": employee_id},
         {"$set": {"committee_blacklisted": True, "blacklisted": True}}
@@ -792,6 +1417,8 @@ async def committee_blacklist_employee(employee_id: str):
 @api_router.get("/employees/{employee_id}/warning-status")
 async def get_employee_warning_status(employee_id: str):
     """Return whether employee should see a warning at login."""
+    await _archive_expired_temporary_employees()
+    await check_and_update_blacklist(employee_id)
     settings = await db.settings.find_one({}, {"_id": 0}) or {}
     warning_threshold = settings.get("warning_balance_threshold", 40.0)
     warning_days = settings.get("warning_days_threshold", 14)
@@ -799,12 +1426,13 @@ async def get_employee_warning_status(employee_id: str):
     employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
+    if employee.get("blacklisted"):
+        return {"show_warning": False, "blacklisted": True}
 
-    exceeded_since = employee.get("balance_exceeded_since")
+    exceeded_date = _parse_timestamp(employee.get("balance_exceeded_since"))
     balance = employee.get("balance", 0.0)
 
-    if balance > warning_threshold and exceeded_since:
-        exceeded_date = datetime.fromisoformat(exceeded_since)
+    if balance > warning_threshold and exceeded_date:
         days_diff = (datetime.now(timezone.utc) - exceeded_date).days
         if days_diff >= warning_days:
             return {
@@ -957,7 +1585,10 @@ async def delete_menu_item(item_id: str):
 
 @api_router.post("/orders", response_model=Order)
 async def create_order(order: OrderCreate):
-    # Get employee
+    # Recheck time-based access rules at the point an order is placed. This
+    # prevents a cached card from bypassing a newly due suspension.
+    await _archive_expired_temporary_employees()
+    await check_and_update_blacklist(order.employee_id)
     employee = await db.employees.find_one({"id": order.employee_id}, {"_id": 0})
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")

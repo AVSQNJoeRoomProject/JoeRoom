@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog } = require("electron");
+const { app, BrowserWindow, dialog, shell } = require("electron");
 const { execFileSync, spawn } = require("child_process");
 const path = require("path");
 const http = require("http");
@@ -123,13 +123,34 @@ function isBackendPortInUse() {
 
 async function createWindow() {
   const win = new BrowserWindow({
-    width: 1400,
-    height: 900,
+    // The Surface Go 3 is the primary kiosk device. Start in a clean,
+    // borderless full-screen view but keep it easy to leave with F11.
+    width: 1280,
+    height: 800,
+    minWidth: 1024,
+    minHeight: 720,
+    fullscreen: true,
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
     },
+  });
+
+  win.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyDown" && (input.key === "F11" || (input.control && input.shift && input.key.toLowerCase() === "f"))) {
+      win.setFullScreen(!win.isFullScreen());
+      event.preventDefault();
+    }
+  });
+
+  // Google sign-in must happen in the user's normal browser. This lets Google
+  // redirect safely back to JoeRoom's local backend when authorisation ends.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("https://accounts.google.com/")) {
+      shell.openExternal(url);
+    }
+    return { action: "deny" };
   });
 
   if (app.isPackaged) {

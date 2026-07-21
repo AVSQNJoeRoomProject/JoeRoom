@@ -1,122 +1,68 @@
-# Joe Room Manager - Quick Start Guide
+# JoeRoom Manager Guide
 
-## Overview
-Joe Room Manager is a touch-friendly point-of-sale system for workplace staff rooms. It tracks food and drink purchases, manages inventory automatically, and generates fortnightly billing reports.
+This is the plain-language guide for JoeRoom committee members. You can use the installed app without Git, Python, Node.js, or any coding knowledge.
 
-## Committee PIN
-**Default PIN**: 0717
+For the shorter day-to-day checklist, see [docs/01 - Quick Start Guide.md](docs/01%20-%20Quick%20Start%20Guide.md). For the full handbook, see [docs/00 - Committee Handbook.md](docs/00%20-%20Committee%20Handbook.md).
 
-## Key Features
+## Starting and closing JoeRoom
 
-### For Employees
-1. **Quick Ordering**
-   - Search or browse employee list
-   - Tap your name to start ordering
-   - Browse categories or search menu items
-   - Add items to cart, adjust quantities
-   - Submit order (automatically updates inventory and balance)
-   - See confirmation screen
+1. On the Surface Go, tap **JoeRoom** from the desktop or Start Menu.
+2. Wait for the employee-selection screen. The first start after an update can take a little longer.
+3. JoeRoom opens full screen. Press **F11** or **Ctrl+Shift+F** if you need to toggle full screen.
+4. At the end of the day, close the JoeRoom window normally. Your changes are saved automatically.
 
-2. **Automatic Session Timeout**
-   - 60 seconds of inactivity returns to employee selection
-   - Prevents accidental orders
+If JoeRoom says another instance is already running, close the other JoeRoom window and try again. Do not open two copies at once.
 
-### For Committee Members
+## Employee ordering
 
-#### Access Committee Functions
-- Click "Committee Login" on employee selection screen
-- Enter PIN: 0717 using touch number pad
+1. An employee taps their card/name, or uses search to find it.
+2. A new person taps **New here? Add your card** and chooses either:
+   - **Temporary visitor card** — available until the end of the day; or
+   - **Ongoing roster card** — remains available until the committee archives it.
+3. The employee uses **Browse**, search, or sort to find menu items, taps **Add**, reviews **Cart**, then submits the order.
+4. JoeRoom deducts stock, adds the purchase to the employee balance, and records it for billing.
 
-#### Dashboard
-View key statistics:
-- Orders waiting for billing export
-- Total sales since last export
-- Low stock items count
-- Blacklisted employees
-- Active employees
-- Last billing export date
+Employees can also select **Share feedback** from the employee screen to send a suggestion, improvement idea, or problem report to the committee. Feedback is only confirmed once the email has been accepted for sending.
 
-#### Menu Manager
-- Add/edit/delete menu items
-- Change prices and categories
-- Update stock levels and reorder levels
-- Activate/deactivate items
+The ordering session returns to the employee screen after 60 seconds of inactivity. This protects the next person from accidentally ordering on someone else’s card.
 
-#### Employee Management
-- Add/edit/delete employees
-- Import employee names directly from a Joe Bill Manager `.xlsx` or `.xlsm` workbook; military ranks and civilian names are preserved exactly
-- View balances
-- Remove blacklist status (when payment received)
-- Activate/deactivate employees
+## Committee functions
 
-#### Inventory Management
-- View all items or low stock items
-- Adjust stock levels with reasons
-- View shopping list (items needing restock)
-- Track inventory history
+1. From the employee screen, tap **Committee Login**.
+2. Enter the committee PIN.
+3. Use the Committee Dashboard tiles:
+   - **Employee Management** — roster, balances, imports, archive/restore cards, and blacklist actions.
+   - **Menu Management** — create, edit, archive, or restore products and prices.
+   - **Inventory** — adjust stock, review low stock, and create the shopping list.
+   - **Billing Cycles** — create the Joe Bill Manager transfer and import final totals.
+   - **Sales Reports** and **Inventory Reports** — view/export operational information.
+   - **Settings** — PIN, warning/blacklist rules, backups, restoration, PC transfer, and optional Gmail alerts.
 
-#### Billing Cycles
-- Freeze every waiting order into a Joe Cabinet tick-transfer workbook
-- The frozen transfer is kept permanently and can be downloaded again at any time
-- Continue accepting purchases while the committee completes the Master workbook; those purchases belong to the next cycle
-- Upload the completed Master workbook and preview the `Print BILLS` `TOTAL` values before applying them
-- The final app balance is the official Master total plus purchases made after the cycle was frozen; a negative total remains a credit
+## Blacklist rules
 
-#### Reports
-- **Sales Reports**: View by employee, by item, or by category
-- **Inventory Reports**: Current inventory, low stock, and history
+JoeRoom warns an employee when their balance has been above the warning amount for the warning number of days. It automatically blacklists an employee only when their balance has been above the higher blacklist amount for the blacklist number of days.
 
-#### Settings
-- Update committee PIN
+Blacklisted employees cannot place orders. After a payment is processed, go to **Employee Management**, open the employee’s card, and select **Clear blacklist**. A committee member may also manually blacklist a card when required.
 
-## Automatic Features
+## Billing-cycle workflow
 
-### Blacklisting
-- Employees with balance >$50 are automatically blacklisted
-- Blacklisted employees cannot place orders
-- Committee can remove blacklist after payment
+1. Before starting, make a **Settings → Download data backup**.
+2. Open **Billing Cycles** and freeze the waiting orders. Download the tick-transfer workbook.
+3. Copy the tick columns into the current Joe Bill Manager workbook and run the normal billing process.
+4. Save the completed Master workbook.
+5. Return to the same billing cycle in JoeRoom, upload the completed workbook, check the preview, then apply the final totals.
 
-### Inventory Tracking
-- Every order automatically reduces stock
-- Low stock alerts when current stock < reorder level
-- All adjustments recorded in history
+Orders placed after the cycle is frozen are kept for the next cycle. JoeRoom retains the frozen transfer and final-workbook copies with the cycle history.
 
-### Order Processing
-1. Order submitted
-2. Stock reduced automatically
-3. Employee balance updated
-4. Blacklist check performed
-5. Order recorded for billing
+## Backup, restore, and updates
 
-## Categories
-1. Chocolate
-2. Muesli Bars, Nuts, Chips, Noodles, Soup and Rice
-3. Biscuits and Cookies
-4. Misc
-5. Drinks (Non Alcoholic)
-6. Drinks (Alcoholic)
-7. Freezer Items
+- Use **Settings → Download data backup** before an update and at least once per billing cycle.
+- To move PCs, use **Download PC transfer kit**, copy its ZIP and the JoeRoom installer to the new PC, install JoeRoom, then use **Restore JoeRoom data**.
+- Installing a newer beta on the same PC keeps the installed app data because it is stored under `%LOCALAPPDATA%\JoeRoom` rather than in the program folder.
+- Never replace database files manually while JoeRoom is open. Use the in-app restore process.
 
-## Fortnightly Workflow
-1. Committee logs in and opens **Billing Cycles**.
-2. Freeze all waiting orders and download the tick-transfer workbook. It lists every active employee alphabetically, including people with zero ticks.
-3. Copy the `$0.50`–`$4.50` tick columns as one block into the matching tick columns in the current Joe Bill Manager cycle sheet, run **Print Bill Cycle**, then email the single generated bills spreadsheet as usual.
-4. Save the completed Master workbook and upload it back to JoeRoom.
-5. Check the name/total preview. Unknown, duplicate, or missing names block the import.
-6. Apply the final totals. JoeRoom keeps later purchases in the next cycle and retains both frozen and final workbook snapshots.
+## Gmail alerts (optional)
 
-## Touch-Friendly Design
-- Large buttons (minimum 56px height)
-- Generous spacing
-- Clear visual feedback
-- No hover states (tablet-optimized)
-- Easy to use with gloves or stylus
+New self-added cards and employee feedback can email the committee. In **Settings**, save the committee address, then use **Connect Gmail securely**. This uses HTTPS instead of blocked SMTP port 587.
 
-## Technical Details
-- Works on Windows and Android tablets
-- Light mode optimized for tablet screens
-- Auto-saves all data to database
-- No manual data entry required after setup
-
-## Support
-All employee and menu data can be managed through the Committee Dashboard - no coding required.
+The Google Cloud setup is a one-time task for the Gmail sender account. The exact steps are in [docs/00 - Committee Handbook.md](docs/00%20-%20Committee%20Handbook.md#gmail-alerts-optional). Do not share or upload the downloaded Google client JSON or Gmail token files.

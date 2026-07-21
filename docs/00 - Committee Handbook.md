@@ -1,0 +1,234 @@
+# JoeRoom Committee Handbook
+
+This handbook is for committee members who use JoeRoom to run the room. It does not assume computer or coding knowledge.
+
+## The three things to remember
+
+1. Start JoeRoom from its desktop or Start Menu shortcut. Do not open the project folders.
+2. Make a **Settings → Download data backup** before every update and every billing cycle.
+3. If you are unsure about a destructive action, stop and ask another committee member before pressing the final button.
+
+## What JoeRoom does
+
+JoeRoom is a local-first app, not a completely offline app. Employee purchases, balances, stock, menu items, reports, and billing cycles work on the device without internet. Internet is required for Gmail alerts and downloading/installing updates.
+
+| Task | Where to go |
+| --- | --- |
+| Start an employee order | Employee selection screen |
+| Add a visitor or new employee card | **New here? Add your card** |
+| Share an idea or report a problem | **Share feedback** on the employee screen |
+| Manage staff cards and balances | **Committee Login → Employee Management** |
+| Edit products or prices | **Committee Login → Menu Management** |
+| Adjust stock or find items to buy | **Committee Login → Inventory** |
+| Make billing transfer / import final totals | **Committee Login → Billing Cycles** |
+| Make a backup or change rules | **Committee Login → Settings** |
+
+## Start and finish the day
+
+### Start
+
+1. Turn on the Surface Go and open **JoeRoom**.
+2. Wait for the employee-selection screen.
+3. Confirm today’s date/time looks sensible. If it is wrong, correct Windows date/time before taking orders.
+4. If a committee member is preparing the room, check **Inventory** for low-stock items.
+
+### During the day
+
+- Employees select their own card and place orders.
+- New people can add a temporary card for that day or an ongoing card. The committee can review these later in **Employee Management**.
+- Anyone can use **Share feedback** to send a suggestion, improvement idea, or problem report to the committee.
+- If the top ordering controls are needed, use **Browse**, **Cart**, search, and sort; the menu list scrolls underneath them.
+- Do not let people order using someone else’s card.
+
+### Finish
+
+1. Check that there are no unresolved issues in the cart of the person currently using the screen.
+2. Close JoeRoom normally using the window close button.
+3. There is no separate Save button for orders: JoeRoom saves changes as they are made.
+
+## Employee ordering
+
+### Existing employee
+
+1. Find the employee by scrolling or using search.
+2. Tap their card.
+3. Use **Browse**, search, or sort to find items.
+4. Tap **Add** for each item.
+5. Open **Cart** to change quantities or remove an item.
+6. Confirm and submit the order.
+
+JoeRoom reduces stock, adds the value to the employee’s balance, and places the order into the next open billing cycle automatically.
+
+### New employee or visitor
+
+1. On the employee-selection screen, tap **New here? Add your card**.
+2. Enter the person’s first and last name. Enter a service number if available.
+3. Choose one of the card types:
+   - **Temporary visitor card** — hidden automatically at the end of the day.
+   - **Ongoing roster card** — stays active until the committee archives it.
+4. Submit the form. The person can order immediately.
+
+If Gmail alerts are connected, the committee receives an email about the new card. An email failure does **not** prevent the card being created; review new cards in **Employee Management**.
+
+## Feedback from users
+
+The employee screen has a **Share feedback** button so users can send ideas and report problems without needing the committee PIN.
+
+1. Tap **Share feedback**.
+2. Select **Suggestion**, **Improve something**, or **Problem or bug**.
+3. Write the message. A name/contact is optional if the person wants a reply.
+4. Select **Send to committee**.
+
+JoeRoom only displays the success message after the committee email has been accepted for sending. If it cannot email the message, the form remains available so the user can try again or speak to a committee member.
+
+## Committee Login and dashboard
+
+1. From the employee-selection screen, tap **Committee Login**.
+2. Enter the committee PIN.
+3. Use the dashboard tiles to open the required area.
+
+Keep the PIN within the authorised committee. If it is compromised, go to **Settings → Update Committee PIN** and change it.
+
+## Employee Management
+
+Use this page to keep the roster correct.
+
+### Add or edit one person
+
+1. Open **Employee Management**.
+2. Select **Add Employee**, or select **Edit** on an existing card.
+3. Enter the name, service number when available, and current balance if appropriate.
+4. Save.
+
+### Import a roster
+
+- Select **Import Joe Bill Manager** to bring in employee names from an approved Joe Bill Manager `.xlsx` or `.xlsm` workbook.
+- Select **Import CSV** for a spreadsheet-style roster. Download the template first, use its headings, preview the import, then confirm it.
+- Always make a data backup before a large import.
+
+### Archive, restore, or blacklist
+
+- **Archive** hides a card from ordering but preserves its history. It is safer than deleting.
+- **Restore** returns an archived card to ordering.
+- **Clear blacklist** should be used only after the account has been resolved.
+- Use committee blacklist only when a manual suspension is necessary. Automatic blacklist rules are managed in Settings.
+
+## Menu and inventory
+
+### Menu Management
+
+Use **Menu Management** to add or edit a product name, category, price, current stock, and reorder level. Archive a product instead of deleting it when it may appear in past orders.
+
+### Inventory
+
+Use **Inventory** to adjust stock when items are purchased, counted, damaged, or donated. Enter a clear reason for every adjustment. Use the low-stock view and shopping list before restocking.
+
+## Balances, warnings, and blacklisting
+
+JoeRoom can show a warning when a balance has been high for too long, then automatically blacklist the employee at a higher amount/longer duration.
+
+1. Open **Settings → Warning & Blacklist Rules**.
+2. Set the warning balance and number of days.
+3. Set the higher automatic blacklist balance and number of days.
+4. Select **Save Thresholds**.
+
+A blacklisted employee cannot place an order. When their account is settled, open their employee card and select **Clear blacklist**.
+
+## Billing cycles
+
+Use a billing cycle so the transferred orders do not change while the Joe Bill Manager workbook is completed.
+
+1. Open **Settings** and select **Download data backup**.
+2. Open **Billing Cycles**.
+3. Freeze the waiting orders and download the tick-transfer workbook.
+4. Copy the tick columns into the current Joe Bill Manager cycle workbook and complete the usual billing process.
+5. Save the completed Master workbook.
+6. Return to the same cycle in JoeRoom and upload that completed workbook.
+7. Check the employee/total preview. Fix unknown, duplicated, or missing names before applying.
+8. Apply the final totals.
+
+JoeRoom keeps the frozen transfer file and final workbook copy. Orders made after freezing belong to the next cycle.
+
+## Reports
+
+Use **Sales Reports** to view sales by employee, item, or category. Use **Inventory Reports** to review current stock, low stock, and stock history. Check report date ranges before sharing or relying on a report.
+
+## Backups, restore, and PC moves
+
+### Routine backup
+
+1. Go to **Settings → Data Backup & PC Transfer**.
+2. Select **Download data backup**.
+3. Save the ZIP to a USB drive or approved secure location, not only the Surface Go desktop.
+
+Do this before updates, before billing, and after important roster changes.
+
+### Restore a backup
+
+Restoring replaces the current roster, orders, balances, and settings with the chosen backup.
+
+1. Close other JoeRoom windows.
+2. In **Settings**, choose the ZIP or `JoeRoom.db` backup file under **Restore JoeRoom data**.
+3. Type `RESTORE` exactly.
+4. Select **Restore selected data**.
+5. Restart JoeRoom when prompted.
+
+JoeRoom checks the file first and keeps a dated safety copy before replacing the database.
+
+### Move to another PC
+
+1. On the old PC, select **Download PC transfer kit**.
+2. Put the downloaded ZIP and the current JoeRoom installer into the same USB/approved transfer folder.
+3. On the new PC, install JoeRoom and open it once.
+4. In JoeRoom Settings, restore the transfer ZIP.
+5. If Gmail alerts are used, reconnect Gmail on the new PC; do not copy Gmail tokens.
+
+## Gmail alerts (optional)
+
+Gmail alerts tell the committee when a person self-adds a card or sends feedback. They use HTTPS and do not need a Gmail app password.
+
+### Inside JoeRoom
+
+1. Go to **Settings → New Card Email Alert**.
+2. Enter and save the committee email address. Use commas for more than one recipient.
+3. Upload the downloaded Google client JSON using **Choose Google client JSON** and **Save Google client file**.
+4. Select **Connect Gmail** and sign in as the Gmail sender account.
+5. Approve the requested send-email access in the normal browser.
+6. Return to JoeRoom and select **Send test email**.
+
+### One-time Google setup
+
+This must be done in the Google Cloud project that owns the sender account.
+
+1. Sign in to [Google Cloud Console](https://console.cloud.google.com/) as the Gmail sender account and create/select the `JoeRoom` project.
+2. Go to **APIs & Services → Library**, find **Gmail API**, and select **Enable**.
+3. Go to **Google Auth Platform → Branding**. Set the app name to `JoeRoom`, and provide the sender account as the support and developer contact email.
+4. Go to **Audience**, choose **External**, keep the project in **Testing**, and add the sender Gmail account under **Test users**.
+5. Go to **Data Access** and add `https://www.googleapis.com/auth/gmail.send` if Google asks you to select the Gmail send scope.
+6. Go to **Clients → Create client**. Choose **Web application**.
+7. Under **Authorised redirect URIs**, enter this exact address:
+
+   `http://127.0.0.1:8000/api/settings/gmail/oauth-callback`
+
+8. Create the client and download the JSON file. Upload it in JoeRoom as described above.
+
+If Google displays **Access blocked**, return to **Audience** and make sure the exact sender Gmail address is listed as a test user. If Google displays `redirect_uri_mismatch`, check the redirect address character-for-character, including no trailing slash.
+
+Testing mode is free but Google expires the Gmail connection after seven days. Use **Reconnect Gmail** in JoeRoom when that occurs. Publishing the Google app may remove that testing limit but can require additional Google verification; it does not require an email-service subscription for normal JoeRoom use.
+
+Never email, commit, or upload the Google client JSON or Gmail token files. They are stored only on the local device under `%LOCALAPPDATA%\JoeRoom`.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| JoeRoom will not open | Restart the Surface Go. If it still fails, tell the technical administrator what appears on screen. |
+| “JoeRoom already running” | Close the existing JoeRoom window, wait a few seconds, then try again. |
+| A card cannot order | Check whether it is archived, temporary and expired, or blacklisted. |
+| A product cannot be added | Check that it is active and has enough stock. |
+| A Gmail test fails | Confirm the committee address, internet, connected Gmail account, and Google test-user setup. |
+| Data looks wrong after a change | Stop making changes, make a backup, and ask the committee lead before restoring anything. |
+
+## Getting help
+
+When requesting help, take a screenshot of the full error and note what button was pressed immediately before it appeared. Do not include the committee PIN, Gmail password, OAuth client file, or backup contents in a message.

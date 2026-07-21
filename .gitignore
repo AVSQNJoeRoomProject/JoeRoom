@@ -94,7 +94,13 @@ memory/test_credentials.md
 android-sdk/
 .env
 .env.*
+!backend/.env.example
 *.env
 credentials.json
+client_secret*.json
+backend/gmail-oauth-client.json
+backend/gmail-oauth-token.json
+gmail-oauth-client.json
+gmail-oauth-token.json
 *.key
 .credentials

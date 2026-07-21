@@ -46,6 +46,7 @@ class SettingsDB(SQLModel, table=True):
     warning_days_threshold: int = 14
     blacklist_balance_threshold: float = 100.0
     blacklist_days_threshold: int = 28
+    committee_notification_email: str = ""
 
 
 class EmployeeDB(SQLModel, table=True):
@@ -60,7 +61,11 @@ class EmployeeDB(SQLModel, table=True):
     active: bool = True
     blacklisted: bool = False
     balance_exceeded_since: Optional[str] = None
+    blacklist_exceeded_since: Optional[str] = None
     committee_blacklisted: bool = False
+    temporary: bool = False
+    temporary_expires_at: Optional[str] = None
+    self_registered: bool = False
     photo: Optional[str] = None
 
 
@@ -163,6 +168,12 @@ def create_db_and_tables():
     export_history_columns = {
         column["name"] for column in inspect(engine).get_columns("export_history")
     }
+    settings_columns = {
+        column["name"] for column in inspect(engine).get_columns("settings")
+    }
+    employee_columns = {
+        column["name"] for column in inspect(engine).get_columns("employees")
+    }
     with engine.begin() as connection:
         if "price_group" not in menu_columns:
             connection.execute(
@@ -181,6 +192,42 @@ def create_db_and_tables():
         if "cycle_name" not in export_history_columns:
             connection.execute(
                 text("ALTER TABLE export_history ADD COLUMN cycle_name VARCHAR")
+            )
+        if "committee_notification_email" not in settings_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE settings "
+                    "ADD COLUMN committee_notification_email VARCHAR NOT NULL DEFAULT ''"
+                )
+            )
+        blacklist_timer_added = "blacklist_exceeded_since" not in employee_columns
+        if blacklist_timer_added:
+            connection.execute(
+                text("ALTER TABLE employees ADD COLUMN blacklist_exceeded_since VARCHAR")
+            )
+        if "temporary" not in employee_columns:
+            connection.execute(
+                text("ALTER TABLE employees ADD COLUMN temporary BOOLEAN NOT NULL DEFAULT 0")
+            )
+        if "temporary_expires_at" not in employee_columns:
+            connection.execute(
+                text("ALTER TABLE employees ADD COLUMN temporary_expires_at VARCHAR")
+            )
+        if "self_registered" not in employee_columns:
+            connection.execute(
+                text("ALTER TABLE employees ADD COLUMN self_registered BOOLEAN NOT NULL DEFAULT 0")
+            )
+        if blacklist_timer_added:
+            # Existing databases only recorded the warning timer. Preserve the
+            # established grace period once during this upgrade; new balances
+            # use the separate blacklist timer from now on.
+            connection.execute(
+                text(
+                    "UPDATE employees SET blacklist_exceeded_since = balance_exceeded_since "
+                    "WHERE balance_exceeded_since IS NOT NULL "
+                    "AND balance > COALESCE("
+                    "(SELECT blacklist_balance_threshold FROM settings LIMIT 1), 100)"
+                )
             )
 
 

@@ -1,150 +1,43 @@
-JoeRoom Git – 5 Minute Guide
+JOEROOM GIT QUICK GUIDE — TECHNICAL ADMINISTRATOR ONLY
 
-What is Git?
+You do not need Git to use the installed JoeRoom app. Committee members should
+use the Committee Handbook, not this file.
 
-Think of Git as a save game system for the JoeRoom project.
+SAFE WORKFLOW
 
-Every time you finish a feature or fix a bug, you create a checkpoint
-(called a commit). If something breaks later, you can go back to any
-previous checkpoint.
+1. Open PowerShell in the JoeRoom source folder.
+2. Check what is already changed:
 
-------------------------------------------------------------------------
+   git status
 
-Daily Workflow
+3. Download shared changes:
 
-1. Open the project folder
+   git pull
 
-Open PowerShell or Command Prompt in the JoeRoom folder.
+4. Make and test your intended change.
 
-------------------------------------------------------------------------
+5. Add only the intended files, for example:
 
-2. Download the latest changes
+   git add frontend/src/pages/CommitteeLogin.js "docs/00 - Committee Handbook.md"
 
-    git pull
+6. Check the list again:
 
-Do this before you start working.
+   git status
 
-------------------------------------------------------------------------
+7. Commit with a clear description:
 
-3. Make your changes
+   git commit -m "Improve committee login layout"
 
-Edit the code, test the application, and make sure everything works.
+8. Upload the commit:
 
-------------------------------------------------------------------------
+   git push
 
-4. Check what changed
+NEVER PUSH
 
-    git status
+- Google client JSON files or Gmail tokens
+- .env files, passwords, PINs, and API keys
+- JoeRoom.db, backup ZIP files, or data exports containing employee information
+- node_modules, venv, or installer build output
 
-Git will show which files have changed.
-
-------------------------------------------------------------------------
-
-5. Save your changes
-
-    git add .
-
-The . means “everything that changed.”
-
-------------------------------------------------------------------------
-
-6. Create a checkpoint
-
-    git commit -m "Describe what you changed"
-
-Examples:
-
-    git commit -m "Added billing export"
-    git commit -m "Fixed employee login"
-    git commit -m "Updated inventory report"
-
-Write a short, clear description.
-
-------------------------------------------------------------------------
-
-7. Upload your work
-
-    git push
-
-Now everyone else can download your changes.
-
-------------------------------------------------------------------------
-
-Daily Routine
-
-    git pull
-    git status
-    git add .
-    git commit -m "Describe what you changed"
-    git push
-
-That’s all most committee members will ever need.
-
-------------------------------------------------------------------------
-
-If Something Goes Wrong
-
-See what’s changed:
-
-    git status
-
-View previous checkpoints:
-
-    git log --oneline
-
-Restore one file:
-
-    git restore filename
-
-Restore all uncommitted changes (WARNING: deletes unsaved work):
-
-    git restore .
-
-------------------------------------------------------------------------
-
-Rules for the Committee
-
-✓ Always run git pull before starting work.
-
-✓ Test your changes before committing.
-
-✓ Commit often.
-
-✓ Write meaningful commit messages.
-
-✓ Push your changes when you’re finished.
-
-✗ Don’t edit the same files as someone else without talking to them.
-
-✗ Don’t commit passwords or .env files.
-
-✗ Never use git push --force unless everyone understands why.
-
-------------------------------------------------------------------------
-
-Examples
-
-Morning:
-
-    git pull
-
-Finish a feature:
-
-    git add .
-    git commit -m "Added new menu items"
-    git push
-
-Bug fix:
-
-    git add .
-    git commit -m "Fixed billing export totals"
-    git push
-
-------------------------------------------------------------------------
-
-If you remember only one workflow, remember this:
-
-    git pull
-    git add .
-    git commit -m "Describe what you changed"
-    git push
+If a file is unexpected, stop and ask the technical administrator before
+running restore, reset, rebase, or force-push commands.

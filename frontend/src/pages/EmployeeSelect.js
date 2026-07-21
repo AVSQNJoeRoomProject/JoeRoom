@@ -2,7 +2,8 @@ import EmployeeCard from "../components/ui/EmployeeCard";
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Search, Settings, AlertTriangle, Users, Clock3 } from "lucide-react";
+import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send } from "lucide-react";
+import { toast } from "sonner";
 import { useSession } from "../contexts/SessionContext";
 import AppHeader from "../components/layout/AppHeader";
 import PageContainer from "../components/layout/PageContainer";
@@ -11,6 +12,11 @@ const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000'
 const API = `${BACKEND_URL}/api`;
 const RECENT_EMPLOYEE_IDS_KEY = "joeroom-recent-employee-ids";
 const MAX_RECENT_EMPLOYEES = 6;
+const FEEDBACK_CATEGORIES = [
+  { value: "suggestion", label: "Suggestion", description: "A new idea", Icon: Lightbulb },
+  { value: "improvement", label: "Improve something", description: "Make JoeRoom better", Icon: MessageSquareText },
+  { value: "bug", label: "Problem or bug", description: "Something is not working", Icon: Bug },
+];
 
 const loadRecentEmployeeIds = () => {
   try {
@@ -36,6 +42,21 @@ const EmployeeSelect = () => {
   const [warningData, setWarningData] = useState(null);
 
   const [pendingEmployee, setPendingEmployee] = useState(null);
+  const [showNewEmployeeModal, setShowNewEmployeeModal] = useState(false);
+  const [registeringEmployee, setRegisteringEmployee] = useState(false);
+  const [newEmployee, setNewEmployee] = useState({
+    first_name: "",
+    last_name: "",
+    service_number: "",
+    temporary: true,
+  });
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [sendingFeedback, setSendingFeedback] = useState(false);
+  const [feedback, setFeedback] = useState({
+    category: "suggestion",
+    message: "",
+    contact_details: "",
+  });
 
   useEffect(() => {
     loadEmployees();
@@ -64,6 +85,12 @@ const EmployeeSelect = () => {
         `${API}/employees/${employee.id}/warning-status`,
       );
 
+      if (response.data.blacklisted) {
+        setBlacklistedEmployee({ ...employee, blacklisted: true });
+        loadEmployees();
+        return;
+      }
+
       if (response.data.show_warning) {
         setWarningData(response.data);
         setPendingEmployee(employee);
@@ -90,6 +117,52 @@ const EmployeeSelect = () => {
     if (!pendingEmployee) return;
 
     startOrdering(pendingEmployee);
+  };
+
+  const closeNewEmployeeModal = () => {
+    setShowNewEmployeeModal(false);
+    setNewEmployee({ first_name: "", last_name: "", service_number: "", temporary: true });
+  };
+
+  const registerNewEmployee = async (event) => {
+    event.preventDefault();
+    setRegisteringEmployee(true);
+    try {
+      const response = await axios.post(`${API}/employees/self-register`, newEmployee);
+      const { employee, notification } = response.data;
+      setEmployees((current) => [...current, employee]);
+      closeNewEmployeeModal();
+      if (notification?.sent) {
+        toast.success("Your card is ready. The committee has been emailed.");
+      } else {
+        toast.success("Your card is ready. Please let the committee know you added it.");
+      }
+      startOrdering(employee);
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "We could not create your card. Please ask the committee for help.");
+    } finally {
+      setRegisteringEmployee(false);
+    }
+  };
+
+  const closeFeedbackModal = () => {
+    if (sendingFeedback) return;
+    setShowFeedbackModal(false);
+    setFeedback({ category: "suggestion", message: "", contact_details: "" });
+  };
+
+  const submitFeedback = async (event) => {
+    event.preventDefault();
+    setSendingFeedback(true);
+    try {
+      const response = await axios.post(`${API}/feedback`, feedback);
+      toast.success(response.data.message);
+      closeFeedbackModal();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Your feedback could not be emailed. Please try again or tell a committee member.");
+    } finally {
+      setSendingFeedback(false);
+    }
   };
 
   const sortedEmployees = useMemo(
@@ -193,20 +266,43 @@ const EmployeeSelect = () => {
           }
         />
 
-        <div className="mb-6 sm:mb-8">
-          <h1
-            className="text-3xl font-bold text-slate-900 sm:text-4xl lg:text-5xl"
-            style={{ fontFamily: "Outfit" }}
-          >
-            Welcome!
-          </h1>
+        <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1
+              className="text-3xl font-bold text-slate-900 sm:text-4xl lg:text-5xl"
+              style={{ fontFamily: "Outfit" }}
+            >
+              Welcome!
+            </h1>
 
-          <p
-            className="mt-2 text-base text-slate-500 sm:text-xl"
-            style={{ fontFamily: "DM Sans" }}
-          >
-            Who are you ordering as today?
-          </p>
+            <p
+              className="mt-2 text-base text-slate-500 sm:text-xl"
+              style={{ fontFamily: "DM Sans" }}
+            >
+              Who are you ordering as today?
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <button
+              data-testid="open-feedback-btn"
+              type="button"
+              onClick={() => setShowFeedbackModal(true)}
+              className="flex h-14 items-center justify-center gap-3 rounded-2xl border-2 border-indigo-200 bg-white px-5 text-base font-bold text-indigo-800 shadow-sm transition hover:bg-indigo-50 active:scale-95"
+            >
+              <MessageSquareText className="h-6 w-6" />
+              Share feedback
+            </button>
+            <button
+              data-testid="new-employee-card-btn"
+              type="button"
+              onClick={() => setShowNewEmployeeModal(true)}
+              className="flex h-14 items-center justify-center gap-3 rounded-2xl border-2 border-emerald-600 bg-emerald-600 px-5 text-lg font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
+            >
+              <UserPlus className="h-6 w-6" />
+              New here? Add your card
+            </button>
+          </div>
         </div>
 
         {/* Search */}
@@ -229,19 +325,11 @@ const EmployeeSelect = () => {
           </div>
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            <div className="inline-flex items-center gap-3 rounded-full border border-slate-200 bg-white px-4 py-2 shadow-sm">
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-100">
-                <Users size={18} className="text-emerald-700" />
-              </div>
-
-              <div>
-                <p className="text-sm font-semibold text-slate-800">
-                  {isSearching ? filteredEmployees.length : sortedEmployees.length} Employees
-                </p>
-
-                <p className="text-xs text-slate-500">Tap your card to begin</p>
-              </div>
-            </div>
+            <p className="mr-auto text-sm font-medium text-slate-500">
+              {isSearching
+                ? `${filteredEmployees.length} matching ${filteredEmployees.length === 1 ? "card" : "cards"}`
+                : "Find your card below, or search by name or rank."}
+            </p>
 
             {!isSearching && employeeGroups.length > 1 && (
               <div className="flex flex-wrap items-center gap-1.5" aria-label="Jump to surname initial">
@@ -251,7 +339,7 @@ const EmployeeSelect = () => {
                     key={initial}
                     type="button"
                     onClick={() => jumpToInitial(initial)}
-                    className="flex h-9 min-w-9 items-center justify-center rounded-full border border-slate-200 bg-white px-2 text-sm font-bold text-slate-700 shadow-sm transition hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700 active:scale-95"
+                    className="flex h-11 min-w-11 items-center justify-center rounded-full border border-slate-200 bg-white px-2 text-sm font-bold text-slate-700 shadow-sm transition hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700 active:scale-95"
                     aria-label={`Jump to ${initial}`}
                   >
                     {initial}
@@ -263,7 +351,7 @@ const EmployeeSelect = () => {
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 gap-3 pb-6 sm:grid-cols-2 sm:gap-4 sm:pb-8 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 pb-6 sm:grid-cols-2 sm:gap-4 sm:pb-8 2xl:grid-cols-3">
             {Array.from({ length: 8 }).map((_, index) => <LoadingCard key={index} />)}
           </div>
         ) : filteredEmployees.length === 0 ? (
@@ -290,7 +378,7 @@ const EmployeeSelect = () => {
                 {!isSearching && <span className="text-sm text-slate-500">Alphabetical by surname</span>}
               </div>
               {isSearching ? (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                   {alphabeticalEmployees.map((employee) => (
                     <EmployeeCard key={employee.id} employee={employee} onClick={() => handleEmployeeSelect(employee)} />
                   ))}
@@ -303,7 +391,7 @@ const EmployeeSelect = () => {
                         <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-lg font-bold text-white">{initial}</span>
                         <span className="text-sm font-medium text-slate-500">{employeesForInitial.length} {employeesForInitial.length === 1 ? "employee" : "employees"}</span>
                       </div>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                         {employeesForInitial.map((employee) => (
                           <EmployeeCard key={employee.id} employee={employee} onClick={() => handleEmployeeSelect(employee)} />
                         ))}
@@ -405,6 +493,138 @@ const EmployeeSelect = () => {
                 Continue
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showFeedbackModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 sm:p-6">
+          <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700">
+                  <MessageSquareText className="h-7 w-7" />
+                </div>
+                <h2 className="text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>Help us improve JoeRoom</h2>
+                <p className="mt-2 text-slate-600">Send an idea, improvement, or problem directly to the committee.</p>
+              </div>
+              <button type="button" onClick={closeFeedbackModal} disabled={sendingFeedback} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50" aria-label="Close feedback form">
+                <X className="h-6 w-6" />
+              </button>
+            </div>
+
+            <form onSubmit={submitFeedback} className="space-y-5">
+              <fieldset>
+                <legend className="mb-2 block font-semibold text-slate-700">What would you like to share?</legend>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {FEEDBACK_CATEGORIES.map(({ value, label, description, Icon }) => {
+                    const selected = feedback.category === value;
+                    return (
+                      <button
+                        key={value}
+                        data-testid={`feedback-category-${value}`}
+                        type="button"
+                        onClick={() => setFeedback({ ...feedback, category: value })}
+                        className={`min-h-28 rounded-2xl border-2 p-4 text-left transition active:scale-[0.98] ${
+                          selected
+                            ? "border-indigo-600 bg-indigo-50 text-indigo-950"
+                            : "border-slate-200 bg-white text-slate-700 hover:border-indigo-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        <Icon className={`mb-3 h-6 w-6 ${selected ? "text-indigo-700" : "text-slate-500"}`} />
+                        <span className="block font-bold">{label}</span>
+                        <span className="mt-1 block text-sm leading-5 opacity-75">{description}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              <label className="block">
+                <span className="mb-2 block font-semibold text-slate-700">Your feedback</span>
+                <textarea
+                  data-testid="feedback-message"
+                  required
+                  maxLength={2000}
+                  value={feedback.message}
+                  onChange={(event) => setFeedback({ ...feedback, message: event.target.value })}
+                  placeholder="Tell us what happened or what you would like to see…"
+                  className="min-h-32 w-full resize-y rounded-2xl border-2 border-slate-300 px-4 py-3 text-base outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-2 block font-semibold text-slate-700">Your name or contact <span className="font-normal text-slate-500">(optional)</span></span>
+                <input
+                  data-testid="feedback-contact"
+                  maxLength={160}
+                  value={feedback.contact_details}
+                  onChange={(event) => setFeedback({ ...feedback, contact_details: event.target.value })}
+                  placeholder="Only if you would like a reply"
+                  className="h-14 w-full rounded-2xl border-2 border-slate-300 px-4 text-base outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
+                />
+              </label>
+
+              <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row">
+                <button type="button" onClick={closeFeedbackModal} disabled={sendingFeedback} className="h-14 flex-1 rounded-2xl border-2 border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                  Cancel
+                </button>
+                <button data-testid="submit-feedback" type="submit" disabled={sendingFeedback || !feedback.message.trim()} className="flex h-14 flex-1 items-center justify-center gap-3 rounded-2xl bg-indigo-600 font-bold text-white hover:bg-indigo-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50">
+                  <Send className="h-5 w-5" />
+                  {sendingFeedback ? "Sending…" : "Send to committee"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showNewEmployeeModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 sm:p-6">
+          <div className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
+                  <UserPlus className="h-7 w-7" />
+                </div>
+                <h2 className="text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>Add your JoeRoom card</h2>
+                <p className="mt-2 text-slate-600">Create a card to order now. The committee will be notified by email.</p>
+              </div>
+              <button type="button" onClick={closeNewEmployeeModal} disabled={registeringEmployee} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50" aria-label="Close add card form">
+                <X className="h-6 w-6" />
+              </button>
+            </div>
+
+            <form onSubmit={registerNewEmployee} className="space-y-5">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-2 block font-semibold text-slate-700">First name</span>
+                  <input data-testid="new-employee-first-name" required maxLength={80} value={newEmployee.first_name} onChange={(event) => setNewEmployee({ ...newEmployee, first_name: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 text-lg outline-none focus:border-emerald-500" autoComplete="given-name" />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block font-semibold text-slate-700">Last name</span>
+                  <input data-testid="new-employee-last-name" required maxLength={80} value={newEmployee.last_name} onChange={(event) => setNewEmployee({ ...newEmployee, last_name: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 text-lg outline-none focus:border-emerald-500" autoComplete="family-name" />
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="mb-2 block font-semibold text-slate-700">Service number <span className="font-normal text-slate-500">(optional)</span></span>
+                <input data-testid="new-employee-service-number" maxLength={80} value={newEmployee.service_number} onChange={(event) => setNewEmployee({ ...newEmployee, service_number: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 text-lg outline-none focus:border-emerald-500" />
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-4 rounded-2xl border-2 border-amber-200 bg-amber-50 p-4">
+                <input data-testid="new-employee-temporary" type="checkbox" checked={newEmployee.temporary} onChange={(event) => setNewEmployee({ ...newEmployee, temporary: event.target.checked })} className="mt-1 h-5 w-5 accent-emerald-600" />
+                <span>
+                  <span className="block text-lg font-bold text-amber-950">Temporary visitor card</span>
+                  <span className="mt-1 block text-sm text-amber-900">Leave this selected if you only need a card for today. It will be hidden automatically at midnight. Untick it to keep your card on the roster.</span>
+                </span>
+              </label>
+
+              <button data-testid="submit-new-employee-card" type="submit" disabled={registeringEmployee} className="flex h-16 w-full items-center justify-center gap-3 rounded-2xl bg-emerald-600 text-xl font-bold text-white transition hover:bg-emerald-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50">
+                <UserPlus className="h-6 w-6" />
+                {registeringEmployee ? "Creating your card..." : "Create card and start ordering"}
+              </button>
+            </form>
           </div>
         </div>
       )}

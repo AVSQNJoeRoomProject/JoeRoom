@@ -1,6 +1,26 @@
-frontend/.env
-REACT_APP_BACKEND_URL=http://localhost:8000
+JOEROOM DEVICE MOVE — WHAT TO COPY AND WHAT NOT TO COPY
 
-backend/.env
-MONGO_URL=mongodb://localhost:27017
-DB_NAME=joeroom
+Committee members should use the in-app PC transfer process instead of creating
+configuration files by hand.
+
+1. On the old PC: JoeRoom > Committee Login > Settings > Download PC transfer kit.
+2. Copy the downloaded transfer ZIP and the current JoeRoom Setup EXE to a secure USB drive
+   or approved storage location.
+3. On the new PC: install JoeRoom, open it once, then use Settings > Restore JoeRoom data.
+4. Restart JoeRoom and check the roster/menu/billing history.
+
+Optional Gmail alerts on a new PC:
+
+- Upload the saved Google OAuth client JSON again through JoeRoom Settings.
+- Select Connect Gmail and sign in as the sender account.
+- Send a test email.
+- Do NOT copy gmail-oauth-token.json between PCs.
+
+Files that must never be put in GitHub, email, or a shared public folder:
+
+- Google OAuth client JSON
+- gmail-oauth-token.json
+- .env files and passwords
+- JoeRoom database files or data backup ZIP files
+
+For normal committee use, no source-code .env file needs to be recreated.

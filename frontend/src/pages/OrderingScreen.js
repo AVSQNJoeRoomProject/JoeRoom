@@ -185,19 +185,19 @@ const OrderingScreen = () => {
             <button
               aria-label="Close browse menu"
               onClick={() => setIsBrowseOpen(false)}
-              className="fixed inset-0 z-30 bg-slate-900/35 xl:hidden"
+              className="fixed inset-0 z-30 bg-slate-900/35 2xl:hidden"
             />
           )}
           {isCartOpen && (
             <button
               aria-label="Close cart"
               onClick={() => setIsCartOpen(false)}
-              className="fixed inset-0 z-40 bg-slate-900/35 xl:hidden"
+              className="fixed inset-0 z-40 bg-slate-900/35 2xl:hidden"
             />
           )}
           {/* Categories Pane */}
           <div
-            className={`h-full overflow-y-auto border-r border-slate-200 bg-white p-4 space-y-4 xl:static xl:z-auto xl:block xl:w-[280px] xl:flex-shrink-0 xl:shadow-none ${
+            className={`h-full overflow-y-auto border-r border-slate-200 bg-white p-4 space-y-4 2xl:static 2xl:z-auto 2xl:block 2xl:w-[280px] 2xl:flex-shrink-0 2xl:shadow-none ${
               isBrowseOpen
                 ? "fixed inset-y-0 left-0 z-40 w-[min(86vw,340px)] shadow-2xl"
                 : "hidden"
@@ -213,7 +213,7 @@ const OrderingScreen = () => {
                 </h2>
                 <button
                   onClick={() => setIsBrowseOpen(false)}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 xl:hidden"
+                  className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 2xl:hidden"
                   aria-label="Close browse menu"
                 >
                   <X className="h-5 w-5" />
@@ -286,29 +286,76 @@ const OrderingScreen = () => {
           </div>
 
           {/* Menu Items Pane */}
-          <div className="flex-1 h-full overflow-y-auto bg-slate-50 p-4 sm:p-6">
-            <div className="mb-6">
-              <div className="mb-4 flex gap-3 xl:hidden">
+          <div className="flex min-w-0 flex-1 flex-col bg-slate-50">
+            {/* Keep the Surface Go controls outside the scroll area. This
+                avoids menu cards showing behind a sticky overlay. */}
+            <div className="z-20 border-b border-slate-200 bg-white px-4 py-3 shadow-sm sm:px-6 2xl:hidden">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                 <button
                   onClick={() => setIsBrowseOpen(true)}
-                  className="flex h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 font-semibold text-slate-700 shadow-sm active:scale-95"
+                  className="flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 font-semibold text-slate-700 shadow-sm active:scale-95 sm:px-5"
+                  aria-label="Browse menu categories"
                 >
                   <LayoutGrid className="h-5 w-5" />
-                  Browse
+                  <span className="hidden sm:inline">Browse</span>
                 </button>
                 <button
                   onClick={() => setIsCartOpen(true)}
-                  className="relative flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 font-semibold text-white shadow-sm active:scale-95"
+                  className="relative flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-3 font-semibold text-white shadow-sm active:scale-95 sm:px-5"
+                  aria-label={`Open cart with ${cart.length} item${cart.length === 1 ? "" : "s"}`}
                 >
                   <ShoppingCart className="h-5 w-5" />
-                  Cart
+                  <span className="hidden sm:inline">Cart</span>
                   {cart.length > 0 && (
                     <span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold text-emerald-700">
                       {cart.length}
                     </span>
                   )}
                 </button>
+                <div className="flex h-12 min-w-0 flex-1 items-center gap-2 rounded-xl border border-emerald-200 bg-white px-2.5 shadow-sm sm:gap-3 sm:px-3">
+                  {currentEmployee.photo ? (
+                    <img src={currentEmployee.photo} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover ring-2 ring-emerald-200" />
+                  ) : (
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs font-bold text-emerald-700">
+                      {currentEmployee.first_name?.charAt(0)}{currentEmployee.last_name?.charAt(0)}
+                    </div>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-bold text-slate-900">{currentEmployee.display_name}</span>
+                    <span className="block text-xs font-medium text-slate-500">Outstanding balance</span>
+                  </span>
+                  <span className={`shrink-0 rounded-lg px-2 py-1 text-sm font-bold ${currentEmployee.balance > 50 ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}`}>
+                    ${currentEmployee.balance.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex w-full gap-2 lg:w-auto lg:flex-1 lg:gap-3">
+                  <input
+                    data-testid="menu-search-input"
+                    type="text"
+                    placeholder="Search menu items..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="h-12 min-w-0 flex-1 rounded-xl border-2 border-slate-300 bg-white px-4 text-base outline-none focus:border-emerald-500"
+                  />
+                  <div className="relative shrink-0">
+                    <select
+                      data-testid="menu-sort-select"
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value)}
+                      className="h-12 max-w-[146px] appearance-none rounded-xl border-2 border-slate-300 bg-white py-0 pl-10 pr-7 text-sm font-medium outline-none focus:border-emerald-500 sm:max-w-none sm:pl-11 sm:pr-8"
+                    >
+                      <option value="name">Sort: Name</option>
+                      <option value="price-asc">Price: Low–High</option>
+                      <option value="price-desc">Price: High–Low</option>
+                    </select>
+                    <ArrowUpDown className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 sm:left-4 sm:h-5 sm:w-5" />
+                  </div>
+                </div>
               </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+            <div className="mb-6">
               <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6">
                 <div className="flex items-center gap-3 sm:gap-5">
                   {currentEmployee.photo ? (
@@ -378,9 +425,9 @@ const OrderingScreen = () => {
                 </div>
               </div>
 
-              <div className="mb-8 flex flex-col gap-3 sm:flex-row">
+              <div className="mb-8 hidden flex-col gap-3 2xl:flex 2xl:flex-row">
                 <input
-                  data-testid="menu-search-input"
+                  data-testid="menu-search-input-desktop"
                   type="text"
                   placeholder="Search menu items..."
                   value={searchQuery}
@@ -389,7 +436,7 @@ const OrderingScreen = () => {
                 />
                 <div className="relative">
                   <select
-                    data-testid="menu-sort-select"
+                    data-testid="menu-sort-select-desktop"
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value)}
                   className="h-14 w-full appearance-none rounded-xl border-2 border-slate-300 bg-white py-0 pl-12 pr-8 text-base font-medium cursor-pointer focus:border-emerald-500 focus:outline-none sm:h-16 sm:w-auto sm:text-lg"
@@ -412,11 +459,11 @@ const OrderingScreen = () => {
                 No items found
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3 xl:gap-6">
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 2xl:grid-cols-3 2xl:gap-6">
                 {filteredItems.map((item) => (
                   <div
                     key={item.id}
-                    className={`flex min-h-52 flex-col rounded-2xl border bg-white p-3 transition-all duration-200 sm:min-h-60 sm:p-4 xl:min-h-64 xl:rounded-3xl xl:p-5 ${
+                    className={`flex min-h-52 flex-col rounded-2xl border bg-white p-3 transition-all duration-200 sm:min-h-60 sm:p-4 2xl:min-h-64 2xl:rounded-3xl 2xl:p-5 ${
                       item.current_stock === 0
                         ? "border-slate-200 opacity-50"
                         : "border-slate-200 shadow-sm hover:-translate-y-1 hover:border-emerald-400 hover:shadow-xl"
@@ -438,7 +485,7 @@ const OrderingScreen = () => {
                         </div>
                       )}
 
-                      <div className="mt-3 text-2xl font-extrabold tracking-tight text-emerald-600 sm:text-3xl xl:mt-4 xl:text-4xl">
+                      <div className="mt-3 text-2xl font-extrabold tracking-tight text-emerald-600 sm:text-3xl 2xl:mt-4 2xl:text-4xl">
                         ${item.price.toFixed(2)}
                       </div>
 
@@ -487,11 +534,12 @@ const OrderingScreen = () => {
                 ))}
               </div>
             )}
+            </div>
           </div>
 
           {/* Cart Pane */}
           <div
-            className={`h-full flex-col bg-white border-l border-slate-100 xl:relative xl:z-auto xl:flex xl:w-[320px] xl:flex-shrink-0 ${
+            className={`h-full flex-col bg-white border-l border-slate-100 2xl:relative 2xl:z-auto 2xl:flex 2xl:w-[320px] 2xl:flex-shrink-0 ${
               isCartOpen
                 ? "fixed inset-y-0 right-0 z-50 flex w-[min(92vw,380px)] shadow-2xl"
                 : "hidden"
@@ -511,7 +559,7 @@ const OrderingScreen = () => {
                 </h2>
                 <button
                   onClick={() => setIsCartOpen(false)}
-                  className="ml-auto flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 xl:hidden"
+                  className="ml-auto flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 2xl:hidden"
                   aria-label="Close cart"
                 >
                   <X className="h-5 w-5" />
