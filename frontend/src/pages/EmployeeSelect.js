@@ -339,15 +339,10 @@ const EmployeeSelect = () => {
           </button>
         )}
 
-        <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:mb-7 sm:p-5" aria-labelledby="beer-shout-help-title">
-          <div className="flex items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-700"><Info className="h-5 w-5" /></span>
-            <h2 id="beer-shout-help-title" className="text-lg font-bold text-slate-900">Beer Shout</h2>
-          </div>
-          <div className="mt-3 grid gap-3 text-sm leading-5 text-slate-600 sm:grid-cols-2 sm:text-base">
-            <p><strong className="text-slate-900">Want to shout?</strong><br />Choose your card, open ordering, then tap Start Beer Shout to set an amount and duration.</p>
-            <p><strong className="text-slate-900">Want a free drink?</strong><br />Choose your card, open Alcoholic drinks, tap Use a shout, choose a shout, then select your drink.</p>
-          </div>
+        <section className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 sm:mb-6" aria-labelledby="beer-shout-help-title">
+          <span className="flex items-center gap-2 font-semibold text-slate-700"><Info className="h-4 w-4 text-slate-500" /> <span id="beer-shout-help-title">Beer Shout</span></span>
+          <span><strong className="font-semibold text-slate-700">Shouting?</strong> Start one from your order.</span>
+          <span><strong className="font-semibold text-slate-700">Using one?</strong> Choose it under Alcoholic drinks.</span>
         </section>
 
         {/* Search */}

@@ -489,14 +489,14 @@ const OrderingScreen = () => {
                 </div>
               </div>
 
-              <section className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:p-5">
+              <section className="mb-5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 sm:mb-6">
                 {ownActiveShout ? (
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div><p className="font-bold text-amber-950">Your Beer Shout is active</p><p className="mt-1 text-sm text-amber-900">${Number(ownActiveShout.remaining_amount).toFixed(2)} left · ends {formatBeerShoutExpiry(ownActiveShout.expires_at)}</p></div>
-                    <button type="button" onClick={() => setEndShoutConfirmOpen(true)} className="h-12 rounded-xl border border-amber-400 bg-white px-4 font-bold text-amber-900 hover:bg-amber-100">End my shout</button>
+                    <div><p className="font-semibold text-slate-800">Your Beer Shout is active</p><p className="mt-1 text-sm text-slate-500">${Number(ownActiveShout.remaining_amount).toFixed(2)} left · ends {formatBeerShoutExpiry(ownActiveShout.expires_at)}</p></div>
+                    <button type="button" onClick={() => setEndShoutConfirmOpen(true)} className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">End my shout</button>
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-bold text-slate-900">Starting a Beer Shout?</p><p className="mt-1 text-sm text-slate-600">Set an amount and time for shared Alcoholic drinks.</p></div><button type="button" data-testid="start-beer-shout-btn" onClick={() => setStartShoutOpen(true)} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 font-bold text-white hover:bg-amber-700"><Beer className="h-5 w-5" />Start Beer Shout</button></div>
+                  <div className="flex items-center justify-between gap-3"><p className="text-sm text-slate-500">Beer Shout: share Alcoholic drinks with others.</p><button type="button" data-testid="start-beer-shout-btn" onClick={() => setStartShoutOpen(true)} className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100"><Beer className="h-4 w-4 text-amber-600" />Start</button></div>
                 )}
               </section>
 
