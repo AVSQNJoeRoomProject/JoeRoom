@@ -1,4 +1,15 @@
-from database import DATABASE_PATH, create_db_and_tables, db, engine
+from database import (
+    DATABASE_PATH,
+    BeerShoutDB,
+    BeerShoutUseDB,
+    EmployeeDB,
+    InventoryHistoryDB,
+    MenuItemDB,
+    OrderDB,
+    create_db_and_tables,
+    db,
+    engine,
+)
 from fastapi import FastAPI, APIRouter, File, HTTPException, UploadFile
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -23,6 +34,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl import load_workbook
+from sqlmodel import Session, select
 import io
 import json
 import sqlite3
@@ -691,6 +703,18 @@ class OrderItemInput(BaseModel):
 class OrderCreate(BaseModel):
     employee_id: str
     items: List[OrderItemInput]
+
+
+class BeerShoutStartRequest(BaseModel):
+    shouter_employee_id: str
+    maximum_amount: float = Field(gt=0)
+    expires_at: str
+
+
+class BeerShoutCheckoutRequest(BaseModel):
+    checkout_id: str = Field(min_length=1, max_length=100)
+    employee_id: str
+    items: List[OrderItemInput] = Field(min_length=1)
 
 class OrderEditRequest(BaseModel):
     employee_id: Optional[str] = None
@@ -1727,6 +1751,296 @@ async def permanently_delete_menu_item(item_id: str):
 # =====================
 # ORDERS
 # =====================
+
+BEER_SHOUT_CATEGORY = "Drinks (Alcoholic)"
+
+
+def _money(value: Any) -> Decimal:
+    """Normalize stored float amounts at the application's two-decimal boundary."""
+    return Decimal(str(value)).quantize(Decimal("0.01"))
+
+
+def _beer_shout_document(shout: BeerShoutDB) -> Dict[str, Any]:
+    document = shout.model_dump()
+    document["remaining_amount"] = float(
+        max(Decimal("0.00"), _money(shout.maximum_amount) - _money(shout.amount_used))
+    )
+    return document
+
+
+def _begin_immediate(session: Session) -> None:
+    """Take SQLite's write lock before reading balances used by a transaction."""
+    session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def _finalize_beer_shout(
+    session: Session,
+    shout: BeerShoutDB,
+    ended_at: datetime,
+    reason: str,
+) -> bool:
+    """Finalize and charge a shout once; callers own the surrounding transaction."""
+    if shout.status != "active":
+        return False
+
+    settlement = _money(shout.amount_used)
+    finalized_at = ended_at.astimezone(timezone.utc).isoformat()
+    shout.status = "ended"
+    shout.ended_at = finalized_at
+    shout.end_reason = reason
+    shout.settlement_amount = float(settlement)
+    shout.settlement_finalized_at = finalized_at
+    session.add(shout)
+
+    shouter = session.get(EmployeeDB, shout.shouter_employee_id)
+    if shouter is not None:
+        shouter.balance = float(_money(shouter.balance) + settlement)
+        session.add(shouter)
+    return True
+
+
+@api_router.post("/beer-shouts")
+async def start_beer_shout(request: BeerShoutStartRequest):
+    now = datetime.now(timezone.utc)
+    expires_at = _parse_timestamp(request.expires_at)
+    if expires_at is None:
+        raise HTTPException(status_code=422, detail="Expiry must be a valid ISO date and time")
+    if expires_at <= now:
+        raise HTTPException(status_code=422, detail="Expiry must be in the future")
+
+    maximum_amount = _money(request.maximum_amount)
+    if maximum_amount <= 0:
+        raise HTTPException(status_code=422, detail="Maximum amount must be at least $0.01")
+
+    with Session(engine) as session:
+        _begin_immediate(session)
+        shouter = session.get(EmployeeDB, request.shouter_employee_id)
+        if shouter is None:
+            raise HTTPException(status_code=404, detail="Employee not found")
+        if not shouter.active:
+            raise HTTPException(status_code=403, detail="Employee is archived")
+        if shouter.blacklisted:
+            raise HTTPException(status_code=403, detail="Employee is blacklisted")
+
+        shout = BeerShoutDB(
+            id=str(uuid.uuid4()),
+            shouter_employee_id=shouter.id,
+            shouter_name=shouter.display_name,
+            maximum_amount=float(maximum_amount),
+            amount_used=0.0,
+            started_at=now.isoformat(),
+            expires_at=expires_at.isoformat(),
+            status="active",
+        )
+        session.add(shout)
+        session.commit()
+        session.refresh(shout)
+        return _beer_shout_document(shout)
+
+
+@api_router.get("/beer-shouts/active")
+async def list_active_beer_shouts():
+    now = datetime.now(timezone.utc)
+    finalized_shouter_ids: List[str] = []
+    with Session(engine) as session:
+        _begin_immediate(session)
+        active_shouts = session.exec(
+            select(BeerShoutDB).where(BeerShoutDB.status == "active")
+        ).all()
+        for shout in active_shouts:
+            expires_at = _parse_timestamp(shout.expires_at)
+            if expires_at is None or expires_at <= now:
+                if _finalize_beer_shout(session, shout, now, "expired"):
+                    finalized_shouter_ids.append(shout.shouter_employee_id)
+        session.commit()
+        remaining = [
+            _beer_shout_document(shout)
+            for shout in active_shouts
+            if shout.status == "active"
+        ]
+
+    for employee_id in set(finalized_shouter_ids):
+        await check_and_update_blacklist(employee_id)
+    return sorted(remaining, key=lambda shout: shout["expires_at"])
+
+
+@api_router.post("/beer-shouts/{shout_id}/end")
+async def end_beer_shout(shout_id: str):
+    now = datetime.now(timezone.utc)
+    was_finalized = False
+    with Session(engine) as session:
+        _begin_immediate(session)
+        shout = session.get(BeerShoutDB, shout_id)
+        if shout is None:
+            raise HTTPException(status_code=404, detail="Beer shout not found")
+
+        if shout.status == "active":
+            expires_at = _parse_timestamp(shout.expires_at)
+            reason = "expired" if expires_at is None or expires_at <= now else "ended_by_shouter"
+            was_finalized = _finalize_beer_shout(session, shout, now, reason)
+            session.commit()
+            session.refresh(shout)
+        result = _beer_shout_document(shout)
+
+    if was_finalized:
+        await check_and_update_blacklist(result["shouter_employee_id"])
+    return result
+
+
+@api_router.post("/beer-shouts/{shout_id}/checkout", response_model=Order)
+async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutRequest):
+    # Preserve the same employee access checks used by normal checkout, while
+    # keeping the shouted order's recipient charge at zero.
+    await _archive_expired_temporary_employees()
+    await check_and_update_blacklist(checkout.employee_id)
+    now = datetime.now(timezone.utc)
+    expired_shouter_id: Optional[str] = None
+
+    with Session(engine) as session:
+        _begin_immediate(session)
+
+        existing_order = session.get(OrderDB, checkout.checkout_id)
+        if existing_order is not None:
+            existing_uses = session.exec(
+                select(BeerShoutUseDB).where(
+                    BeerShoutUseDB.order_id == checkout.checkout_id
+                )
+            ).all()
+            if (
+                existing_uses
+                and all(use.beer_shout_id == shout_id for use in existing_uses)
+                and existing_order.employee_id == checkout.employee_id
+            ):
+                return Order(**existing_order.model_dump())
+            raise HTTPException(
+                status_code=409,
+                detail="Checkout ID has already been used for another order",
+            )
+
+        shout = session.get(BeerShoutDB, shout_id)
+        if shout is None:
+            raise HTTPException(status_code=404, detail="Beer shout not found")
+        if shout.status != "active":
+            raise HTTPException(status_code=409, detail="Beer shout has ended")
+
+        expires_at = _parse_timestamp(shout.expires_at)
+        if expires_at is None or expires_at <= now:
+            _finalize_beer_shout(session, shout, now, "expired")
+            expired_shouter_id = shout.shouter_employee_id
+            session.commit()
+        else:
+            recipient = session.get(EmployeeDB, checkout.employee_id)
+            if recipient is None:
+                raise HTTPException(status_code=404, detail="Employee not found")
+            if not recipient.active:
+                raise HTTPException(status_code=403, detail="Employee is archived")
+            if recipient.blacklisted:
+                raise HTTPException(status_code=403, detail="Employee is blacklisted")
+
+            quantities: Dict[str, int] = {}
+            for item_input in checkout.items:
+                quantities[item_input.menu_item_id] = (
+                    quantities.get(item_input.menu_item_id, 0) + item_input.quantity
+                )
+
+            menu_items: List[Tuple[MenuItemDB, int]] = []
+            total = Decimal("0.00")
+            for menu_item_id, quantity in quantities.items():
+                menu_item = session.get(MenuItemDB, menu_item_id)
+                if menu_item is None:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Menu item {menu_item_id} not found",
+                    )
+                if not menu_item.active:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"{menu_item.name} is archived and unavailable",
+                    )
+                if menu_item.category != BEER_SHOUT_CATEGORY:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Beer shouts can fund only {BEER_SHOUT_CATEGORY} items",
+                    )
+                if menu_item.current_stock < quantity:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Insufficient stock for {menu_item.name}",
+                    )
+                menu_items.append((menu_item, quantity))
+                total += _money(menu_item.price) * quantity
+
+            total = _money(total)
+            remaining = _money(shout.maximum_amount) - _money(shout.amount_used)
+            if total > remaining:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Selected beer shout does not have enough remaining funds",
+                )
+
+            order_items = [
+                OrderItem(
+                    menu_item_id=menu_item.id,
+                    menu_item_name=menu_item.name,
+                    quantity=quantity,
+                    price_at_time=menu_item.price,
+                ).model_dump()
+                for menu_item, quantity in menu_items
+            ]
+            order_record = OrderDB(
+                id=checkout.checkout_id,
+                employee_id=recipient.id,
+                employee_name=recipient.display_name,
+                order_date=now.isoformat(),
+                items=order_items,
+                total_amount=0.0,
+                exported=False,
+            )
+            session.add(order_record)
+
+            for menu_item, quantity in menu_items:
+                line_total = _money(menu_item.price) * quantity
+                menu_item.current_stock -= quantity
+                session.add(menu_item)
+                session.add(
+                    InventoryHistoryDB(
+                        id=str(uuid.uuid4()),
+                        menu_item_id=menu_item.id,
+                        menu_item_name=menu_item.name,
+                        action="sale",
+                        quantity_change=-quantity,
+                        stock_location="ready",
+                        reason=f"Beer shout order by {recipient.display_name}",
+                        date=now.isoformat(),
+                    )
+                )
+                session.add(
+                    BeerShoutUseDB(
+                        id=str(uuid.uuid4()),
+                        beer_shout_id=shout.id,
+                        order_id=order_record.id,
+                        shouter_employee_id=shout.shouter_employee_id,
+                        shouter_name=shout.shouter_name,
+                        recipient_employee_id=recipient.id,
+                        recipient_name=recipient.display_name,
+                        menu_item_id=menu_item.id,
+                        menu_item_name=menu_item.name,
+                        quantity=quantity,
+                        unit_price=menu_item.price,
+                        total_amount=float(line_total),
+                        used_at=now.isoformat(),
+                    )
+                )
+
+            shout.amount_used = float(_money(shout.amount_used) + total)
+            session.add(shout)
+            session.commit()
+            session.refresh(order_record)
+            return Order(**order_record.model_dump())
+
+    if expired_shouter_id is not None:
+        await check_and_update_blacklist(expired_shouter_id)
+    raise HTTPException(status_code=409, detail="Beer shout has expired")
 
 @api_router.post("/orders", response_model=Order)
 async def create_order(order: OrderCreate):
