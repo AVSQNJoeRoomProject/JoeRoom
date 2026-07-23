@@ -89,6 +89,21 @@ tests), and the frontend production build compiled successfully. Independent
 task reviews also passed. Node's `DEP0176` deprecation warning remained an
 existing, unrelated warning.
 
+## Employee directory recent-card visibility (23 July 2026 source change)
+
+**What was fixed:** Recently used employee cards now remain in their normal
+alphabetical directory position as well as appearing in the Recently used row.
+
+**Why:** The previous frontend-only de-duplication hid a card from the
+directory after use, which made it look as though the card had disappeared.
+
+**Safety decision:** This only changes which existing cards are displayed. It
+does not change employee records, recent-card storage, orders, balances,
+billing, or database data.
+
+**Verification:** The frontend production build compiled successfully. Node's
+`DEP0176` warning remained an existing, unrelated warning.
+
 ## Foundation before the current beta.3 work
 
 ### Local desktop conversion and SQLite foundation

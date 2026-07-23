@@ -192,11 +192,8 @@ const EmployeeSelect = () => {
       .filter(Boolean),
     [employees, recentEmployeeIds],
   );
-  const recentEmployeeIdSet = useMemo(() => new Set(recentEmployees.map((employee) => employee.id)), [recentEmployees]);
   const isSearching = Boolean(searchQuery.trim());
-  const alphabeticalEmployees = isSearching
-    ? filteredEmployees
-    : filteredEmployees.filter((employee) => !recentEmployeeIdSet.has(employee.id));
+  const alphabeticalEmployees = filteredEmployees;
   const employeeGroups = useMemo(() => {
     const groups = new Map();
 
