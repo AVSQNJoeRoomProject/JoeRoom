@@ -5,7 +5,7 @@ import os
 import tempfile
 import uuid
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -44,6 +44,8 @@ def reset_database():
     create_db_and_tables()
     for collection in (
         db.billing_cycles,
+        db.beer_shout_uses,
+        db.beer_shouts,
         db.export_history,
         db.inventory_history,
         db.orders,
@@ -78,6 +80,37 @@ def create_employee_and_menu(client):
         "reorder_level": 2,
     }).json()
     return employee, snack, five_dollar_item
+
+
+def create_beer_shout_menu_item(client):
+    return client.post("/api/menu-items", json={
+        "name": "Shout Beer",
+        "category": "Drinks (Alcoholic)",
+        "price_group": "$2.50",
+        "price": 2.5,
+        "current_stock": 20,
+        "reorder_level": 2,
+    }).json()
+
+
+def start_beer_shout(client, shouter_id, maximum_amount=20):
+    response = client.post("/api/beer-shouts", json={
+        "shouter_employee_id": shouter_id,
+        "maximum_amount": maximum_amount,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+    })
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def use_beer_shout(client, shout_id, recipient_id, menu_item_id):
+    response = client.post(f"/api/beer-shouts/{shout_id}/checkout", json={
+        "checkout_id": str(uuid.uuid4()),
+        "employee_id": recipient_id,
+        "items": [{"menu_item_id": menu_item_id, "quantity": 1}],
+    })
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 def test_archiving_employee_or_menu_item_is_reversible_and_blocks_ordering():
@@ -280,6 +313,182 @@ def test_reconcile_keeps_after_freeze_purchases_and_maps_tim_tams():
         assert history[0]["status"] == "reconciled"
         assert client.get(f"/api/billing/cycles/{cycle_id}/transfer").status_code == 200
         assert client.get(f"/api/billing/cycles/{cycle_id}/final-bills").status_code == 200
+
+
+def test_freeze_exports_each_ended_beer_shout_once_without_recipient_ticks():
+    reset_database()
+    with TestClient(app) as client:
+        assert client.post("/api/setup", json={"committee_pin": "1234"}).status_code == 200
+        recipient, snack, five_dollar_item = create_employee_and_menu(client)
+        shouter = client.post("/api/employees", json={
+            "service_number": "S-001",
+            "first_name": "Sam",
+            "last_name": "Shouter",
+            "display_name": "Sam Shouter",
+        }).json()
+        beer = create_beer_shout_menu_item(client)
+
+        shout = start_beer_shout(client, shouter["id"])
+        shouted_order = use_beer_shout(
+            client, shout["id"], recipient["id"], beer["id"]
+        )
+        normal_order = client.post("/api/orders", json={
+            "employee_id": recipient["id"],
+            "items": [
+                {"menu_item_id": snack["id"], "quantity": 1},
+                {"menu_item_id": five_dollar_item["id"], "quantity": 1},
+            ],
+        })
+        assert normal_order.status_code == 200, normal_order.text
+
+        # Freezing itself must finalize an expired shout and export that
+        # settlement without requiring the active-list endpoint to be called.
+        run(db.beer_shouts.update_one(
+            {"id": shout["id"]},
+            {"$set": {"expires_at": (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()}},
+        ))
+        frozen = client.post("/api/billing/cycles/freeze", json={"cycle_name": "Beer cycle"})
+        assert frozen.status_code == 200, frozen.text
+        first_cycle_id = frozen.headers["x-billing-cycle-id"]
+
+        workbook = load_workbook(io.BytesIO(frozen.content), data_only=True)
+        assert workbook.sheetnames == ["Beer Shouts", "Tick Transfer", "Cycle Snapshot"]
+
+        beer_sheet = workbook["Beer Shouts"]
+        assert "manually add" in beer_sheet["A1"].value.lower()
+        assert "master workbook" in beer_sheet["A1"].value.lower()
+        assert [cell.value for cell in beer_sheet[3]] == [
+            "Date/time ended", "Shouter", "Amount used", "Notes",
+        ]
+        assert beer_sheet.max_column == 4
+        assert beer_sheet.cell(4, 2).value == "Sam Shouter"
+        assert beer_sheet.cell(4, 3).value == 2.5
+        assert beer_sheet.cell(4, 4).value == "Beer shout"
+        assert beer_sheet.cell(5, 1).value is None
+
+        tick_sheet = workbook["Tick Transfer"]
+        headers = [cell.value for cell in tick_sheet[1]]
+        tick_rows = {
+            row[headers.index("Employee Name")]: row
+            for row in tick_sheet.iter_rows(min_row=2, values_only=True)
+        }
+        assert list(tick_rows) == ["Sam Shouter", "Taylor Tester"]
+        # The shouted beer contributes no recipient tick. Existing normal
+        # $2.50 and $5.00 conversion remains one plus two ticks respectively.
+        assert tick_rows["Taylor Tester"][headers.index("$2.50")] == 3
+        assert all(
+            tick_rows["Sam Shouter"][headers.index(price)] == 0
+            for price in ("$0.50", "$1.00", "$1.50", "$2.00", "$2.50", "$3.00", "$3.50", "$4.00", "$4.50")
+        )
+
+        first_cycle = run(db.billing_cycles.find_one({"id": first_cycle_id}, {"_id": 0}))
+        assert first_cycle["beer_shout_settlement_ids"] == [shout["id"]]
+        assert first_cycle["beer_shout_settlement_snapshot"] == [{
+            "beer_shout_id": shout["id"],
+            "ended_at": first_cycle["beer_shout_settlement_snapshot"][0]["ended_at"],
+            "shouter_employee_id": shouter["id"],
+            "shouter_name": "Sam Shouter",
+            "settlement_amount": 2.5,
+        }]
+        assert set(first_cycle["order_ids"]) == {shouted_order["id"], normal_order.json()["id"]}
+
+        # A stored transfer is immutable and the same settlement cannot be
+        # exported into a later cycle.
+        assert client.get(f"/api/billing/cycles/{first_cycle_id}/transfer").content == frozen.content
+        run(db.billing_cycles.update_one(
+            {"id": first_cycle_id}, {"$set": {"status": "reconciled"}}
+        ))
+        assert client.post("/api/orders", json={
+            "employee_id": recipient["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        }).status_code == 200
+        second_frozen = client.post("/api/billing/cycles/freeze", json={"cycle_name": "Next cycle"})
+        assert second_frozen.status_code == 200, second_frozen.text
+        second_cycle = run(db.billing_cycles.find_one(
+            {"id": second_frozen.headers["x-billing-cycle-id"]}, {"_id": 0}
+        ))
+        assert second_cycle["beer_shout_settlement_ids"] == []
+        second_workbook = load_workbook(io.BytesIO(second_frozen.content), data_only=True)
+        assert second_workbook["Beer Shouts"].cell(4, 1).value is None
+
+
+def test_active_shout_settlement_reconciles_after_freeze_then_exports_next_cycle():
+    reset_database()
+    with TestClient(app) as client:
+        assert client.post("/api/setup", json={"committee_pin": "1234"}).status_code == 200
+        recipient, _, _ = create_employee_and_menu(client)
+        shouter = client.post("/api/employees", json={
+            "service_number": "S-002",
+            "first_name": "Robin",
+            "last_name": "Round",
+            "display_name": "Robin Round",
+        }).json()
+        beer = create_beer_shout_menu_item(client)
+        shout = start_beer_shout(client, shouter["id"])
+        use_beer_shout(client, shout["id"], recipient["id"], beer["id"])
+
+        frozen = client.post("/api/billing/cycles/freeze", json={"cycle_name": "While active"})
+        assert frozen.status_code == 200, frozen.text
+        first_cycle_id = frozen.headers["x-billing-cycle-id"]
+        first_cycle = run(db.billing_cycles.find_one({"id": first_cycle_id}, {"_id": 0}))
+        assert first_cycle["beer_shout_settlement_ids"] == []
+        active_workbook = load_workbook(io.BytesIO(frozen.content), data_only=True)
+        assert active_workbook["Beer Shouts"].cell(4, 1).value is None
+        tick_headers = [cell.value for cell in active_workbook["Tick Transfer"][1]]
+        tick_rows = {
+            row[tick_headers.index("Employee Name")]: row
+            for row in active_workbook["Tick Transfer"].iter_rows(min_row=2, values_only=True)
+        }
+        assert tick_rows[recipient["display_name"]][tick_headers.index("$2.50")] == 0
+
+        ended = client.post(f"/api/beer-shouts/{shout['id']}/end")
+        assert ended.status_code == 200, ended.text
+        assert ended.json()["settlement_amount"] == 2.5
+
+        master_file = make_print_bills([
+            ("Robin Round", 10.0),
+            ("Taylor Tester", 0.0),
+        ])
+        files = {
+            "file": (
+                "Master completed.xlsx",
+                master_file,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        }
+        preview = client.post(f"/api/billing/cycles/{first_cycle_id}/import-preview", files=files)
+        assert preview.status_code == 200, preview.text
+        matched = {row["employee_name"]: row for row in preview.json()["matched_rows"]}
+        assert matched["Robin Round"]["official_total"] == 10.0
+        assert matched["Robin Round"]["post_export_amount"] == 2.5
+        assert matched["Robin Round"]["resulting_balance"] == 12.5
+
+        reconciled = client.post(f"/api/billing/cycles/{first_cycle_id}/reconcile", files=files)
+        assert reconciled.status_code == 200, reconciled.text
+        assert client.get(f"/api/employees/{shouter['id']}").json()["balance"] == 12.5
+
+        # There are no waiting normal orders: the settlement alone must allow
+        # the next freeze, while retaining the full zero-tick employee block.
+        next_frozen = client.post("/api/billing/cycles/freeze", json={"cycle_name": "Shout only"})
+        assert next_frozen.status_code == 200, next_frozen.text
+        next_cycle = run(db.billing_cycles.find_one(
+            {"id": next_frozen.headers["x-billing-cycle-id"]}, {"_id": 0}
+        ))
+        assert next_cycle["order_ids"] == []
+        assert next_cycle["beer_shout_settlement_ids"] == [shout["id"]]
+        next_workbook = load_workbook(io.BytesIO(next_frozen.content), data_only=True)
+        assert next_workbook["Beer Shouts"].cell(4, 2).value == "Robin Round"
+        next_tick_sheet = next_workbook["Tick Transfer"]
+        next_headers = [cell.value for cell in next_tick_sheet[1]]
+        assert [
+            row[next_headers.index("Employee Name")]
+            for row in next_tick_sheet.iter_rows(min_row=2, values_only=True)
+        ] == ["Robin Round", "Taylor Tester"]
+        assert all(
+            value == 0
+            for row in next_tick_sheet.iter_rows(min_row=2, min_col=3, values_only=True)
+            for value in row
+        )
 
 
 def test_reconcile_archives_a_card_removed_from_print_bills():

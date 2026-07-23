@@ -2,6 +2,7 @@ from database import (
     DATABASE_PATH,
     BeerShoutDB,
     BeerShoutUseDB,
+    BillingCycleDB,
     EmployeeDB,
     InventoryHistoryDB,
     MenuItemDB,
@@ -2669,6 +2670,11 @@ def _serialize_cycle(cycle: Dict[str, Any]) -> Dict[str, Any]:
         "status": cycle["status"],
         "total_orders": cycle["total_orders"],
         "total_amount": cycle["total_amount"],
+        "beer_shout_settlement_count": len(cycle.get("beer_shout_settlement_ids", [])),
+        "beer_shout_settlement_amount": float(sum(
+            (_to_money(row.get("settlement_amount", 0)) for row in cycle.get("beer_shout_settlement_snapshot", [])),
+            Decimal("0.00"),
+        )),
         "employee_count": len(cycle.get("employee_snapshot", [])),
         "transfer_filename": cycle["transfer_filename"],
         "final_bills_filename": cycle.get("final_bills_filename"),
@@ -2698,10 +2704,12 @@ def _billing_period_date(value: Optional[str], field_name: str) -> Optional[str]
         ) from exc
 
 
-async def _default_billing_period(open_orders: List[Dict[str, Any]]) -> Tuple[str, str]:
-    """Use the last freeze as the next period's starting point, not a fixed fortnight."""
+def _billing_period_from_records(
+    open_orders: List[Dict[str, Any]],
+    completed_cycles: List[Dict[str, Any]],
+) -> Tuple[str, str]:
+    """Calculate billing labels from records already selected by the caller."""
     today = datetime.now().astimezone().date()
-    completed_cycles = await db.billing_cycles.find({}, {"_id": 0}).to_list(1000)
     if completed_cycles:
         latest_cycle = max(
             completed_cycles,
@@ -2717,7 +2725,17 @@ async def _default_billing_period(open_orders: List[Dict[str, Any]]) -> Tuple[st
     return (today - timedelta(days=13)).isoformat(), today.isoformat()
 
 
-async def _build_tick_transfer_data(orders: List[Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
+async def _default_billing_period(open_orders: List[Dict[str, Any]]) -> Tuple[str, str]:
+    """Use the last freeze as the next period's starting point, not a fixed fortnight."""
+    completed_cycles = await db.billing_cycles.find({}, {"_id": 0}).to_list(1000)
+    return _billing_period_from_records(open_orders, completed_cycles)
+
+
+def _build_tick_transfer_data(
+    orders: List[Dict[str, Any]],
+    employees: List[Dict[str, Any]],
+    shout_order_ids: set[str],
+) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
     """Build a full, alphabetised Joe Cabinet tick block and immutable order audit."""
     employee_billing: Dict[str, Dict[str, Any]] = {}
     order_snapshot: List[Dict[str, Any]] = []
@@ -2740,7 +2758,6 @@ async def _build_tick_transfer_data(orders: List[Dict[str, Any]]) -> Tuple[Dict[
     # Include every active person, even if they have no purchase this cycle.
     # Joe Bill Manager uses an alphabetical, one-row-per-person tick table, so
     # this makes columns $0.50–$4.50 safe to copy and paste as a single block.
-    employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
     employees_by_id = {employee["id"]: employee for employee in employees}
     for employee in employees:
         if employee.get("active", True):
@@ -2758,6 +2775,10 @@ async def _build_tick_transfer_data(orders: List[Dict[str, Any]]) -> Tuple[Dict[
         # intentionally omitted from the paste-ready block.
         billing_row = add_employee_row(employee)
         billing_row["order_total"] += _to_money(order.get("total_amount", 0))
+        # Shout-funded orders keep their recipient and stock history, but their
+        # value is exported only through the Beer Shouts settlement sheet.
+        if order["id"] in shout_order_ids:
+            continue
         for item in order.get("items", []):
             price = _to_money(item.get("price_at_time"))
             quantity = item.get("quantity", 0)
@@ -2825,11 +2846,44 @@ def _create_tick_transfer_workbook(
     cycle_name: str,
     start_date: str,
     end_date: str,
+    beer_shout_settlement_snapshot: List[Dict[str, Any]],
 ) -> bytes:
     """Create a paste-ready tick sheet without modifying the Master workbook."""
     workbook = Workbook()
-    ticks_sheet = workbook.active
-    ticks_sheet.title = "Tick Transfer"
+    beer_shouts_sheet = workbook.active
+    beer_shouts_sheet.title = "Beer Shouts"
+    beer_shouts_sheet.sheet_view.showGridLines = False
+    beer_shouts_sheet["A1"] = (
+        "Committee action required: manually add each Beer Shout charge below "
+        "to the Master workbook before completing Print BILLS."
+    )
+    beer_shouts_sheet["A1"].font = Font(bold=True, color="FFFFFF")
+    beer_shouts_sheet["A1"].fill = PatternFill("solid", fgColor="B45309")
+    beer_shouts_sheet["A1"].alignment = Alignment(wrap_text=True)
+    beer_shouts_sheet.merge_cells("A1:D1")
+    beer_shouts_sheet.row_dimensions[1].height = 34
+    beer_shouts_sheet.append([])
+    shout_headers = ["Date/time ended", "Shouter", "Amount used", "Notes"]
+    beer_shouts_sheet.append(shout_headers)
+    for cell in beer_shouts_sheet[3]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="B45309")
+        cell.alignment = Alignment(horizontal="center")
+    for settlement in beer_shout_settlement_snapshot:
+        beer_shouts_sheet.append([
+            settlement["ended_at"],
+            settlement["shouter_name"],
+            settlement["settlement_amount"],
+            "Beer shout",
+        ])
+    beer_shouts_sheet.freeze_panes = "A4"
+    beer_shouts_sheet.auto_filter.ref = f"A3:D{max(3, len(beer_shout_settlement_snapshot) + 3)}"
+    for column, width in {"A": 28, "B": 28, "C": 16, "D": 18}.items():
+        beer_shouts_sheet.column_dimensions[column].width = width
+    for row in range(4, len(beer_shout_settlement_snapshot) + 4):
+        beer_shouts_sheet.cell(row=row, column=3).number_format = '$#,##0.00'
+
+    ticks_sheet = workbook.create_sheet("Tick Transfer")
     ticks_sheet.freeze_panes = "A2"
     ticks_sheet.sheet_view.showGridLines = False
 
@@ -2899,6 +2953,43 @@ async def _open_order_amounts() -> Dict[str, Decimal]:
     for order in open_orders:
         employee_id = order["employee_id"]
         amounts[employee_id] = amounts.get(employee_id, Decimal("0.00")) + _to_money(order["total_amount"])
+    return amounts
+
+
+async def _exported_beer_shout_settlement_ids() -> set[str]:
+    cycles = await db.billing_cycles.find({}, {"_id": 0}).to_list(10000)
+    return {
+        shout_id
+        for cycle in cycles
+        for shout_id in cycle.get("beer_shout_settlement_ids", [])
+    }
+
+
+async def _unexported_beer_shout_settlements() -> List[Dict[str, Any]]:
+    exported_ids = await _exported_beer_shout_settlement_ids()
+    shouts = await db.beer_shouts.find({"status": "ended"}, {"_id": 0}).to_list(10000)
+    return [
+        shout
+        for shout in shouts
+        if shout["id"] not in exported_ids
+        and shout.get("settlement_finalized_at")
+        and _to_money(shout.get("settlement_amount") or 0) > 0
+    ]
+
+
+async def _open_beer_shout_settlement_amounts(frozen_at: str) -> Dict[str, Decimal]:
+    """Return unexported shout charges finalized after this cycle froze."""
+    amounts: Dict[str, Decimal] = {}
+    frozen_timestamp = _parse_iso_datetime(frozen_at)
+    for shout in await _unexported_beer_shout_settlements():
+        finalized_at = _parse_iso_datetime(shout.get("settlement_finalized_at"))
+        if finalized_at is None or finalized_at <= frozen_timestamp:
+            continue
+        employee_id = shout["shouter_employee_id"]
+        amounts[employee_id] = (
+            amounts.get(employee_id, Decimal("0.00"))
+            + _to_money(shout["settlement_amount"])
+        )
     return amounts
 
 
@@ -2972,6 +3063,7 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
     matched_rows: List[Dict[str, Any]] = []
     seen_names = set()
     open_amounts = await _open_order_amounts()
+    open_shout_amounts = await _open_beer_shout_settlement_amounts(cycle["frozen_at"])
 
     for row in parsed["rows"]:
         normalised = _normalise_name(row["employee_name"])
@@ -2990,7 +3082,10 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
             continue
         employee = matches[0]
         official_total = row["total"]
-        post_export_amount = open_amounts.get(employee["id"], Decimal("0.00"))
+        post_export_amount = (
+            open_amounts.get(employee["id"], Decimal("0.00"))
+            + open_shout_amounts.get(employee["id"], Decimal("0.00"))
+        )
         matched_rows.append({
             "employee_id": employee["id"],
             "employee_name": employee["display_name"],
@@ -3073,6 +3168,7 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
 @api_router.get("/billing/cycles/current")
 async def get_current_billing_cycle():
     open_orders = await db.orders.find({"exported": False}, {"_id": 0}).to_list(10000)
+    open_shout_settlements = await _unexported_beer_shout_settlements()
     pending_cycle = await _frozen_cycle()
     start_date, end_date = await _default_billing_period(open_orders)
     return {
@@ -3080,8 +3176,13 @@ async def get_current_billing_cycle():
         "end_date": end_date,
         "orders_waiting": len(open_orders),
         "total_amount": float(sum((_to_money(order["total_amount"]) for order in open_orders), Decimal("0.00"))),
+        "beer_shout_settlements_waiting": len(open_shout_settlements),
+        "beer_shout_settlement_amount": float(sum(
+            (_to_money(shout["settlement_amount"]) for shout in open_shout_settlements),
+            Decimal("0.00"),
+        )),
         "pending_frozen_cycle": _serialize_cycle(pending_cycle) if pending_cycle else None,
-        "can_freeze": pending_cycle is None and bool(open_orders),
+        "can_freeze": pending_cycle is None and bool(open_orders or open_shout_settlements),
     }
 
 
@@ -3094,86 +3195,179 @@ async def get_billing_cycles():
 
 @api_router.post("/billing/cycles/freeze")
 async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
-    existing_frozen_cycle = await _frozen_cycle()
-    if existing_frozen_cycle:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"{existing_frozen_cycle['cycle_name']} is still awaiting its final Print BILLS import. "
-                "Import it before freezing the next cycle."
-            ),
-        )
+    now = datetime.now(timezone.utc)
+    finalized_shouter_ids: List[str] = []
+    with Session(engine) as session:
+        _begin_immediate(session)
+        existing_frozen_cycles = session.exec(
+            select(BillingCycleDB).where(BillingCycleDB.status == "frozen")
+        ).all()
+        if existing_frozen_cycles:
+            existing_frozen_cycle = max(
+                existing_frozen_cycles,
+                key=lambda cycle: _parse_iso_datetime(cycle.frozen_at),
+            )
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"{existing_frozen_cycle.cycle_name} is still awaiting its final Print BILLS import. "
+                    "Import it before freezing the next cycle."
+                ),
+            )
 
-    orders = await db.orders.find({"exported": False}, {"_id": 0}).to_list(10000)
-    if not orders:
-        raise HTTPException(status_code=404, detail="There are no waiting orders to freeze into a billing cycle.")
+        active_shouts = session.exec(
+            select(BeerShoutDB).where(BeerShoutDB.status == "active")
+        ).all()
+        for shout in active_shouts:
+            expires_at = _parse_timestamp(shout.expires_at)
+            if expires_at is None or expires_at <= now:
+                if _finalize_beer_shout(session, shout, now, "expired"):
+                    finalized_shouter_ids.append(shout.shouter_employee_id)
 
-    employee_billing, order_snapshot = await _build_tick_transfer_data(orders)
-    default_start_date, default_end_date = await _default_billing_period(orders)
-    start_date = _billing_period_date(request.start_date, "billing-period start") or default_start_date
-    end_date = _billing_period_date(request.end_date, "billing-period end") or default_end_date
-    if start_date > end_date:
-        raise HTTPException(
-            status_code=422,
-            detail="The billing-period start date must be on or before the end date.",
-        )
-    if end_date > datetime.now().astimezone().date().isoformat():
-        raise HTTPException(
-            status_code=422,
-            detail="The billing-period end date cannot be in the future.",
-        )
-    cycle_name = (request.cycle_name or "").strip() or f"Billing cycle {start_date} to {end_date}"
-    frozen_at = datetime.now(timezone.utc).isoformat()
-    transfer_filename = _safe_cycle_filename(start_date, end_date)
-    transfer_snapshot = _create_tick_transfer_workbook(
-        employee_billing, order_snapshot, cycle_name, start_date, end_date
-    )
-    cycle_id = str(uuid.uuid4())
-    employee_snapshot = [
-        {
-            "employee_id": row["employee_id"],
-            "employee_name": row["employee_name"],
-            "service_number": row["service_number"],
-            "order_total": float(row["order_total"]),
-            "ticks": {f"${price:.2f}": row["ticks"][price] for price in TICK_PRICES},
+        order_records = session.exec(
+            select(OrderDB).where(OrderDB.exported == False)  # noqa: E712
+        ).all()
+        orders = [order.model_dump() for order in order_records]
+        employee_records = session.exec(select(EmployeeDB)).all()
+        employees = [employee.model_dump() for employee in employee_records]
+        completed_cycle_records = session.exec(select(BillingCycleDB)).all()
+        completed_cycles = [cycle_record.model_dump() for cycle_record in completed_cycle_records]
+        exported_shout_ids = {
+            shout_id
+            for completed_cycle in completed_cycles
+            for shout_id in completed_cycle.get("beer_shout_settlement_ids", [])
         }
-        for row in sorted(employee_billing.values(), key=lambda item: _normalise_name(item["employee_name"]))
-    ]
-    total_amount = sum((row["order_total"] for row in employee_billing.values()), Decimal("0.00"))
-    cycle = {
-        "id": cycle_id,
-        "cycle_name": cycle_name,
-        "start_date": start_date,
-        "end_date": end_date,
-        "frozen_at": frozen_at,
-        "status": "frozen",
-        "total_orders": len(orders),
-        "total_amount": float(total_amount),
-        "employee_snapshot": employee_snapshot,
-        "order_ids": [order["id"] for order in orders],
-        "transfer_snapshot": transfer_snapshot,
-        "transfer_filename": transfer_filename,
-        "final_bills_snapshot": None,
-        "final_bills_filename": None,
-        "final_totals": [],
-        "removed_from_print_bills": [],
-        "reconciled_at": None,
-    }
-    await db.billing_cycles.insert_one(cycle)
-    await db.orders.update_many(
-        {"id": {"$in": cycle["order_ids"]}},
-        {"$set": {"exported": True, "export_date": frozen_at}},
-    )
+        ended_shouts = session.exec(
+            select(BeerShoutDB).where(BeerShoutDB.status == "ended")
+        ).all()
+        settlement_records = sorted(
+            (
+                shout for shout in ended_shouts
+                if shout.id not in exported_shout_ids
+                and shout.settlement_finalized_at
+                and _to_money(shout.settlement_amount or 0) > 0
+            ),
+            key=lambda shout: (_parse_iso_datetime(shout.ended_at), _normalise_name(shout.shouter_name)),
+        )
+
+        if not orders and not settlement_records:
+            # Expiry finalization is still a valid lifecycle write even when it
+            # produced a zero settlement and therefore no billing export.
+            session.commit()
+            no_billable_data = True
+        else:
+            no_billable_data = False
+            order_ids = [order["id"] for order in orders]
+            shout_order_ids: set[str] = set()
+            if order_ids:
+                shout_uses = session.exec(
+                    select(BeerShoutUseDB).where(BeerShoutUseDB.order_id.in_(order_ids))
+                ).all()
+                shout_order_ids = {use.order_id for use in shout_uses}
+
+            employee_billing, order_snapshot = _build_tick_transfer_data(
+                orders, employees, shout_order_ids
+            )
+            default_start_date, default_end_date = _billing_period_from_records(
+                orders, completed_cycles
+            )
+            start_date = _billing_period_date(request.start_date, "billing-period start") or default_start_date
+            end_date = _billing_period_date(request.end_date, "billing-period end") or default_end_date
+            if start_date > end_date:
+                raise HTTPException(
+                    status_code=422,
+                    detail="The billing-period start date must be on or before the end date.",
+                )
+            if end_date > datetime.now().astimezone().date().isoformat():
+                raise HTTPException(
+                    status_code=422,
+                    detail="The billing-period end date cannot be in the future.",
+                )
+            cycle_name = (request.cycle_name or "").strip() or f"Billing cycle {start_date} to {end_date}"
+            frozen_at = now.isoformat()
+            transfer_filename = _safe_cycle_filename(start_date, end_date)
+            beer_shout_settlement_snapshot = [
+                {
+                    "beer_shout_id": shout.id,
+                    "ended_at": shout.ended_at,
+                    "shouter_employee_id": shout.shouter_employee_id,
+                    "shouter_name": shout.shouter_name,
+                    "settlement_amount": float(_to_money(shout.settlement_amount)),
+                }
+                for shout in settlement_records
+            ]
+            transfer_snapshot = _create_tick_transfer_workbook(
+                employee_billing,
+                order_snapshot,
+                cycle_name,
+                start_date,
+                end_date,
+                beer_shout_settlement_snapshot,
+            )
+            cycle_id = str(uuid.uuid4())
+            employee_snapshot = [
+                {
+                    "employee_id": row["employee_id"],
+                    "employee_name": row["employee_name"],
+                    "service_number": row["service_number"],
+                    "order_total": float(row["order_total"]),
+                    "ticks": {f"${price:.2f}": row["ticks"][price] for price in TICK_PRICES},
+                }
+                for row in sorted(employee_billing.values(), key=lambda item: _normalise_name(item["employee_name"]))
+            ]
+            total_amount = sum((row["order_total"] for row in employee_billing.values()), Decimal("0.00"))
+            cycle = {
+                "id": cycle_id,
+                "cycle_name": cycle_name,
+                "start_date": start_date,
+                "end_date": end_date,
+                "frozen_at": frozen_at,
+                "status": "frozen",
+                "total_orders": len(orders),
+                "total_amount": float(total_amount),
+                "employee_snapshot": employee_snapshot,
+                "order_ids": order_ids,
+                "beer_shout_settlement_ids": [shout.id for shout in settlement_records],
+                "beer_shout_settlement_snapshot": beer_shout_settlement_snapshot,
+                "transfer_snapshot": transfer_snapshot,
+                "transfer_filename": transfer_filename,
+                "final_bills_snapshot": None,
+                "final_bills_filename": None,
+                "final_totals": [],
+                "removed_from_print_bills": [],
+                "reconciled_at": None,
+            }
+            session.add(BillingCycleDB(**cycle))
+            for order_record in order_records:
+                order_record.exported = True
+                order_record.export_date = frozen_at
+                session.add(order_record)
+            session.commit()
+
+    for employee_id in set(finalized_shouter_ids):
+        await check_and_update_blacklist(employee_id)
+    if no_billable_data:
+        raise HTTPException(
+            status_code=404,
+            detail="There are no waiting orders or Beer Shout settlements to freeze into a billing cycle.",
+        )
+
     await db.settings.update_one({}, {"$set": {"last_billing_export_date": frozen_at}})
 
+    settlement_total = sum(
+        (_to_money(row["settlement_amount"]) for row in beer_shout_settlement_snapshot),
+        Decimal("0.00"),
+    )
     email_delivery = await _send_committee_email(
         f"JoeRoom tick-transfer export: {cycle_name}",
         "A JoeRoom billing cycle has been frozen and is ready for transfer.\n\n"
         f"Cycle: {cycle_name}\n"
         f"Period: {start_date} to {end_date}\n"
         f"Orders: {len(orders)}\n"
-        f"Value: ${total_amount:.2f}\n\n"
-        "The tick-transfer spreadsheet is attached. JoeRoom also keeps a permanent copy and "
+        f"Order value: ${total_amount:.2f}\n"
+        f"Beer Shout settlements: {len(beer_shout_settlement_snapshot)} (${settlement_total:.2f})\n\n"
+        "The workbook is attached. Manually add the Beer Shouts sheet charges to Master, then "
+        "transfer the normal ticks. JoeRoom also keeps a permanent copy and "
         "downloads one to this device as a backup.",
         (
             transfer_filename,

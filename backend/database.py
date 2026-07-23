@@ -146,6 +146,14 @@ class BillingCycleDB(SQLModel, table=True):
         default_factory=list,
         sa_column=Column(JSON, nullable=False),
     )
+    beer_shout_settlement_ids: List[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    beer_shout_settlement_snapshot: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
     transfer_snapshot: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
     transfer_filename: str
     final_bills_snapshot: Optional[bytes] = Field(
@@ -283,6 +291,23 @@ def create_db_and_tables():
                 text(
                     "ALTER TABLE billing_cycles "
                     "ADD COLUMN removed_from_print_bills JSON NOT NULL DEFAULT '[]'"
+                )
+            )
+        if "beer_shout_settlement_ids" not in billing_cycle_columns:
+            # Older frozen cycles predate Beer Shouts, so their immutable
+            # settlement ID set is explicitly empty.
+            connection.execute(
+                text(
+                    "ALTER TABLE billing_cycles "
+                    "ADD COLUMN beer_shout_settlement_ids JSON NOT NULL DEFAULT '[]'"
+                )
+            )
+        if "beer_shout_settlement_snapshot" not in billing_cycle_columns:
+            # Preserve older cycles without inventing historical shout charges.
+            connection.execute(
+                text(
+                    "ALTER TABLE billing_cycles "
+                    "ADD COLUMN beer_shout_settlement_snapshot JSON NOT NULL DEFAULT '[]'"
                 )
             )
         if "settlement_amount" not in beer_shout_columns:
