@@ -164,6 +164,45 @@ class BillingCycleDB(SQLModel, table=True):
     reconciled_at: Optional[str] = None
 
 
+class BeerShoutDB(SQLModel, table=True):
+    """A time-limited shout plus its single finalized settlement."""
+
+    __tablename__ = "beer_shouts"
+
+    id: str = Field(primary_key=True)
+    shouter_employee_id: str
+    shouter_name: str
+    maximum_amount: float
+    amount_used: float = 0.0
+    started_at: str
+    expires_at: str
+    status: str = "active"
+    ended_at: Optional[str] = None
+    end_reason: Optional[str] = None
+    settlement_amount: Optional[float] = None
+    settlement_finalized_at: Optional[str] = None
+
+
+class BeerShoutUseDB(SQLModel, table=True):
+    """Immutable audit record for drinks paid from a selected shout."""
+
+    __tablename__ = "beer_shout_uses"
+
+    id: str = Field(primary_key=True)
+    beer_shout_id: str
+    order_id: str
+    shouter_employee_id: str
+    shouter_name: str
+    recipient_employee_id: str
+    recipient_name: str
+    menu_item_id: str
+    menu_item_name: str
+    quantity: int
+    unit_price: float
+    total_amount: float
+    used_at: str
+
+
 def create_db_and_tables():
     SQLModel.metadata.create_all(engine)
 
@@ -186,6 +225,9 @@ def create_db_and_tables():
     }
     billing_cycle_columns = {
         column["name"] for column in inspect(engine).get_columns("billing_cycles")
+    }
+    beer_shout_columns = {
+        column["name"] for column in inspect(engine).get_columns("beer_shouts")
     }
     reorder_trigger_added = "reorder_trigger_level" not in menu_columns
     with engine.begin() as connection:
@@ -242,6 +284,16 @@ def create_db_and_tables():
                     "ALTER TABLE billing_cycles "
                     "ADD COLUMN removed_from_print_bills JSON NOT NULL DEFAULT '[]'"
                 )
+            )
+        if "settlement_amount" not in beer_shout_columns:
+            # A pre-settlement development database has no finalized charge.
+            # NULL preserves that state without inventing an amount.
+            connection.execute(
+                text("ALTER TABLE beer_shouts ADD COLUMN settlement_amount FLOAT")
+            )
+        if "settlement_finalized_at" not in beer_shout_columns:
+            connection.execute(
+                text("ALTER TABLE beer_shouts ADD COLUMN settlement_finalized_at VARCHAR")
             )
         blacklist_timer_added = "blacklist_exceeded_since" not in employee_columns
         if blacklist_timer_added:
@@ -415,6 +467,8 @@ class SQLiteDatabase:
         self.inventory_history = SQLiteCollection(InventoryHistoryDB)
         self.export_history = SQLiteCollection(ExportHistoryDB)
         self.billing_cycles = SQLiteCollection(BillingCycleDB)
+        self.beer_shouts = SQLiteCollection(BeerShoutDB)
+        self.beer_shout_uses = SQLiteCollection(BeerShoutUseDB)
 
 
 db = SQLiteDatabase()

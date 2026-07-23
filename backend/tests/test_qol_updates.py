@@ -8,11 +8,14 @@ from pathlib import Path
 import smtplib
 import json
 
+from sqlalchemy import create_engine as create_sqlalchemy_engine, inspect, text
+
 os.environ["JOE_ROOM_DB_PATH"] = str(
     Path(tempfile.gettempdir()) / f"joeroom-qol-{uuid.uuid4()}.db"
 )
 
 from fastapi.testclient import TestClient  # noqa: E402
+import database  # noqa: E402
 from database import create_db_and_tables, db  # noqa: E402
 import server  # noqa: E402
 from server import app  # noqa: E402
@@ -25,7 +28,16 @@ def run(coroutine):
 
 def reset_database():
     create_db_and_tables()
-    for collection in (db.billing_cycles, db.inventory_history, db.orders, db.menu_items, db.employees, db.settings):
+    for collection in (
+        db.beer_shout_uses,
+        db.beer_shouts,
+        db.billing_cycles,
+        db.inventory_history,
+        db.orders,
+        db.menu_items,
+        db.employees,
+        db.settings,
+    ):
         run(collection.delete_many({}))
 
 
@@ -65,6 +77,175 @@ def create_menu_item(client, name="Temporary test item"):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_existing_database_gains_beer_shout_persistence_without_changing_orders(
+    tmp_path, monkeypatch
+):
+    legacy_engine = create_sqlalchemy_engine(
+        f"sqlite:///{tmp_path / 'legacy-joeroom.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    with legacy_engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE orders ("
+                "id VARCHAR PRIMARY KEY, employee_id VARCHAR NOT NULL, "
+                "employee_name VARCHAR NOT NULL, order_date VARCHAR NOT NULL, "
+                "items JSON NOT NULL, total_amount FLOAT NOT NULL, "
+                "exported BOOLEAN NOT NULL, export_date VARCHAR)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO orders "
+                "(id, employee_id, employee_name, order_date, items, total_amount, exported) "
+                "VALUES (:id, :employee_id, :employee_name, :order_date, :items, :total_amount, 0)"
+            ),
+            {
+                "id": "legacy-order",
+                "employee_id": "employee-1",
+                "employee_name": "Employee, Existing",
+                "order_date": "2026-07-22T12:00:00+00:00",
+                "items": '[{"menu_item_id":"item-1","quantity":2}]',
+                "total_amount": 5.0,
+            },
+        )
+        connection.execute(
+            text(
+                "CREATE TABLE beer_shouts ("
+                "id VARCHAR PRIMARY KEY, shouter_employee_id VARCHAR NOT NULL, "
+                "shouter_name VARCHAR NOT NULL, maximum_amount FLOAT NOT NULL, "
+                "amount_used FLOAT NOT NULL, started_at VARCHAR NOT NULL, "
+                "expires_at VARCHAR NOT NULL, status VARCHAR NOT NULL, "
+                "ended_at VARCHAR, end_reason VARCHAR)"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO beer_shouts "
+                "(id, shouter_employee_id, shouter_name, maximum_amount, amount_used, "
+                "started_at, expires_at, status, ended_at, end_reason) "
+                "VALUES ('legacy-shout', 'employee-1', 'Employee, Existing', 25, 0, "
+                "'2026-07-22T10:00:00+00:00', '2026-07-22T11:00:00+00:00', "
+                "'ended', '2026-07-22T11:00:00+00:00', 'expired')"
+            )
+        )
+
+    monkeypatch.setattr(database, "engine", legacy_engine)
+    try:
+        create_db_and_tables()
+
+        table_names = set(inspect(legacy_engine).get_table_names())
+        assert {"beer_shouts", "beer_shout_uses"} <= table_names
+        assert {
+            "id",
+            "shouter_employee_id",
+            "shouter_name",
+            "maximum_amount",
+            "amount_used",
+            "started_at",
+            "expires_at",
+            "status",
+            "ended_at",
+            "end_reason",
+            "settlement_amount",
+            "settlement_finalized_at",
+        } <= {column["name"] for column in inspect(legacy_engine).get_columns("beer_shouts")}
+        assert {
+            "id",
+            "beer_shout_id",
+            "order_id",
+            "shouter_employee_id",
+            "shouter_name",
+            "recipient_employee_id",
+            "recipient_name",
+            "menu_item_id",
+            "menu_item_name",
+            "quantity",
+            "unit_price",
+            "total_amount",
+            "used_at",
+        } <= {column["name"] for column in inspect(legacy_engine).get_columns("beer_shout_uses")}
+
+        with legacy_engine.connect() as connection:
+            preserved_order = connection.execute(
+                text(
+                    "SELECT id, employee_id, employee_name, order_date, items, "
+                    "total_amount, exported, export_date FROM orders WHERE id = 'legacy-order'"
+                )
+            ).mappings().one()
+            legacy_settlement = connection.execute(
+                text(
+                    "SELECT settlement_amount, settlement_finalized_at "
+                    "FROM beer_shouts WHERE id = 'legacy-shout'"
+                )
+            ).mappings().one()
+        assert dict(preserved_order) == {
+            "id": "legacy-order",
+            "employee_id": "employee-1",
+            "employee_name": "Employee, Existing",
+            "order_date": "2026-07-22T12:00:00+00:00",
+            "items": '[{"menu_item_id":"item-1","quantity":2}]',
+            "total_amount": 5.0,
+            "exported": 0,
+            "export_date": None,
+        }
+        assert dict(legacy_settlement) == {
+            "settlement_amount": None,
+            "settlement_finalized_at": None,
+        }
+    finally:
+        legacy_engine.dispose()
+
+
+def test_beer_shout_collections_preserve_final_settlement_and_use_snapshots(
+    tmp_path, monkeypatch
+):
+    persistence_engine = create_sqlalchemy_engine(
+        f"sqlite:///{tmp_path / 'beer-shout-persistence.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    monkeypatch.setattr(database, "engine", persistence_engine)
+    try:
+        create_db_and_tables()
+        shout = {
+            "id": "shout-1",
+            "shouter_employee_id": "employee-shouter",
+            "shouter_name": "Shouter, Sam",
+            "maximum_amount": 40.0,
+            "amount_used": 12.5,
+            "started_at": "2026-07-23T01:00:00+00:00",
+            "expires_at": "2026-07-23T03:00:00+00:00",
+            "status": "ended",
+            "ended_at": "2026-07-23T02:15:00+00:00",
+            "end_reason": "ended_by_shouter",
+            "settlement_amount": 12.5,
+            "settlement_finalized_at": "2026-07-23T02:15:00+00:00",
+        }
+        shout_use = {
+            "id": "shout-use-1",
+            "beer_shout_id": "shout-1",
+            "order_id": "order-1",
+            "shouter_employee_id": "employee-shouter",
+            "shouter_name": "Shouter, Sam",
+            "recipient_employee_id": "employee-recipient",
+            "recipient_name": "Recipient, Riley",
+            "menu_item_id": "beer-1",
+            "menu_item_name": "Test beer",
+            "quantity": 2,
+            "unit_price": 6.25,
+            "total_amount": 12.5,
+            "used_at": "2026-07-23T02:00:00+00:00",
+        }
+
+        run(db.beer_shouts.insert_one(shout))
+        run(db.beer_shout_uses.insert_one(shout_use))
+
+        assert run(db.beer_shouts.find_one({"id": "shout-1"})) == shout
+        assert run(db.beer_shout_uses.find_one({"id": "shout-use-1"})) == shout_use
+    finally:
+        persistence_engine.dispose()
 
 
 def test_storage_stock_must_be_moved_to_shelf_or_fridge_before_sale():
