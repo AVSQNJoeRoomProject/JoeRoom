@@ -2,11 +2,12 @@ import EmployeeCard from "../components/ui/EmployeeCard";
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send } from "lucide-react";
+import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send, Newspaper } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "../contexts/SessionContext";
 import AppHeader from "../components/layout/AppHeader";
 import PageContainer from "../components/layout/PageContainer";
+import SurfaceUpdateNotesDialog from "../components/SurfaceUpdateNotesDialog";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -51,6 +52,7 @@ const EmployeeSelect = () => {
     temporary: true,
   });
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [showUpdateNotes, setShowUpdateNotes] = useState(false);
   const [sendingFeedback, setSendingFeedback] = useState(false);
   const [feedback, setFeedback] = useState({
     category: "suggestion",
@@ -285,6 +287,15 @@ const EmployeeSelect = () => {
 
           <div className="flex flex-col gap-3 sm:flex-row">
             <button
+              data-testid="open-update-notes-btn"
+              type="button"
+              onClick={() => setShowUpdateNotes(true)}
+              className="flex h-14 items-center justify-center gap-3 rounded-2xl border-2 border-blue-200 bg-white px-5 text-base font-bold text-blue-800 shadow-sm transition hover:bg-blue-50 active:scale-95"
+            >
+              <Newspaper className="h-6 w-6" />
+              What&apos;s new
+            </button>
+            <button
               data-testid="open-feedback-btn"
               type="button"
               onClick={() => setShowFeedbackModal(true)}
@@ -404,6 +415,11 @@ const EmployeeSelect = () => {
           </div>
         )}
       </PageContainer>
+
+      <SurfaceUpdateNotesDialog
+        open={showUpdateNotes}
+        onClose={() => setShowUpdateNotes(false)}
+      />
 
       {/* Blacklisted Modal */}
       {blacklistedEmployee && (
