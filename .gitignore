@@ -65,6 +65,7 @@ venv/
 .venv/
 
 # Development tools
+.superpowers/
 chainlit.md
 .chainlit
 .ipynb_checkpoints/
