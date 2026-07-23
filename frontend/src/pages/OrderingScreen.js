@@ -412,9 +412,9 @@ const OrderingScreen = () => {
                     ${currentEmployee.balance.toFixed(2)}
                   </span>
                   {ownActiveShout ? (
-                    <button type="button" onClick={() => setEndShoutConfirmOpen(true)} className="h-9 shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">My shout</button>
+                    <button type="button" onClick={() => setEndShoutConfirmOpen(true)} className="h-9 shrink-0 rounded-lg bg-amber-500 px-2.5 text-xs font-bold text-white shadow-sm hover:bg-amber-600">My shout · ${Number(ownActiveShout.remaining_amount).toFixed(2)}</button>
                   ) : (
-                    <button type="button" data-testid="start-beer-shout-btn" onClick={() => setStartShoutOpen(true)} className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"><Beer className="h-3.5 w-3.5 text-amber-600" />Shout</button>
+                    <button type="button" data-testid="start-beer-shout-btn" onClick={() => setStartShoutOpen(true)} className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-2.5 text-xs font-bold text-white shadow-sm hover:bg-amber-600"><Beer className="h-3.5 w-3.5" />Start Beer Shout</button>
                   )}
                 </div>
               </div>
@@ -492,9 +492,9 @@ const OrderingScreen = () => {
                     </div>
                   </div>
                   {ownActiveShout ? (
-                    <button type="button" onClick={() => setEndShoutConfirmOpen(true)} className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100">My shout</button>
+                    <button type="button" onClick={() => setEndShoutConfirmOpen(true)} className="h-10 rounded-lg bg-amber-500 px-3 text-sm font-bold text-white shadow-sm hover:bg-amber-600">My shout · ${Number(ownActiveShout.remaining_amount).toFixed(2)}</button>
                   ) : (
-                    <button type="button" onClick={() => setStartShoutOpen(true)} className="flex h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100"><Beer className="h-4 w-4 text-amber-600" />Beer Shout</button>
+                    <button type="button" onClick={() => setStartShoutOpen(true)} className="flex h-10 items-center justify-center gap-2 rounded-lg bg-amber-500 px-3 text-sm font-bold text-white shadow-sm hover:bg-amber-600"><Beer className="h-4 w-4" />Start Beer Shout</button>
                   )}
                 </div>
               </div>
