@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
-import { formatBeerShoutExpiry, getBeerShoutCartTotal, getBeerShoutExpiry } from "../features/beerShout/beerShoutUi";
+import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartTotal, getBeerShoutExpiry } from "../features/beerShout/beerShoutUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -186,6 +186,10 @@ const OrderingScreen = () => {
       toast.error("This Beer Shout is for Alcoholic drinks only.");
       return;
     }
+    if (!canAddBeerShoutItem(cart, item, selectedShout)) {
+      toast.error("This Beer Shout does not have enough remaining funds for that drink.");
+      return;
+    }
     const quantityInCart = getCartQuantity(item.id);
     if (item.current_stock <= 0) {
       toast.error(item.storage_stock > 0 ? `${item.name} is in storage and not ready for sale` : `${item.name} is out of stock`);
@@ -251,6 +255,7 @@ const OrderingScreen = () => {
     } finally { setShoutBusy(false); }
   };
   const displayCartTotal = getBeerShoutCartTotal(cartTotal, selectedShout);
+  const canAddItemToSelectedShout = (item) => canAddBeerShoutItem(cart, item, selectedShout);
   const displayedGroups = browseMode === "category" ? CATEGORIES : PRICE_GROUPS;
   return (
     <>
@@ -522,7 +527,7 @@ const OrderingScreen = () => {
                     <button
                       key={item.id}
                       onClick={() => increaseQuantity(item)}
-                      disabled={item.current_stock === 0}
+                      disabled={item.current_stock === 0 || !canAddItemToSelectedShout(item)}
                       className={`min-h-24 w-36 shrink-0 rounded-2xl border border-slate-200 bg-white p-3 text-left shadow-sm transition-[border-color,box-shadow] hover:border-emerald-400 hover:shadow-md active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 sm:w-40 sm:p-4`}
                     >
                       <div className="font-semibold text-slate-900">
@@ -585,7 +590,7 @@ const OrderingScreen = () => {
                     <button
                       data-testid={`menu-item-${item.id}`}
                       onClick={() => increaseQuantity(item)}
-                      disabled={item.current_stock === 0}
+                      disabled={item.current_stock === 0 || !canAddItemToSelectedShout(item)}
                       aria-label={`Add ${item.name} to cart`}
                       className="flex flex-1 flex-col text-left"
                     >
@@ -617,7 +622,8 @@ const OrderingScreen = () => {
                         {getCartQuantity(item.id) === 0 ? (
                           <button
                             onClick={() => increaseQuantity(item)}
-                            className="h-14 w-full rounded-xl bg-emerald-600 font-bold tracking-wide text-white transition-colors hover:bg-emerald-700 active:scale-95"
+                            disabled={!canAddItemToSelectedShout(item)}
+                            className="h-14 w-full rounded-xl bg-emerald-600 font-bold tracking-wide text-white transition-colors hover:bg-emerald-700 active:scale-95 disabled:cursor-not-allowed disabled:bg-slate-300"
                           >
                             + Add
                           </button>
@@ -636,7 +642,8 @@ const OrderingScreen = () => {
 
                             <button
                               onClick={() => increaseQuantity(item)}
-                              className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-all active:scale-95"
+                              disabled={!canAddItemToSelectedShout(item)}
+                              className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-all active:scale-95 disabled:cursor-not-allowed disabled:bg-slate-300"
                             >
                               <Plus className="w-5 h-5" />
                             </button>
@@ -767,7 +774,8 @@ const OrderingScreen = () => {
                       <button
                         data-testid={`increase-qty-${item.id}`}
                         onClick={() => increaseQuantity(item)}
-                        className="w-10 h-10 flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg active:scale-95 transition-all"
+                        disabled={!canAddItemToSelectedShout(item)}
+                        className="w-10 h-10 flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg active:scale-95 transition-all disabled:cursor-not-allowed disabled:bg-slate-300"
                       >
                         <Plus className="w-5 h-5" strokeWidth={2.5} />
                       </button>

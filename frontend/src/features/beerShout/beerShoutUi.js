@@ -26,6 +26,16 @@ export const getBeerShoutCartTotal = (cartTotal, selectedShout) => (
   selectedShout ? 0 : cartTotal
 );
 
+export const canAddBeerShoutItem = (cart, item, selectedShout) => {
+  if (!selectedShout) return true;
+  const currentAmount = cart.reduce(
+    (total, cartItem) => total + Number(cartItem.price) * Number(cartItem.quantity),
+    0,
+  );
+  const nextAmount = Math.round((currentAmount + Number(item.price)) * 100) / 100;
+  return nextAmount <= Number(selectedShout.remaining_amount);
+};
+
 export const getBeerShoutExpiry = (duration, now = new Date()) => {
   const expiry = new Date(now);
   if (duration === "end-of-day") {

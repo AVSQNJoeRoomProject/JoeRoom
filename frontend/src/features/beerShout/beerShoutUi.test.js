@@ -1,4 +1,5 @@
 import {
+  canAddBeerShoutItem,
   getBeerShoutBannerText,
   getBeerShoutCartTotal,
 } from "./beerShoutUi";
@@ -29,5 +30,14 @@ describe("Beer Shout UI helpers", () => {
   it("shows a zero recipient total when a shout has been selected", () => {
     expect(getBeerShoutCartTotal(14.5, { id: "shout-1" })).toBe(0);
     expect(getBeerShoutCartTotal(14.5, null)).toBe(14.5);
+  });
+
+  it("blocks an item when its normal price would exceed the selected shout balance", () => {
+    const selectedShout = { remaining_amount: 2.5 };
+    const corona = { id: "corona", price: 3.5 };
+
+    expect(canAddBeerShoutItem([], corona, selectedShout)).toBe(false);
+    expect(canAddBeerShoutItem([{ id: "corona", price: 2.5, quantity: 1 }], { id: "corona", price: 2.5 }, { remaining_amount: 5 })).toBe(true);
+    expect(canAddBeerShoutItem([{ id: "corona", price: 2.5, quantity: 1 }], { id: "corona", price: 2.5 }, { remaining_amount: 4.99 })).toBe(false);
   });
 });
