@@ -339,10 +339,9 @@ const EmployeeSelect = () => {
           </button>
         )}
 
-        <section className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-1 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 sm:mb-6" aria-labelledby="beer-shout-help-title">
-          <span className="flex items-center gap-2 font-semibold text-slate-700"><Info className="h-4 w-4 text-slate-500" /> <span id="beer-shout-help-title">Beer Shout</span></span>
-          <span><strong className="font-semibold text-slate-700">Shouting?</strong> Start one from your order.</span>
-          <span><strong className="font-semibold text-slate-700">Using one?</strong> Choose it under Alcoholic drinks.</span>
+        <section className="mb-5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 sm:mb-6" aria-labelledby="beer-shout-help-title">
+          <p id="beer-shout-help-title" className="flex items-center gap-2 font-semibold text-slate-700"><Info className="h-4 w-4 text-slate-500" /> Beer Shouts let you share Alcoholic drinks.</p>
+          <p className="mt-1.5 text-slate-500"><strong className="font-semibold text-slate-700">Starting one?</strong> Start one from your order. <span className="mx-1 text-slate-300">·</span> <strong className="font-semibold text-slate-700">Using one?</strong> Choose it under Alcoholic drinks.</p>
         </section>
 
         {/* Search */}
