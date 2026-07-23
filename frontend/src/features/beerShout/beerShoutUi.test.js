@@ -1,0 +1,33 @@
+import {
+  getBeerShoutBannerText,
+  getBeerShoutCartTotal,
+} from "./beerShoutUi";
+
+describe("Beer Shout UI helpers", () => {
+  it("summarises one active shout with its remaining balance and time", () => {
+    expect(
+      getBeerShoutBannerText([
+        {
+          shouter_name: "Jason",
+          remaining_amount: 18.5,
+          expires_at: "2026-07-23T10:42:00.000Z",
+        },
+      ], new Date("2026-07-23T10:00:00.000Z")),
+    ).toBe("Jason's shout is active — $18.50 left · 42 min remaining");
+  });
+
+  it("summarises several active shouts without exposing internal statuses", () => {
+    expect(
+      getBeerShoutBannerText([
+        { remaining_amount: 18.5, expires_at: "2026-07-23T10:42:00.000Z" },
+        { remaining_amount: 22, expires_at: "2026-07-23T10:18:00.000Z" },
+        { remaining_amount: 31.5, expires_at: "2026-07-23T11:20:00.000Z" },
+      ], new Date("2026-07-23T10:00:00.000Z")),
+    ).toBe("3 beer shouts are active — $72.00 available · next one ends in 18 min");
+  });
+
+  it("shows a zero recipient total when a shout has been selected", () => {
+    expect(getBeerShoutCartTotal(14.5, { id: "shout-1" })).toBe(0);
+    expect(getBeerShoutCartTotal(14.5, null)).toBe(14.5);
+  });
+});

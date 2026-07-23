@@ -13,14 +13,18 @@ import {
   Search,
   Sparkles,
   ChevronRight,
+  Beer,
+  Gift,
 } from "lucide-react";
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
+import { formatBeerShoutExpiry, getBeerShoutCartTotal, getBeerShoutExpiry } from "../features/beerShout/beerShoutUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
 
 const ALL_ITEMS_KEY = "__all__";
+const ALCOHOLIC_DRINKS_CATEGORY = "Drinks (Alcoholic)";
 
 const CATEGORIES = [
   "Chocolate",
@@ -64,6 +68,17 @@ const OrderingScreen = () => {
   const [loading, setLoading] = useState(true);
   const [isBrowseOpen, setIsBrowseOpen] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [activeShouts, setActiveShouts] = useState([]);
+  const [selectedShout, setSelectedShout] = useState(null);
+  const [alcoholChoiceOpen, setAlcoholChoiceOpen] = useState(false);
+  const [shoutChooserOpen, setShoutChooserOpen] = useState(false);
+  const [startShoutOpen, setStartShoutOpen] = useState(false);
+  const [startShoutConfirmOpen, setStartShoutConfirmOpen] = useState(false);
+  const [endShoutConfirmOpen, setEndShoutConfirmOpen] = useState(false);
+  const [shoutAmount, setShoutAmount] = useState(20);
+  const [shoutDuration, setShoutDuration] = useState("1");
+  const [shoutBusy, setShoutBusy] = useState(false);
+  const [shoutCheckoutId, setShoutCheckoutId] = useState(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -73,7 +88,7 @@ const OrderingScreen = () => {
     }
 
     const loadData = async () => {
-      await Promise.all([loadMenuItems(), loadQuickPicks()]);
+      await Promise.all([loadMenuItems(), loadQuickPicks(), loadActiveShouts()]);
     };
 
     loadData();
@@ -88,6 +103,14 @@ const OrderingScreen = () => {
       toast.error("Failed to load menu items");
     } finally {
       setLoading(false);
+    }
+  };
+  const loadActiveShouts = async () => {
+    try {
+      const response = await axios.get(`${API}/beer-shouts/active`);
+      setActiveShouts(response.data);
+    } catch (error) {
+      console.error("Failed to load active beer shouts", error);
     }
   };
   const [quickPickItems, setQuickPickItems] = useState([]);
@@ -133,7 +156,17 @@ const OrderingScreen = () => {
         })),
       };
 
-      await axios.post(`${API}/orders`, orderData);
+      if (selectedShout) {
+        if (cart.some((item) => item.category !== ALCOHOLIC_DRINKS_CATEGORY)) {
+          toast.error("A Beer Shout can only be used for Alcoholic drinks. Remove other items or buy normally.");
+          return;
+        }
+        const checkoutId = shoutCheckoutId || crypto.randomUUID();
+        setShoutCheckoutId(checkoutId);
+        await axios.post(`${API}/beer-shouts/${selectedShout.id}/checkout`, { ...orderData, checkout_id: checkoutId });
+      } else {
+        await axios.post(`${API}/orders`, orderData);
+      }
       navigate("/order-confirmation");
     } catch (error) {
       console.error("Failed to submit order:", error);
@@ -149,6 +182,10 @@ const OrderingScreen = () => {
   };
 
   const increaseQuantity = (item) => {
+    if (selectedShout && item.category !== ALCOHOLIC_DRINKS_CATEGORY) {
+      toast.error("This Beer Shout is for Alcoholic drinks only.");
+      return;
+    }
     const quantityInCart = getCartQuantity(item.id);
     if (item.current_stock <= 0) {
       toast.error(item.storage_stock > 0 ? `${item.name} is in storage and not ready for sale` : `${item.name} is out of stock`);
@@ -175,6 +212,45 @@ const OrderingScreen = () => {
     setSearchQuery(value);
     if (value) setSelectedCategory(ALL_ITEMS_KEY);
   };
+  const handleCategorySelect = (category) => {
+    setSelectedCategory(category);
+    setSearchQuery("");
+    setIsBrowseOpen(false);
+    if (browseMode === "category" && category === ALCOHOLIC_DRINKS_CATEGORY && !selectedShout) {
+      setAlcoholChoiceOpen(true);
+    }
+  };
+  const ownActiveShout = activeShouts.find((shout) => shout.shouter_employee_id === currentEmployee?.id);
+  const submitStartShout = async () => {
+    setShoutBusy(true);
+    try {
+      const response = await axios.post(`${API}/beer-shouts`, {
+        shouter_employee_id: currentEmployee.id,
+        maximum_amount: Number(shoutAmount),
+        expires_at: getBeerShoutExpiry(shoutDuration),
+      });
+      setActiveShouts((current) => [...current, response.data]);
+      setStartShoutConfirmOpen(false);
+      setStartShoutOpen(false);
+      toast.success("Your Beer Shout is active.");
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Could not start your Beer Shout");
+    } finally { setShoutBusy(false); }
+  };
+  const endOwnShout = async () => {
+    if (!ownActiveShout) return;
+    setShoutBusy(true);
+    try {
+      await axios.post(`${API}/beer-shouts/${ownActiveShout.id}/end`);
+      setActiveShouts((current) => current.filter((shout) => shout.id !== ownActiveShout.id));
+      if (selectedShout?.id === ownActiveShout.id) setSelectedShout(null);
+      setEndShoutConfirmOpen(false);
+      toast.success("Your Beer Shout has ended.");
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Could not end your Beer Shout");
+    } finally { setShoutBusy(false); }
+  };
+  const displayCartTotal = getBeerShoutCartTotal(cartTotal, selectedShout);
   const displayedGroups = browseMode === "category" ? CATEGORIES : PRICE_GROUPS;
   return (
     <>
@@ -288,11 +364,7 @@ const OrderingScreen = () => {
               <button
                 key={category}
                 data-testid={`category-btn-${category.toLowerCase().replace(/[^a-z0-9]/g, "-")}`}
-                onClick={() => {
-                  setSelectedCategory(category);
-                  setSearchQuery("");
-                  setIsBrowseOpen(false);
-                }}
+                onClick={() => handleCategorySelect(category)}
                 className={`w-full min-h-[56px] px-5 py-3 rounded-xl font-medium text-lg border-2 transition-all active:scale-95 text-left leading-tight ${
                   selectedCategory === category
                     ? "border-emerald-500 bg-emerald-50 text-emerald-900"
@@ -410,6 +482,19 @@ const OrderingScreen = () => {
                   </div>
                 </div>
               </div>
+
+              <section className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:p-5">
+                {ownActiveShout ? (
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div><p className="font-bold text-amber-950">Your Beer Shout is active</p><p className="mt-1 text-sm text-amber-900">${Number(ownActiveShout.remaining_amount).toFixed(2)} left · ends {formatBeerShoutExpiry(ownActiveShout.expires_at)}</p></div>
+                    <button type="button" onClick={() => setEndShoutConfirmOpen(true)} className="h-12 rounded-xl border border-amber-400 bg-white px-4 font-bold text-amber-900 hover:bg-amber-100">End my shout</button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-bold text-slate-900">Starting a Beer Shout?</p><p className="mt-1 text-sm text-slate-600">Set an amount and time for shared Alcoholic drinks.</p></div><button type="button" data-testid="start-beer-shout-btn" onClick={() => setStartShoutOpen(true)} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-amber-600 px-4 font-bold text-white hover:bg-amber-700"><Beer className="h-5 w-5" />Start Beer Shout</button></div>
+                )}
+              </section>
+
+              {selectedShout && <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-indigo-950"><span className="flex items-center gap-2 font-semibold"><Gift className="h-5 w-5" />Using {selectedShout.shouter_name}&apos;s shout — this order is $0 for you.</span><button type="button" onClick={() => { setSelectedShout(null); setShoutCheckoutId(null); }} className="text-sm font-bold underline">Buy normally</button></div>}
 
               {quickPickItems.length > 0 && selectedCategory === ALL_ITEMS_KEY && !searchQuery && (
               <div className="mb-6">
@@ -584,7 +669,7 @@ const OrderingScreen = () => {
               <span className="flex shrink-0 items-center gap-2 text-right">
                 <span>
                   <span className="block text-xs font-medium text-emerald-100">Total</span>
-                  <span className="block text-xl font-extrabold">${cartTotal.toFixed(2)}</span>
+                  <span className="block text-xl font-extrabold">${displayCartTotal.toFixed(2)}</span>
                 </span>
                 <ChevronRight className="h-6 w-6" />
               </span>
@@ -655,7 +740,7 @@ const OrderingScreen = () => {
                           {item.name}
                         </div>
                         <div className="text-emerald-600 font-bold">
-                          ${item.price.toFixed(2)}
+                          {selectedShout ? "$0.00 with Beer Shout" : `$${item.price.toFixed(2)}`}
                         </div>
                       </div>
                       <button
@@ -706,7 +791,7 @@ const OrderingScreen = () => {
               <div className="flex items-center justify-between text-xl font-bold text-slate-900 mb-4">
                 <span>Total:</span>
                 <span className="text-3xl text-emerald-600">
-                  ${cartTotal.toFixed(2)}
+                  ${displayCartTotal.toFixed(2)}
                 </span>
               </div>
               <button
@@ -721,8 +806,46 @@ const OrderingScreen = () => {
           </div>
         </div>
       </div>
+
+      {alcoholChoiceOpen && (
+        <BeerShoutModal title="Alcoholic drinks" onClose={() => { setAlcoholChoiceOpen(false); setSelectedCategory(ALL_ITEMS_KEY); }}>
+          <p className="text-slate-600">Would you like to use an active Beer Shout, or buy your drinks normally?</p>
+          <div className="mt-5 grid gap-3 sm:grid-cols-2">
+            <button type="button" data-testid="use-beer-shout-choice" onClick={() => { setAlcoholChoiceOpen(false); setShoutChooserOpen(true); }} className="min-h-28 rounded-2xl bg-amber-600 p-4 text-left font-bold text-white hover:bg-amber-700"><Gift className="mb-2 h-6 w-6" />Use a shout<span className="mt-1 block text-sm font-medium text-amber-100">Choose an active shout for a free drink.</span></button>
+            <button type="button" data-testid="buy-normally-choice" onClick={() => setAlcoholChoiceOpen(false)} className="min-h-28 rounded-2xl border-2 border-slate-300 bg-white p-4 text-left font-bold text-slate-900 hover:bg-slate-50"><ShoppingCart className="mb-2 h-6 w-6 text-slate-600" />Buy normally<span className="mt-1 block text-sm font-medium text-slate-500">Add the drinks to your own balance.</span></button>
+          </div>
+        </BeerShoutModal>
+      )}
+
+      {shoutChooserOpen && (
+        <BeerShoutModal title="Choose a Beer Shout" onClose={() => setShoutChooserOpen(false)}>
+          {activeShouts.length === 0 ? <p className="text-slate-600">There are no active Beer Shouts right now. You can still buy normally.</p> : <div className="space-y-3">{activeShouts.map((shout) => <button key={shout.id} type="button" onClick={() => { if (cart.some((item) => item.category !== ALCOHOLIC_DRINKS_CATEGORY)) { toast.error("Remove non-alcoholic items before using a Beer Shout."); return; } setSelectedShout(shout); setShoutCheckoutId(null); setShoutChooserOpen(false); }} className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left hover:border-amber-400 hover:bg-amber-50"><span className="block text-lg font-bold text-slate-900">{shout.shouter_name}</span><span className="mt-1 block text-slate-600">${Number(shout.remaining_amount).toFixed(2)} left · ends {formatBeerShoutExpiry(shout.expires_at)}</span></button>)}</div>}
+          <button type="button" onClick={() => { setShoutChooserOpen(false); setAlcoholChoiceOpen(false); }} className="mt-5 h-12 w-full rounded-xl border border-slate-300 font-bold text-slate-700">Buy normally</button>
+        </BeerShoutModal>
+      )}
+
+      {startShoutOpen && (
+        <BeerShoutModal title="Start Beer Shout" onClose={() => setStartShoutOpen(false)}>
+          <label className="block font-semibold text-slate-700">Maximum amount<input data-testid="beer-shout-amount" type="number" min="0.01" step="0.50" value={shoutAmount} onChange={(event) => setShoutAmount(event.target.value)} className="mt-2 h-14 w-full rounded-xl border-2 border-slate-300 px-4 text-xl font-bold outline-none focus:border-amber-500" /></label>
+          <p className="mt-5 font-semibold text-slate-700">How long should it run?</p><div className="mt-2 grid grid-cols-3 gap-2">{[["1", "1 hour"], ["2", "2 hours"], ["end-of-day", "End today"]].map(([value, label]) => <button key={value} type="button" onClick={() => setShoutDuration(value)} className={`h-14 rounded-xl font-bold ${shoutDuration === value ? "bg-amber-600 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{label}</button>)}</div>
+          <button type="button" disabled={!Number(shoutAmount) || Number(shoutAmount) <= 0} onClick={() => setStartShoutConfirmOpen(true)} className="mt-6 h-14 w-full rounded-2xl bg-amber-600 font-bold text-white disabled:opacity-50">Review Beer Shout</button>
+        </BeerShoutModal>
+      )}
+
+      {startShoutConfirmOpen && <BeerShoutModal title="Start this Beer Shout?" onClose={() => setStartShoutConfirmOpen(false)}><p className="text-slate-600">You are opening a shared tab for up to <strong>${Number(shoutAmount).toFixed(2)}</strong>. You are charged only for drinks actually used. It ends {formatBeerShoutExpiry(getBeerShoutExpiry(shoutDuration))}.</p><button type="button" disabled={shoutBusy} onClick={submitStartShout} className="mt-6 h-14 w-full rounded-2xl bg-amber-600 font-bold text-white disabled:opacity-50">{shoutBusy ? "Starting..." : "Yes, start Beer Shout"}</button></BeerShoutModal>}
+
+      {endShoutConfirmOpen && <BeerShoutModal title="End your Beer Shout?" onClose={() => setEndShoutConfirmOpen(false)}><p className="text-slate-600">No more drinks can be added. You will only be charged for drinks already used.</p><button type="button" disabled={shoutBusy} onClick={endOwnShout} className="mt-6 h-14 w-full rounded-2xl bg-slate-800 font-bold text-white disabled:opacity-50">{shoutBusy ? "Ending..." : "Yes, end my shout"}</button></BeerShoutModal>}
     </>
   );
 };
+
+const BeerShoutModal = ({ title, children, onClose }) => (
+  <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/55 p-4">
+    <div role="dialog" aria-modal="true" aria-label={title} className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-7">
+      <div className="flex items-start justify-between gap-4"><h2 className="text-2xl font-bold text-slate-900">{title}</h2><button type="button" onClick={onClose} aria-label={`Close ${title}`} className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"><X /></button></div>
+      <div className="mt-4">{children}</div>
+    </div>
+  </div>
+);
 
 export default OrderingScreen;

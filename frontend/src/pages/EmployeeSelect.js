@@ -2,12 +2,13 @@ import EmployeeCard from "../components/ui/EmployeeCard";
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send, Newspaper } from "lucide-react";
+import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send, Newspaper, Beer, Info } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "../contexts/SessionContext";
 import AppHeader from "../components/layout/AppHeader";
 import PageContainer from "../components/layout/PageContainer";
 import SurfaceUpdateNotesDialog from "../components/SurfaceUpdateNotesDialog";
+import { getBeerShoutBannerText, formatBeerShoutExpiry } from "../features/beerShout/beerShoutUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -34,6 +35,8 @@ const EmployeeSelect = () => {
 
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [activeShouts, setActiveShouts] = useState([]);
+  const [showBeerShoutDetails, setShowBeerShoutDetails] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [recentEmployeeIds, setRecentEmployeeIds] = useState(loadRecentEmployeeIds);
@@ -62,7 +65,17 @@ const EmployeeSelect = () => {
 
   useEffect(() => {
     loadEmployees();
+    loadActiveShouts();
   }, []);
+
+  const loadActiveShouts = async () => {
+    try {
+      const response = await axios.get(`${API}/beer-shouts/active`);
+      setActiveShouts(response.data);
+    } catch (error) {
+      console.error("Failed to load active beer shouts", error);
+    }
+  };
 
   const loadEmployees = async () => {
     try {
@@ -313,6 +326,30 @@ const EmployeeSelect = () => {
           </div>
         </div>
 
+        {activeShouts.length > 0 && (
+          <button
+            type="button"
+            data-testid="active-beer-shouts-banner"
+            onClick={() => setShowBeerShoutDetails(true)}
+            className="mb-5 flex w-full items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-amber-950 shadow-sm transition hover:border-amber-300 hover:bg-amber-100"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-200 text-amber-800"><Beer className="h-5 w-5" /></span>
+            <span className="min-w-0 flex-1 text-base font-bold sm:text-lg">{getBeerShoutBannerText(activeShouts)}</span>
+            <span className="shrink-0 text-sm font-semibold text-amber-800">Details</span>
+          </button>
+        )}
+
+        <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:mb-7 sm:p-5" aria-labelledby="beer-shout-help-title">
+          <div className="flex items-center gap-2">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-700"><Info className="h-5 w-5" /></span>
+            <h2 id="beer-shout-help-title" className="text-lg font-bold text-slate-900">Beer Shout</h2>
+          </div>
+          <div className="mt-3 grid gap-3 text-sm leading-5 text-slate-600 sm:grid-cols-2 sm:text-base">
+            <p><strong className="text-slate-900">Want to shout?</strong><br />Choose your card, open ordering, then tap Start Beer Shout to set an amount and duration.</p>
+            <p><strong className="text-slate-900">Want a free drink?</strong><br />Choose your card, open Alcoholic drinks, tap Use a shout, choose a shout, then select your drink.</p>
+          </div>
+        </section>
+
         {/* Search */}
 
         <div className="sticky top-0 z-30 mb-6 rounded-3xl bg-slate-100 p-3 pb-3 sm:mb-7 sm:p-4 sm:pb-4">
@@ -416,6 +453,21 @@ const EmployeeSelect = () => {
         open={showUpdateNotes}
         onClose={() => setShowUpdateNotes(false)}
       />
+
+      {showBeerShoutDetails && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div role="dialog" aria-modal="true" aria-label="Active beer shouts" className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div><h2 className="text-2xl font-bold text-slate-900">Active beer shouts</h2><p className="mt-1 text-slate-600">Choose your card and Alcoholic drinks to use one.</p></div>
+              <button type="button" onClick={() => setShowBeerShoutDetails(false)} aria-label="Close active beer shouts" className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"><X /></button>
+            </div>
+            <div className="mt-5 space-y-3">
+              {activeShouts.map((shout) => <div key={shout.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><div className="font-bold text-slate-900">{shout.shouter_name}</div><div className="mt-1 text-slate-600">${Number(shout.remaining_amount).toFixed(2)} left · ends {formatBeerShoutExpiry(shout.expires_at)}</div></div>)}
+            </div>
+            <button type="button" onClick={() => setShowBeerShoutDetails(false)} className="mt-6 h-13 w-full rounded-2xl bg-slate-800 font-bold text-white hover:bg-slate-900">Close</button>
+          </div>
+        </div>
+      )}
 
       {/* Blacklisted Modal */}
       {blacklistedEmployee && (
