@@ -14,6 +14,76 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Joe Room Update — Unreleased
+
+This structured block is the staff-facing summary bundled by `npm run dev` and
+`npm run dist`. Add user-visible features, UI/UX improvements, and meaningful
+behaviour changes as development completes. Do not add internal testing,
+debugging, refactoring, or invisible fixes. Include a bug fix when it was
+reported by a user and changes what staff experience. Each `minor` entry has
+`text`, `type` (`improvement` or `bug`), and `origin` (`user` or `internal`).
+Internal bug fixes are automatically excluded; improvements and user-reported
+bug fixes are included.
+
+<!-- JOE_ROOM_UPDATE_START
+{
+  "archive": [
+    {
+      "version": "Earlier updates",
+      "releasedOn": "2026-07-22",
+      "major": [
+        {
+          "title": "A clearer cart while ordering",
+          "bullets": [
+            "Your cart remains easy to find while you choose food and drinks.",
+            "The cart shows the number of items and current total."
+          ]
+        },
+        {
+          "title": "Safer card and menu clean-up for the committee",
+          "bullets": [
+            "The committee can remove unused archived test or duplicate cards and menu items.",
+            "Records that are needed for orders or billing stay protected."
+          ]
+        },
+        {
+          "title": "More flexible billing dates",
+          "bullets": [
+            "The committee can label a billing cycle with its real start and end dates.",
+            "Purchases remain protected while a billing cycle is prepared."
+          ]
+        },
+        {
+          "title": "Easier ordering on the Surface Go",
+          "bullets": [
+            "The ordering screen is arranged to be easier to use on the Surface Go.",
+            "Food and drink categories are easier to reach while keeping your order visible."
+          ]
+        }
+      ],
+      "minor": []
+    }
+  ],
+  "current": {
+    "major": [
+      {
+        "title": "Beer Shout",
+        "bullets": [
+          "Start a shared, time-limited shout for alcoholic drinks.",
+          "Ordinary items can still be paid for normally in the same order."
+        ]
+      }
+    ],
+    "minor": [
+      { "text": "The Beer Shout action is easier to find while choosing a card or ordering.", "type": "improvement", "origin": "internal" },
+      { "text": "Clearer prompts help avoid accidental large orders.", "type": "improvement", "origin": "internal" },
+      { "text": "Recently used cards also stay in the employee directory, so they are easier to find.", "type": "improvement", "origin": "internal" },
+      { "text": "The employee-selection screen has been refined for clearer touch use on the Surface.", "type": "improvement", "origin": "internal" }
+    ]
+  }
+}
+JOE_ROOM_UPDATE_END -->
+
 # 1. Project Overview
 
 ## Purpose of JoeRoom

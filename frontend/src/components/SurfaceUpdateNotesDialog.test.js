@@ -19,18 +19,18 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-test("shows the update title and dated staff note only when open", () => {
+test("shows current major and minor Joe Room Update notes only when open", () => {
   const onClose = jest.fn();
   const { container: openContainer, root: openRoot } = renderDialog({ open: true, onClose });
 
   expect(openContainer.querySelector('[role="dialog"]')).toBeTruthy();
-  expect(openContainer.textContent).toContain("What's new");
-  expect(openContainer.textContent).toContain("22 July 2026");
-  expect(openContainer.textContent.match(/22 July 2026/g)).toHaveLength(1);
-  expect(openContainer.textContent).toContain("A clearer cart while ordering");
-  expect(openContainer.textContent).toContain("Safer card and menu clean-up for the committee");
-  expect(openContainer.textContent).toContain("More flexible billing dates");
-  expect(openContainer.textContent).toContain("Easier ordering on the Surface Go");
+  expect(openContainer.textContent).toContain("Joe Room Update");
+  expect(openContainer.textContent).toContain("1.0.1-beta.3");
+  expect(openContainer.textContent).toContain("Beer Shout");
+  expect(openContainer.textContent).toContain("Other improvements");
+  expect(openContainer.textContent).toContain("Clearer prompts help avoid accidental large orders.");
+  expect(openContainer.querySelector('[data-testid="joe-room-update-minor-notes"]')).toBeTruthy();
+  expect(openContainer.textContent).not.toContain("What's new");
 
   act(() => openRoot.unmount());
 

@@ -303,7 +303,7 @@ const EmployeeSelect = () => {
               className="flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-base font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-95"
             >
               <Newspaper className="h-6 w-6" />
-              What&apos;s new
+              Joe Room Update
             </button>
             <button
               data-testid="open-feedback-btn"

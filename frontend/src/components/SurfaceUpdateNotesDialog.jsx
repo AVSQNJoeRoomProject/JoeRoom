@@ -1,18 +1,11 @@
 import { X } from "lucide-react";
-import { SURFACE_UPDATE_NOTES } from "../data/surfaceUpdateNotes";
+import { JOE_ROOM_UPDATES } from "../data/joeRoomUpdates";
 
 const formatReleaseDate = (releasedOn) => new Intl.DateTimeFormat("en-NZ", {
   day: "numeric",
   month: "long",
   year: "numeric",
 }).format(new Date(`${releasedOn}T12:00:00`));
-
-const groupedNotes = SURFACE_UPDATE_NOTES.reduce((groups, note) => {
-  const group = groups.find((entry) => entry.releasedOn === note.releasedOn);
-  if (group) group.notes.push(note);
-  else groups.push({ releasedOn: note.releasedOn, notes: [note] });
-  return groups;
-}, []);
 
 const SurfaceUpdateNotesDialog = ({ open, onClose }) => {
   if (!open) return null;
@@ -29,7 +22,7 @@ const SurfaceUpdateNotesDialog = ({ open, onClose }) => {
           <div>
             <p className="text-sm font-bold uppercase tracking-wide text-blue-700">JoeRoom</p>
             <h2 id="surface-update-notes-title" className="mt-1 text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>
-              What&apos;s new
+              Joe Room Update
             </h2>
           </div>
           <button
@@ -43,10 +36,12 @@ const SurfaceUpdateNotesDialog = ({ open, onClose }) => {
         </div>
 
         <div className="space-y-5">
-          {groupedNotes.map((group) => (
-            <article key={group.releasedOn} className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
-              <p className="text-sm font-bold text-blue-700">{formatReleaseDate(group.releasedOn)}</p>
-              {group.notes.map((note, index) => (
+          {JOE_ROOM_UPDATES.map((release) => (
+            <article key={`${release.version}-${release.releasedOn}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+              <p className="text-sm font-bold text-blue-700">
+                {formatReleaseDate(release.releasedOn)} <span className="text-slate-500">· {release.version}</span>
+              </p>
+              {release.major.map((note, index) => (
                 <div key={note.title} className={index === 0 ? "" : "mt-5 border-t border-slate-200 pt-5"}>
                   <h3 className="mt-2 text-xl font-bold text-slate-900">{note.title}</h3>
                   <ul className="mt-3 list-disc space-y-2 pl-5 text-base leading-6 text-slate-700">
@@ -54,6 +49,14 @@ const SurfaceUpdateNotesDialog = ({ open, onClose }) => {
                   </ul>
                 </div>
               ))}
+              {release.minor.length > 0 && (
+                <section className="mt-5 border-t border-slate-200 pt-5">
+                  <h3 className="text-sm font-bold uppercase tracking-wide text-slate-600">Other improvements</h3>
+                  <ul data-testid="joe-room-update-minor-notes" className="mt-3 space-y-2 text-base leading-6 text-slate-700">
+                    {release.minor.map((note) => <li key={note}>{note}</li>)}
+                  </ul>
+                </section>
+              )}
             </article>
           ))}
         </div>

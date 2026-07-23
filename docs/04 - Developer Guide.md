@@ -47,6 +47,23 @@ This starts the React development server, Electron desktop window, and local Fas
 
 Stop development mode with `Ctrl+C` in the terminal that started it.
 
+## Joe Room Update notes
+
+During development, record each staff-visible feature, UI/UX improvement, or
+meaningful behaviour change in the `Joe Room Update — Unreleased` block near
+the top of `DEVELOPMENT_HISTORY.md`. Use the `major` list for a notable new
+workflow and the `minor` list for short visible improvements. Do not include
+internal debugging, test work, refactoring, or invisible fixes. Include a bug
+fix only when it was reported by a user and changes what staff experience.
+For each minor entry, record its `type` as `improvement` or `bug` and its
+`origin` as `user` or `internal`; internal bug fixes are excluded from the
+staff update automatically.
+
+`npm run dev` and `npm run dist` prepare the update screen from that block.
+Before a release, check that the root `package.json` version and the update
+wording are suitable for staff. The app keeps the current update and up to two
+earlier updates.
+
 ## Tests and quick checks
 
 Run focused backend tests from the `backend` folder:
