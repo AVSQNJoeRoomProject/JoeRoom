@@ -45,6 +45,19 @@ who paid for it.
 - The exact existing alcoholic-drinks category name must be identified from
   current menu data before implementation; no category name is guessed.
 
+## Billing export
+
+- Keep the existing Tick Transfer worksheet layout unchanged; shout use must
+  not be converted into the recipient's normal price ticks.
+- Put a `Beer Shouts` worksheet first in the generated workbook, before `Tick
+  Transfer` and `Cycle Snapshot`, so the committee sees it immediately.
+- The worksheet heading explains that its charges must be added to the Master
+  workbook.
+- Its rows contain only `Date/time ended`, `Shouter`, `Amount used`, and
+  `Notes`; Notes is `Beer shout`.
+- The reason a shout ended is retained internally for audit/history but is not
+  included in the committee export.
+
 ## Employee-selection information
 
 - When shouts are active, show a subtle notification with either one shouter's
