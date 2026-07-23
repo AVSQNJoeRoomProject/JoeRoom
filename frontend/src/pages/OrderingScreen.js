@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
-import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartTotal, getBeerShoutExpiry, getUnusuallyLargeCartItems } from "../features/beerShout/beerShoutUi";
+import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartTotal, getBeerShoutExpiry, getUnusuallyLargeCartItems, requiresLargeOrderConfirmation } from "../features/beerShout/beerShoutUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -147,7 +147,7 @@ const OrderingScreen = () => {
       toast.error("Your cart is empty");
       return;
     }
-    if (!confirmedLargeOrder && getUnusuallyLargeCartItems(cart).length > 0) {
+    if (requiresLargeOrderConfirmation(cart, confirmedLargeOrder)) {
       setShowLargeOrderConfirm(true);
       return;
     }

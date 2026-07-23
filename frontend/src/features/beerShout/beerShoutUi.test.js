@@ -1,6 +1,7 @@
 import {
   canAddBeerShoutItem,
   getUnusuallyLargeCartItems,
+  requiresLargeOrderConfirmation,
   getBeerShoutBannerText,
   getBeerShoutCartTotal,
 } from "./beerShoutUi";
@@ -51,5 +52,12 @@ describe("Beer Shout UI helpers", () => {
       { id: "soda", name: "Soda", quantity: 10 },
       { id: "coke", name: "Coke", quantity: 2 },
     ]);
+  });
+
+  it("requires explicit true confirmation so a click event cannot bypass the warning", () => {
+    const cart = [{ id: "soda", name: "Soda", quantity: 2 }];
+
+    expect(requiresLargeOrderConfirmation(cart, { type: "click" })).toBe(true);
+    expect(requiresLargeOrderConfirmation(cart, true)).toBe(false);
   });
 });
