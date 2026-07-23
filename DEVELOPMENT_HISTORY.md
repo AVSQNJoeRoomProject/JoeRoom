@@ -68,6 +68,27 @@ This guardrail setup did not change staff-facing application behaviour,
 billing logic, database schema, production data, Electron packaging, or the
 installer.
 
+## Surface update notes (23 July 2026 source change)
+
+**What was built:** Employee Selection now has an optional `What's new` button
+that opens a touch-friendly, read-only display of four dated staff-facing
+entries. The entries are bundled frontend data and their dates are formatted
+for New Zealand.
+
+**Why:** Surface users can check meaningful recent changes without an automatic
+pop-up interrupting repeated daily ordering.
+
+**Safety decision:** The dialog is offline and static only. It does not call
+the backend or use the database, login, settings, employee or card selection,
+orders, balances, billing, inventory, or backups. This source change is not an
+installer release; add the next staff-facing note for this button only when a
+tested installer is actually placed on the Surface.
+
+**Verification:** Focused static-data and dialog tests passed (two suites, two
+tests), and the frontend production build compiled successfully. Independent
+task reviews also passed. Node's `DEP0176` deprecation warning remained an
+existing, unrelated warning.
+
 ## Foundation before the current beta.3 work
 
 ### Local desktop conversion and SQLite foundation
