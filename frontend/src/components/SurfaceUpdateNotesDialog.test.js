@@ -26,7 +26,11 @@ test("shows the update title and dated staff note only when open", () => {
   expect(openContainer.querySelector('[role="dialog"]')).toBeTruthy();
   expect(openContainer.textContent).toContain("What's new");
   expect(openContainer.textContent).toContain("22 July 2026");
+  expect(openContainer.textContent.match(/22 July 2026/g)).toHaveLength(1);
   expect(openContainer.textContent).toContain("A clearer cart while ordering");
+  expect(openContainer.textContent).toContain("Safer card and menu clean-up for the committee");
+  expect(openContainer.textContent).toContain("More flexible billing dates");
+  expect(openContainer.textContent).toContain("Easier ordering on the Surface Go");
 
   act(() => openRoot.unmount());
 

@@ -265,29 +265,29 @@ const EmployeeSelect = () => {
           }
         />
 
-        <div className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
+        <div className="mb-6 flex flex-col gap-4 border-b border-slate-200 pb-5 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1
-              className="text-3xl font-bold text-slate-900 sm:text-4xl lg:text-5xl"
+              className="text-3xl font-bold text-slate-900 sm:text-4xl"
               style={{ fontFamily: "Outfit" }}
             >
-              Welcome!
+              Welcome back
             </h1>
 
             <p
               className="mt-2 text-base text-slate-500 sm:text-xl"
               style={{ fontFamily: "DM Sans" }}
             >
-              Who are you ordering as today?
+              Choose your card to start an order.
             </p>
           </div>
 
-          <div className="flex flex-col gap-3 sm:flex-row">
+          <div className="flex flex-wrap gap-3">
             <button
               data-testid="open-update-notes-btn"
               type="button"
               onClick={() => setShowUpdateNotes(true)}
-              className="flex h-14 items-center justify-center gap-3 rounded-2xl border-2 border-blue-200 bg-white px-5 text-base font-bold text-blue-800 shadow-sm transition hover:bg-blue-50 active:scale-95"
+              className="flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-base font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-95"
             >
               <Newspaper className="h-6 w-6" />
               What&apos;s new
@@ -296,7 +296,7 @@ const EmployeeSelect = () => {
               data-testid="open-feedback-btn"
               type="button"
               onClick={() => setShowFeedbackModal(true)}
-              className="flex h-14 items-center justify-center gap-3 rounded-2xl border-2 border-indigo-200 bg-white px-5 text-base font-bold text-indigo-800 shadow-sm transition hover:bg-indigo-50 active:scale-95"
+              className="flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-base font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-95"
             >
               <MessageSquareText className="h-6 w-6" />
               Share feedback
@@ -305,7 +305,7 @@ const EmployeeSelect = () => {
               data-testid="new-employee-card-btn"
               type="button"
               onClick={() => setShowNewEmployeeModal(true)}
-              className="flex h-14 items-center justify-center gap-3 rounded-2xl border-2 border-emerald-600 bg-emerald-600 px-5 text-lg font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
+              className="flex h-14 items-center justify-center gap-3 rounded-2xl bg-emerald-600 px-5 text-lg font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
             >
               <UserPlus className="h-6 w-6" />
               New here? Add your card
@@ -315,7 +315,23 @@ const EmployeeSelect = () => {
 
         {/* Search */}
 
-        <div className="sticky top-0 z-30 mb-6 rounded-3xl bg-slate-100 pb-4 sm:mb-8 sm:pb-5">
+        <div className="sticky top-0 z-30 mb-6 rounded-3xl bg-slate-100 p-3 pb-3 sm:mb-7 sm:p-4 sm:pb-4">
+          {!isSearching && employeeGroups.length > 1 && (
+            <div className="mb-4 grid grid-cols-[repeat(auto-fit,minmax(3rem,1fr))] gap-2" aria-label="Jump to surname initial">
+              {employeeGroups.map(({ initial }) => (
+                <button
+                  key={initial}
+                  type="button"
+                  onClick={() => jumpToInitial(initial)}
+                  className="flex h-12 w-full items-center justify-center rounded-full border border-slate-300 bg-white px-2 text-lg font-bold text-slate-800 shadow-sm transition hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700 active:scale-95"
+                  aria-label={`Jump to ${initial}`}
+                >
+                  {initial}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="relative">
             <Search
               className="absolute left-6 top-1/2 -translate-y-1/2 text-slate-400"
@@ -325,36 +341,19 @@ const EmployeeSelect = () => {
             <input
               data-testid="employee-search-input"
               type="text"
-              placeholder="Search name or rank..."
+              placeholder="Can't find your card? Search by name or rank"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-14 w-full rounded-3xl border border-slate-300 bg-white pl-14 pr-4 text-base shadow-sm transition focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-100 sm:h-16 sm:pl-16 sm:pr-6 sm:text-lg"
+              className="h-16 w-full rounded-2xl border border-slate-300 bg-white pl-14 pr-4 text-lg font-medium text-slate-900 shadow-sm transition focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-100 sm:pl-16 sm:pr-6 sm:text-xl"
             />
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <p className="mr-auto text-sm font-medium text-slate-500">
+          <div className="mt-3 flex items-center gap-3">
+            <p className="text-sm font-medium text-slate-500">
               {isSearching
                 ? `${filteredEmployees.length} matching ${filteredEmployees.length === 1 ? "card" : "cards"}`
-                : "Find your card below, or search by name or rank."}
+                : "Or search by name or rank."}
             </p>
-
-            {!isSearching && employeeGroups.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5" aria-label="Jump to surname initial">
-                <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Jump to</span>
-                {employeeGroups.map(({ initial }) => (
-                  <button
-                    key={initial}
-                    type="button"
-                    onClick={() => jumpToInitial(initial)}
-                    className="flex h-11 min-w-11 items-center justify-center rounded-full border border-slate-200 bg-white px-2 text-sm font-bold text-slate-700 shadow-sm transition hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700 active:scale-95"
-                    aria-label={`Jump to ${initial}`}
-                  >
-                    {initial}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         </div>
 
@@ -370,7 +369,7 @@ const EmployeeSelect = () => {
               <section>
                 <div className="mb-3 flex items-center gap-2">
                   <Clock3 className="h-5 w-5 text-indigo-600" />
-                  <h2 className="text-lg font-bold text-slate-900">Recently used</h2>
+                <h2 className="text-xl font-bold text-slate-900">Recently used</h2>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {recentEmployees.map((employee) => (
@@ -382,7 +381,7 @@ const EmployeeSelect = () => {
 
             <section>
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-lg font-bold text-slate-900">{isSearching ? "Search results" : "Employee directory"}</h2>
+                <h2 className="text-xl font-bold text-slate-900">{isSearching ? "Search results" : "Employee directory"}</h2>
                 {!isSearching && <span className="text-sm text-slate-500">Alphabetical by surname</span>}
               </div>
               {isSearching ? (

@@ -38,7 +38,7 @@ const EmployeeCard = ({ employee, onClick, recent = false }) => {
     <button
       type="button"
       onClick={onClick}
-      className={`group min-h-40 w-full rounded-2xl border bg-white p-4 text-left shadow-sm transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${
+      className={`group min-h-36 w-full rounded-2xl border bg-white p-4 text-left shadow-sm transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${
         employee.blacklisted
           ? "border-red-300 bg-red-50"
           : "border-slate-200 hover:border-emerald-400"
@@ -60,27 +60,27 @@ const EmployeeCard = ({ employee, onClick, recent = false }) => {
             )}
 
             <div className="min-w-0">
-              <h2 className="truncate text-lg font-bold text-slate-900 sm:text-xl" style={{ fontFamily: "Outfit" }}>
+              <h2 className="truncate text-xl font-bold text-slate-900 sm:text-2xl" style={{ fontFamily: "Outfit" }}>
                 {employee.display_name}
               </h2>
-              <p className={`mt-1 truncate text-sm ${employee.blacklisted ? "font-medium text-red-700" : "text-slate-500"}`}>
-                {employee.blacklisted ? "Account suspended - contact the committee" : "Tap to start an order"}
+              <p className={`mt-1 truncate text-base ${employee.blacklisted ? "font-medium text-red-700" : "text-slate-500"}`}>
+                {employee.blacklisted ? "Account suspended - contact the committee" : "Ready to order"}
               </p>
             </div>
           </div>
 
           <div className="flex shrink-0 flex-col items-end gap-1.5 text-right">
-            {recent && !employee.blacklisted && <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-700">Recent</span>}
-            <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${balanceStatus.className}`}>
+            {recent && !employee.blacklisted && <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-sm font-semibold text-indigo-700">Recent</span>}
+            <span className={`inline-flex rounded-full px-2.5 py-1 text-sm font-semibold ${balanceStatus.className}`}>
               {employee.blacklisted ? "Suspended" : balanceStatus.label}
             </span>
-            <p className={`text-lg font-bold sm:text-xl ${getBalanceColor(employee.balance)}`}>
+            <p className={`text-xl font-bold sm:text-2xl ${getBalanceColor(employee.balance)}`}>
               ${Math.abs(employee.balance).toFixed(2)}
             </p>
           </div>
         </div>
 
-        <div className={`mt-auto flex items-center justify-between border-t pt-3 text-sm font-bold ${employee.blacklisted ? "border-red-200 text-red-700" : "border-slate-100 text-emerald-700"}`}>
+        <div className={`mt-auto flex items-center justify-between border-t pt-3 text-base font-bold ${employee.blacklisted ? "border-red-200 text-red-700" : "border-slate-100 text-emerald-700"}`}>
           <span>{employee.blacklisted ? "View account message" : "Start order"}</span>
           <ArrowRight className="h-5 w-5 transition-transform group-hover:translate-x-0.5" />
         </div>
