@@ -33,4 +33,15 @@ test("shows the update title and dated staff note only when open", () => {
   const { container: closedContainer, root: closedRoot } = renderDialog({ open: false, onClose });
   expect(closedContainer.firstChild).toBeNull();
   act(() => closedRoot.unmount());
+
+  const { container: xContainer, root: xRoot } = renderDialog({ open: true, onClose });
+  act(() => xContainer.querySelector('[aria-label="Close update notes"]').click());
+  expect(onClose).toHaveBeenCalledTimes(1);
+  act(() => xRoot.unmount());
+
+  const { container: closeContainer, root: closeRoot } = renderDialog({ open: true, onClose });
+  const closeButton = [...closeContainer.querySelectorAll("button")].find((button) => button.textContent === "Close");
+  act(() => closeButton.click());
+  expect(onClose).toHaveBeenCalledTimes(2);
+  act(() => closeRoot.unmount());
 });
