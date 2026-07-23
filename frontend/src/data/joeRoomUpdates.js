@@ -16,7 +16,7 @@ export const JOE_ROOM_UPDATES = [
       "The Beer Shout action is easier to find while choosing a card or ordering.",
       "Clearer prompts help avoid accidental large orders.",
       "Recently used cards also stay in the employee directory, so they are easier to find.",
-      "The employee-selection screen has been refined for clearer touch use on the Surface."
+      "Text, cards, and touch controls are larger and easier to use on the Surface."
     ]
   },
   {

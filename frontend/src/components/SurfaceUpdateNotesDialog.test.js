@@ -24,7 +24,7 @@ test("shows current major and minor Joe Room Update notes only when open", () =>
   const { container: openContainer, root: openRoot } = renderDialog({ open: true, onClose });
 
   expect(openContainer.querySelector('[role="dialog"]')).toBeTruthy();
-  expect(openContainer.textContent).toContain("Joe Room Update");
+  expect(openContainer.textContent).toContain("What's changed");
   expect(openContainer.textContent).toContain("1.0.1-beta.3");
   expect(openContainer.textContent).toContain("Beer Shout");
   expect(openContainer.textContent).toContain("Other improvements");

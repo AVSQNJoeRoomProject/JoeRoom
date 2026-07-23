@@ -22,7 +22,7 @@ const SurfaceUpdateNotesDialog = ({ open, onClose }) => {
           <div>
             <p className="text-sm font-bold uppercase tracking-wide text-blue-700">JoeRoom</p>
             <h2 id="surface-update-notes-title" className="mt-1 text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>
-              Joe Room Update
+              What&apos;s changed
             </h2>
           </div>
           <button

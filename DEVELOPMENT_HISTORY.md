@@ -78,7 +78,7 @@ bug fixes are included.
       { "text": "The Beer Shout action is easier to find while choosing a card or ordering.", "type": "improvement", "origin": "internal" },
       { "text": "Clearer prompts help avoid accidental large orders.", "type": "improvement", "origin": "internal" },
       { "text": "Recently used cards also stay in the employee directory, so they are easier to find.", "type": "improvement", "origin": "internal" },
-      { "text": "The employee-selection screen has been refined for clearer touch use on the Surface.", "type": "improvement", "origin": "internal" }
+      { "text": "Text, cards, and touch controls are larger and easier to use on the Surface.", "type": "improvement", "origin": "internal" }
     ]
   }
 }
