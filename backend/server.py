@@ -1445,6 +1445,32 @@ async def permanently_delete_employee(employee_id: str):
             detail="This employee has order history, so their card must stay archived to protect billing history.",
         )
 
+    shouts = await db.beer_shouts.find(
+        {"shouter_employee_id": employee_id}, {"_id": 0}
+    ).to_list(10000)
+    uses = await db.beer_shout_uses.find(
+        {"shouter_employee_id": employee_id}, {"_id": 0}
+    ).to_list(10000)
+    settled_shout_ids = {
+        shout["id"]
+        for shout in shouts
+        if shout.get("status") == "ended" and shout.get("settlement_finalized_at")
+    }
+    if (
+        any(
+            shout.get("status") == "active" or not shout.get("settlement_finalized_at")
+            for shout in shouts
+        )
+        or any(use.get("beer_shout_id") not in settled_shout_ids for use in uses)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This employee has an active or unsettled beer shout, so their card must "
+                "stay archived until its settlement is safely finalized."
+            ),
+        )
+
     billing_cycles = await db.billing_cycles.find({}, {"_id": 0}).to_list(10000)
     if any(
         snapshot.get("employee_id") == employee_id
@@ -1783,6 +1809,13 @@ def _finalize_beer_shout(
     if shout.status != "active":
         return False
 
+    shouter = session.get(EmployeeDB, shout.shouter_employee_id)
+    if shouter is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot finalize this beer shout because its shouter record is missing.",
+        )
+
     settlement = _money(shout.amount_used)
     finalized_at = ended_at.astimezone(timezone.utc).isoformat()
     shout.status = "ended"
@@ -1792,11 +1825,20 @@ def _finalize_beer_shout(
     shout.settlement_finalized_at = finalized_at
     session.add(shout)
 
-    shouter = session.get(EmployeeDB, shout.shouter_employee_id)
-    if shouter is not None:
-        shouter.balance = float(_money(shouter.balance) + settlement)
-        session.add(shouter)
+    shouter.balance = float(_money(shouter.balance) + settlement)
+    session.add(shouter)
     return True
+
+
+def _canonical_item_quantities(items: List[Any], item_id_field: str) -> Dict[str, int]:
+    """Collapse repeated item IDs so a checkout retry matches its immutable ledger."""
+    quantities: Dict[str, int] = {}
+    for item in items:
+        item_id = getattr(item, item_id_field, None)
+        if item_id is None:
+            item_id = getattr(item, "menu_item_id")
+        quantities[item_id] = quantities.get(item_id, 0) + item.quantity
+    return quantities
 
 
 @api_router.post("/beer-shouts")
@@ -1910,8 +1952,15 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                 existing_uses
                 and all(use.beer_shout_id == shout_id for use in existing_uses)
                 and existing_order.employee_id == checkout.employee_id
+                and _canonical_item_quantities(checkout.items, "menu_item_id")
+                == _canonical_item_quantities(existing_uses, "menu_item_id")
             ):
                 return Order(**existing_order.model_dump())
+            if existing_uses and all(use.beer_shout_id == shout_id for use in existing_uses):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Checkout ID does not match the original beer shout item selection",
+                )
             raise HTTPException(
                 status_code=409,
                 detail="Checkout ID has already been used for another order",
@@ -2159,6 +2208,11 @@ async def delete_order(order_id: str):
     order = await db.orders.find_one({"id": order_id}, {"_id": 0})
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    if await db.beer_shout_uses.find_one({"order_id": order_id}, {"_id": 0}):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete a Beer Shout-backed order because its use ledger must remain immutable.",
+        )
     if order.get("exported"):
         raise HTTPException(status_code=400, detail="Cannot delete an already exported order")
 
@@ -2172,6 +2226,11 @@ async def edit_order(order_id: str, edit: OrderEditRequest):
     order = await db.orders.find_one({"id": order_id}, {"_id": 0})
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    if await db.beer_shout_uses.find_one({"order_id": order_id}, {"_id": 0}):
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot edit a Beer Shout-backed order because its use ledger must remain immutable.",
+        )
     if order.get("exported"):
         raise HTTPException(status_code=400, detail="Cannot edit an already exported order")
 
