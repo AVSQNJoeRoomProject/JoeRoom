@@ -46,6 +46,28 @@ The current design freezes a snapshot of waiting JoeRoom orders, creates a tick-
 
 # 2. Chronological Development Timeline
 
+## Post-baseline Codex operating guardrails (23 July 2026)
+
+### Agent guidance and safe local verification
+
+A root `AGENTS.md` was added to keep future Codex work consistent across the
+home and work development PCs after the repository is pushed and pulled. It
+records the live-data boundary, the billing-cycle rules, model-routing roles,
+and the required verification approach. It also requires this development
+history to be updated for significant completed implementations or functional
+updates, while keeping investigations, unverified work, and minor housekeeping
+clearly separate.
+
+The new `scripts/verify-safe.ps1` command runs only the focused local backend
+test suites for billing cycles and quality-of-life updates. Those suites create
+temporary SQLite databases before importing the application, so the command
+does not use the installed JoeRoom database. The command was verified with 15
+passing tests; it reported three existing dependency deprecation warnings.
+
+This guardrail setup did not change staff-facing application behaviour,
+billing logic, database schema, production data, Electron packaging, or the
+installer.
+
 ## Foundation before the current beta.3 work
 
 ### Local desktop conversion and SQLite foundation

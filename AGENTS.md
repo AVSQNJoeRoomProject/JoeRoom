@@ -32,6 +32,13 @@
 - Frontend work also needs `npm run build` from `frontend/` when dependencies are available.
 - Packaging, installer installation, and installed-app smoke tests are release steps. Run them only when the user asks for a release or beta build.
 
+## Development record
+
+- Update `DEVELOPMENT_HISTORY.md` for significant completed implementations or functional updates: changes to user workflows, billing or data rules, database structure, safety boundaries, deployment, or architecture.
+- Skip minor housekeeping such as small wording, formatting, or routine internal cleanup that does not affect how JoeRoom works or is maintained.
+- Record the purpose, affected area, data or workflow safety impact, and the verification that actually ran.
+- Do not describe proposals, investigations, or unverified work as completed implementation.
+
 ## Model and subagent routing
 
 - Keep the main task on Terra with medium effort and standard speed unless the user or task requires otherwise.
