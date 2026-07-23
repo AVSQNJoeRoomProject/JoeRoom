@@ -1831,6 +1831,21 @@ def _finalize_beer_shout(
     return True
 
 
+def _beer_shout_can_fund_any_available_item(session: Session, shout: BeerShoutDB) -> bool:
+    """Return whether an active shout can still pay for one ready alcoholic drink."""
+    remaining = _money(shout.maximum_amount) - _money(shout.amount_used)
+    eligible_items = session.exec(
+        select(MenuItemDB).where(
+            MenuItemDB.active == True,  # noqa: E712
+            MenuItemDB.category == BEER_SHOUT_CATEGORY,
+        )
+    ).all()
+    return any(
+        item.current_stock > 0 and _money(item.price) <= remaining
+        for item in eligible_items
+    )
+
+
 def _canonical_item_quantities(items: List[Any], item_id_field: str) -> Dict[str, int]:
     """Collapse repeated item IDs so a checkout retry matches its immutable ledger."""
     quantities: Dict[str, int] = {}
@@ -1894,6 +1909,11 @@ async def list_active_beer_shouts():
             expires_at = _parse_timestamp(shout.expires_at)
             if expires_at is None or expires_at <= now:
                 if _finalize_beer_shout(session, shout, now, "expired"):
+                    finalized_shouter_ids.append(shout.shouter_employee_id)
+            elif not _beer_shout_can_fund_any_available_item(session, shout):
+                if _finalize_beer_shout(
+                    session, shout, now, "insufficient_remaining_funds"
+                ):
                     finalized_shouter_ids.append(shout.shouter_employee_id)
         session.commit()
         remaining = [
@@ -2084,6 +2104,10 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
 
             shout.amount_used = float(_money(shout.amount_used) + total)
             session.add(shout)
+            if not _beer_shout_can_fund_any_available_item(session, shout):
+                _finalize_beer_shout(
+                    session, shout, now, "insufficient_remaining_funds"
+                )
             session.commit()
             session.refresh(order_record)
             return Order(**order_record.model_dump())

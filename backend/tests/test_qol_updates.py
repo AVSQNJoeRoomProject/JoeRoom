@@ -122,6 +122,7 @@ def shout_checkout(client, shout, recipient, item, checkout_id, quantity=1):
 def test_beer_shout_can_start_and_appears_in_active_list():
     with setup_client() as client:
         shouter = create_employee(client, first_name="Sam", last_name="Shouter")
+        create_alcoholic_item(client, price=6.0)
 
         shout = start_beer_shout(client, shouter, maximum_amount=37.25, hours=2)
 
@@ -230,6 +231,24 @@ def test_selected_shout_rejects_insufficient_remaining_funds_without_partial_wri
         assert run(db.beer_shout_uses.count_documents({})) == 0
         assert run(db.beer_shouts.find_one({"id": shout["id"]}))["amount_used"] == 0
         assert client.get(f"/api/menu-items/{beer['id']}").json()["current_stock"] == 10
+
+
+def test_active_list_ends_shout_when_remaining_balance_cannot_buy_any_available_beer():
+    with setup_client() as client:
+        shouter = create_employee(client, balance=2.0, first_name="Sam", last_name="Shouter")
+        recipient = create_employee(client, first_name="Riley", last_name="Recipient")
+        beer = create_alcoholic_item(client, price=3.5)
+        shout = start_beer_shout(client, shouter, maximum_amount=6.0)
+
+        checkout = shout_checkout(client, shout, recipient, beer, "last-affordable-beer")
+        assert checkout.status_code == 200, checkout.text
+
+        assert client.get("/api/beer-shouts/active").json() == []
+        ended = run(db.beer_shouts.find_one({"id": shout["id"]}))
+        assert ended["status"] == "ended"
+        assert ended["end_reason"] == "insufficient_remaining_funds"
+        assert ended["settlement_amount"] == 3.5
+        assert run(db.employees.find_one({"id": shouter["id"]}))["balance"] == 5.5
 
 
 def test_duplicate_shout_checkout_creates_one_zero_charge_order_and_one_stock_decrement():
