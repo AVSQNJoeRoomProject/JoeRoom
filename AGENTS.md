@@ -1,0 +1,41 @@
+# JoeRoom agent guide
+
+## Project map
+
+- `frontend/` is the React touch-screen interface.
+- `backend/server.py` contains FastAPI routes and business logic.
+- `backend/database.py` contains SQLite paths, SQLModel models, compatibility migrations, and the collection-style persistence helper.
+- `electron/` starts the local backend and presents the desktop app.
+- `docs/` contains committee and technical documentation.
+
+## Safety boundaries
+
+- JoeRoom is local-first. Normal source work must never read, modify, copy, or commit the installed committee database at `%LOCALAPPDATA%\JoeRoom\database\JoeRoom.db`.
+- Do not stage database files, backups, real-data workbooks, credentials, OAuth files, `.env` files, generated builds, or installers.
+- Preserve unrelated working-tree changes. Inspect the current diff before editing and before committing.
+- Keep `backend/server.py` primary and `backend/database.py` as its helper. Do not redesign or broadly refactor unless the user explicitly asks.
+- Identify the active backend, port, and database when diagnosing runtime behaviour; a frontend build or packaged executable is not proof that source changes are loaded.
+
+## Billing rules
+
+- Preserve immutable frozen billing-cycle snapshots and allow purchases after a freeze.
+- The completed Master workbook's `Print BILLS` worksheet supplies official totals through manual preview and import.
+- Block unknown, duplicate, ambiguous, and missing employee matches; never guess a name match.
+- Negative totals remain credits.
+- Every $5.00 item maps by price to two $2.50 ticks; never key that rule to a product name.
+
+## Verification
+
+- For routine local backend changes, run `powershell -ExecutionPolicy Bypass -File .\scripts\verify-safe.ps1` from the repository root.
+- That command runs only `backend/tests/test_billing_cycles.py` and `backend/tests/test_qol_updates.py`. Each suite chooses its own temporary SQLite database before importing the application.
+- Do not run `backend/tests/test_iteration_4.py` or `backend/tests/test_iteration_5.py` as a safe local check because they can target an external backend.
+- Frontend work also needs `npm run build` from `frontend/` when dependencies are available.
+- Packaging, installer installation, and installed-app smoke tests are release steps. Run them only when the user asks for a release or beta build.
+
+## Model and subagent routing
+
+- Keep the main task on Terra with medium effort and standard speed unless the user or task requires otherwise.
+- Use Luna, when available, only for clear, repeatable, low-risk work.
+- Use Terra for ordinary investigation and focused implementation.
+- Use Sol for billing or database decisions, multi-file integration, unclear bugs, and final review.
+- Parallelize only independent read-only investigation or isolated worktrees. Never let concurrent writers touch the same files or a live database.
