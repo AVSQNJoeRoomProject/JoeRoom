@@ -1,5 +1,6 @@
 import {
   canAddBeerShoutItem,
+  getUnusuallyLargeCartItems,
   getBeerShoutBannerText,
   getBeerShoutCartTotal,
 } from "./beerShoutUi";
@@ -39,5 +40,16 @@ describe("Beer Shout UI helpers", () => {
     expect(canAddBeerShoutItem([], corona, selectedShout)).toBe(false);
     expect(canAddBeerShoutItem([{ id: "corona", price: 2.5, quantity: 1 }], { id: "corona", price: 2.5 }, { remaining_amount: 5 })).toBe(true);
     expect(canAddBeerShoutItem([{ id: "corona", price: 2.5, quantity: 1 }], { id: "corona", price: 2.5 }, { remaining_amount: 4.99 })).toBe(false);
+  });
+
+  it("flags every cart line with two or more of the same item for confirmation", () => {
+    expect(getUnusuallyLargeCartItems([
+      { id: "soda", name: "Soda", quantity: 10 },
+      { id: "chips", name: "Chips", quantity: 1 },
+      { id: "coke", name: "Coke", quantity: 2 },
+    ])).toEqual([
+      { id: "soda", name: "Soda", quantity: 10 },
+      { id: "coke", name: "Coke", quantity: 2 },
+    ]);
   });
 });

@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
-import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartTotal, getBeerShoutExpiry } from "../features/beerShout/beerShoutUi";
+import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartTotal, getBeerShoutExpiry, getUnusuallyLargeCartItems } from "../features/beerShout/beerShoutUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -79,6 +79,7 @@ const OrderingScreen = () => {
   const [shoutDuration, setShoutDuration] = useState("1");
   const [shoutBusy, setShoutBusy] = useState(false);
   const [shoutCheckoutId, setShoutCheckoutId] = useState(null);
+  const [showLargeOrderConfirm, setShowLargeOrderConfirm] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -141,9 +142,13 @@ const OrderingScreen = () => {
     });
   const cartItemCount = cart.reduce((total, item) => total + item.quantity, 0);
 
-  const handleSubmitOrder = async () => {
+  const handleSubmitOrder = async (confirmedLargeOrder = false) => {
     if (cart.length === 0) {
       toast.error("Your cart is empty");
+      return;
+    }
+    if (!confirmedLargeOrder && getUnusuallyLargeCartItems(cart).length > 0) {
+      setShowLargeOrderConfirm(true);
       return;
     }
 
@@ -843,6 +848,8 @@ const OrderingScreen = () => {
       {startShoutConfirmOpen && <BeerShoutModal title="Start this Beer Shout?" onClose={() => setStartShoutConfirmOpen(false)}><p className="text-slate-600">You are opening a shared tab for up to <strong>${Number(shoutAmount).toFixed(2)}</strong>. You are charged only for drinks actually used. It ends {formatBeerShoutExpiry(getBeerShoutExpiry(shoutDuration))}.</p><button type="button" disabled={shoutBusy} onClick={submitStartShout} className="mt-6 h-14 w-full rounded-2xl bg-amber-600 font-bold text-white disabled:opacity-50">{shoutBusy ? "Starting..." : "Yes, start Beer Shout"}</button></BeerShoutModal>}
 
       {endShoutConfirmOpen && <BeerShoutModal title="End your Beer Shout?" onClose={() => setEndShoutConfirmOpen(false)}><p className="text-slate-600">No more drinks can be added. You will only be charged for drinks already used.</p><button type="button" disabled={shoutBusy} onClick={endOwnShout} className="mt-6 h-14 w-full rounded-2xl bg-slate-800 font-bold text-white disabled:opacity-50">{shoutBusy ? "Ending..." : "Yes, end my shout"}</button></BeerShoutModal>}
+
+      {showLargeOrderConfirm && <BeerShoutModal title="Check your order" onClose={() => setShowLargeOrderConfirm(false)}><p className="text-slate-600">You have selected more than one of the following item{getUnusuallyLargeCartItems(cart).length === 1 ? "" : "s"}. Is this correct?</p><ul className="mt-4 space-y-2 rounded-2xl bg-amber-50 p-4 text-slate-900">{getUnusuallyLargeCartItems(cart).map((item) => <li key={item.id} className="flex justify-between gap-3"><span className="font-semibold">{item.name}</span><span className="font-bold">× {item.quantity}</span></li>)}</ul><div className="mt-6 grid gap-3 sm:grid-cols-2"><button type="button" onClick={() => setShowLargeOrderConfirm(false)} className="h-14 rounded-2xl border-2 border-slate-300 font-bold text-slate-700">Go back</button><button type="button" onClick={() => { setShowLargeOrderConfirm(false); handleSubmitOrder(true); }} className="h-14 rounded-2xl bg-emerald-600 font-bold text-white hover:bg-emerald-700">Yes, submit order</button></div></BeerShoutModal>}
     </>
   );
 };

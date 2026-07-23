@@ -36,6 +36,10 @@ export const canAddBeerShoutItem = (cart, item, selectedShout) => {
   return nextAmount <= Number(selectedShout.remaining_amount);
 };
 
+export const getUnusuallyLargeCartItems = (cart) => (
+  cart.filter((item) => Number(item.quantity) >= 2)
+);
+
 export const getBeerShoutExpiry = (duration, now = new Date()) => {
   const expiry = new Date(now);
   if (duration === "end-of-day") {
