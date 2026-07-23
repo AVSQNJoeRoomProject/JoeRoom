@@ -3,6 +3,7 @@ import {
   getUnusuallyLargeCartItems,
   requiresLargeOrderConfirmation,
   getBeerShoutBannerText,
+  getBeerShoutCartBreakdown,
   getBeerShoutCartTotal,
 } from "./beerShoutUi";
 
@@ -29,18 +30,28 @@ describe("Beer Shout UI helpers", () => {
     ).toBe("3 beer shouts are active — $72.00 available · next one ends in 18 min");
   });
 
-  it("shows a zero recipient total when a shout has been selected", () => {
-    expect(getBeerShoutCartTotal(14.5, { id: "shout-1" })).toBe(0);
-    expect(getBeerShoutCartTotal(14.5, null)).toBe(14.5);
+  it("keeps non-alcoholic items in the recipient total when a shout is selected", () => {
+    const cart = [
+      { id: "beer", category: "Drinks (Alcoholic)", price: 3.5, quantity: 1 },
+      { id: "soda", category: "Drinks (Non Alcoholic)", price: 4, quantity: 2 },
+    ];
+
+    expect(getBeerShoutCartBreakdown(cart, { id: "shout-1" })).toEqual({
+      shoutTotal: 3.5,
+      paidTotal: 8,
+    });
+    expect(getBeerShoutCartTotal(14.5, { id: "shout-1" }, cart)).toBe(8);
+    expect(getBeerShoutCartTotal(14.5, null, cart)).toBe(14.5);
   });
 
   it("blocks an item when its normal price would exceed the selected shout balance", () => {
     const selectedShout = { remaining_amount: 2.5 };
-    const corona = { id: "corona", price: 3.5 };
+    const corona = { id: "corona", category: "Drinks (Alcoholic)", price: 3.5 };
 
     expect(canAddBeerShoutItem([], corona, selectedShout)).toBe(false);
-    expect(canAddBeerShoutItem([{ id: "corona", price: 2.5, quantity: 1 }], { id: "corona", price: 2.5 }, { remaining_amount: 5 })).toBe(true);
-    expect(canAddBeerShoutItem([{ id: "corona", price: 2.5, quantity: 1 }], { id: "corona", price: 2.5 }, { remaining_amount: 4.99 })).toBe(false);
+    expect(canAddBeerShoutItem([{ id: "corona", category: "Drinks (Alcoholic)", price: 2.5, quantity: 1 }], { id: "corona", category: "Drinks (Alcoholic)", price: 2.5 }, { remaining_amount: 5 })).toBe(true);
+    expect(canAddBeerShoutItem([{ id: "corona", category: "Drinks (Alcoholic)", price: 2.5, quantity: 1 }], { id: "corona", category: "Drinks (Alcoholic)", price: 2.5 }, { remaining_amount: 4.99 })).toBe(false);
+    expect(canAddBeerShoutItem([], { id: "soda", category: "Drinks (Non Alcoholic)", price: 4 }, selectedShout)).toBe(true);
   });
 
   it("flags every cart line with two or more of the same item for confirmation", () => {

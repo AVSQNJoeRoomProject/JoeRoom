@@ -22,14 +22,38 @@ export const getBeerShoutBannerText = (shouts, now = new Date()) => {
   return `${shouts.length} beer shouts are active — $${total.toFixed(2)} available · next one ends in ${formatRemainingMinutes(nextExpiry.expires_at, now)}`;
 };
 
-export const getBeerShoutCartTotal = (cartTotal, selectedShout) => (
-  selectedShout ? 0 : cartTotal
+const BEER_SHOUT_CATEGORY = "Drinks (Alcoholic)";
+
+export const getBeerShoutCartBreakdown = (cart, selectedShout) => {
+  if (!selectedShout) {
+    return { shoutTotal: 0, paidTotal: cart.reduce(
+      (total, item) => total + Number(item.price) * Number(item.quantity), 0,
+    ) };
+  }
+
+  return cart.reduce((totals, item) => {
+    const itemTotal = Number(item.price) * Number(item.quantity);
+    if (item.category === BEER_SHOUT_CATEGORY) {
+      totals.shoutTotal += itemTotal;
+    } else {
+      totals.paidTotal += itemTotal;
+    }
+    return totals;
+  }, { shoutTotal: 0, paidTotal: 0 });
+};
+
+export const getBeerShoutCartTotal = (cartTotal, selectedShout, cart = []) => (
+  selectedShout ? getBeerShoutCartBreakdown(cart, selectedShout).paidTotal : cartTotal
 );
 
 export const canAddBeerShoutItem = (cart, item, selectedShout) => {
-  if (!selectedShout) return true;
+  if (!selectedShout || item.category !== BEER_SHOUT_CATEGORY) return true;
   const currentAmount = cart.reduce(
-    (total, cartItem) => total + Number(cartItem.price) * Number(cartItem.quantity),
+    (total, cartItem) => (
+      cartItem.category === BEER_SHOUT_CATEGORY
+        ? total + Number(cartItem.price) * Number(cartItem.quantity)
+        : total
+    ),
     0,
   );
   const nextAmount = Math.round((currentAmount + Number(item.price)) * 100) / 100;

@@ -1969,15 +1969,20 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                     BeerShoutUseDB.order_id == checkout.checkout_id
                 )
             ).all()
-            if (
-                existing_uses
-                and all(use.beer_shout_id == shout_id for use in existing_uses)
-                and existing_order.employee_id == checkout.employee_id
-                and _canonical_item_quantities(checkout.items, "menu_item_id")
-                == _canonical_item_quantities(existing_uses, "menu_item_id")
-            ):
-                return Order(**existing_order.model_dump())
             if existing_uses and all(use.beer_shout_id == shout_id for use in existing_uses):
+                requested_quantities = _canonical_item_quantities(checkout.items, "menu_item_id")
+                shouted_quantities = _canonical_item_quantities(existing_uses, "menu_item_id")
+                paid_order = session.get(OrderDB, f"{checkout.checkout_id}:paid")
+                paid_quantities = (
+                    _canonical_item_quantities(paid_order.items, "menu_item_id")
+                    if paid_order is not None
+                    else {}
+                )
+                if (
+                    existing_order.employee_id == checkout.employee_id
+                    and requested_quantities == {**shouted_quantities, **paid_quantities}
+                ):
+                    return Order(**existing_order.model_dump())
                 raise HTTPException(
                     status_code=409,
                     detail="Checkout ID does not match the original beer shout item selection",
@@ -2013,8 +2018,10 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                     quantities.get(item_input.menu_item_id, 0) + item_input.quantity
                 )
 
-            menu_items: List[Tuple[MenuItemDB, int]] = []
-            total = Decimal("0.00")
+            shouted_menu_items: List[Tuple[MenuItemDB, int]] = []
+            paid_menu_items: List[Tuple[MenuItemDB, int]] = []
+            shouted_total = Decimal("0.00")
+            paid_total = Decimal("0.00")
             for menu_item_id, quantity in quantities.items():
                 menu_item = session.get(MenuItemDB, menu_item_id)
                 if menu_item is None:
@@ -2027,22 +2034,28 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                         status_code=400,
                         detail=f"{menu_item.name} is archived and unavailable",
                     )
-                if menu_item.category != BEER_SHOUT_CATEGORY:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Beer shouts can fund only {BEER_SHOUT_CATEGORY} items",
-                    )
                 if menu_item.current_stock < quantity:
                     raise HTTPException(
                         status_code=400,
                         detail=f"Insufficient stock for {menu_item.name}",
                     )
-                menu_items.append((menu_item, quantity))
-                total += _money(menu_item.price) * quantity
+                if menu_item.category == BEER_SHOUT_CATEGORY:
+                    shouted_menu_items.append((menu_item, quantity))
+                    shouted_total += _money(menu_item.price) * quantity
+                else:
+                    paid_menu_items.append((menu_item, quantity))
+                    paid_total += _money(menu_item.price) * quantity
 
-            total = _money(total)
+            if not shouted_menu_items:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Choose at least one {BEER_SHOUT_CATEGORY} item to use a Beer Shout",
+                )
+
+            shouted_total = _money(shouted_total)
+            paid_total = _money(paid_total)
             remaining = _money(shout.maximum_amount) - _money(shout.amount_used)
-            if total > remaining:
+            if shouted_total > remaining:
                 raise HTTPException(
                     status_code=409,
                     detail="Selected beer shout does not have enough remaining funds",
@@ -2055,7 +2068,7 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                     quantity=quantity,
                     price_at_time=menu_item.price,
                 ).model_dump()
-                for menu_item, quantity in menu_items
+                for menu_item, quantity in shouted_menu_items
             ]
             order_record = OrderDB(
                 id=checkout.checkout_id,
@@ -2068,7 +2081,29 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
             )
             session.add(order_record)
 
-            for menu_item, quantity in menu_items:
+            if paid_menu_items:
+                paid_order_record = OrderDB(
+                    id=f"{checkout.checkout_id}:paid",
+                    employee_id=recipient.id,
+                    employee_name=recipient.display_name,
+                    order_date=now.isoformat(),
+                    items=[
+                        OrderItem(
+                            menu_item_id=menu_item.id,
+                            menu_item_name=menu_item.name,
+                            quantity=quantity,
+                            price_at_time=menu_item.price,
+                        ).model_dump()
+                        for menu_item, quantity in paid_menu_items
+                    ],
+                    total_amount=float(paid_total),
+                    exported=False,
+                )
+                session.add(paid_order_record)
+                recipient.balance = float(_money(recipient.balance) + paid_total)
+                session.add(recipient)
+
+            for menu_item, quantity in shouted_menu_items:
                 line_total = _money(menu_item.price) * quantity
                 menu_item.current_stock -= quantity
                 session.add(menu_item)
@@ -2102,7 +2137,23 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                     )
                 )
 
-            shout.amount_used = float(_money(shout.amount_used) + total)
+            for menu_item, quantity in paid_menu_items:
+                menu_item.current_stock -= quantity
+                session.add(menu_item)
+                session.add(
+                    InventoryHistoryDB(
+                        id=str(uuid.uuid4()),
+                        menu_item_id=menu_item.id,
+                        menu_item_name=menu_item.name,
+                        action="sale",
+                        quantity_change=-quantity,
+                        stock_location="ready",
+                        reason=f"Order by {recipient.display_name}",
+                        date=now.isoformat(),
+                    )
+                )
+
+            shout.amount_used = float(_money(shout.amount_used) + shouted_total)
             session.add(shout)
             if not _beer_shout_can_fund_any_available_item(session, shout):
                 _finalize_beer_shout(

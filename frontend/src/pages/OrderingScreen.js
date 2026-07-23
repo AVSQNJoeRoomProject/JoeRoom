@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
-import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartTotal, getBeerShoutExpiry, getUnusuallyLargeCartItems, requiresLargeOrderConfirmation } from "../features/beerShout/beerShoutUi";
+import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartBreakdown, getBeerShoutCartTotal, getBeerShoutExpiry, getUnusuallyLargeCartItems, requiresLargeOrderConfirmation } from "../features/beerShout/beerShoutUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -161,11 +161,10 @@ const OrderingScreen = () => {
         })),
       };
 
-      if (selectedShout) {
-        if (cart.some((item) => item.category !== ALCOHOLIC_DRINKS_CATEGORY)) {
-          toast.error("A Beer Shout can only be used for Alcoholic drinks. Remove other items or buy normally.");
-          return;
-        }
+      const hasShoutedItems = selectedShout && cart.some(
+        (item) => item.category === ALCOHOLIC_DRINKS_CATEGORY,
+      );
+      if (hasShoutedItems) {
         const checkoutId = shoutCheckoutId || crypto.randomUUID();
         setShoutCheckoutId(checkoutId);
         await axios.post(`${API}/beer-shouts/${selectedShout.id}/checkout`, { ...orderData, checkout_id: checkoutId });
@@ -187,10 +186,6 @@ const OrderingScreen = () => {
   };
 
   const increaseQuantity = (item) => {
-    if (selectedShout && item.category !== ALCOHOLIC_DRINKS_CATEGORY) {
-      toast.error("This Beer Shout is for Alcoholic drinks only.");
-      return;
-    }
     if (!canAddBeerShoutItem(cart, item, selectedShout)) {
       toast.error("This Beer Shout does not have enough remaining funds for that drink.");
       return;
@@ -259,7 +254,8 @@ const OrderingScreen = () => {
       toast.error(error.response?.data?.detail || "Could not end your Beer Shout");
     } finally { setShoutBusy(false); }
   };
-  const displayCartTotal = getBeerShoutCartTotal(cartTotal, selectedShout);
+  const shoutCartBreakdown = getBeerShoutCartBreakdown(cart, selectedShout);
+  const displayCartTotal = getBeerShoutCartTotal(cartTotal, selectedShout, cart);
   const canAddItemToSelectedShout = (item) => canAddBeerShoutItem(cart, item, selectedShout);
   const displayedGroups = browseMode === "category" ? CATEGORIES : PRICE_GROUPS;
   return (
@@ -504,7 +500,7 @@ const OrderingScreen = () => {
                 )}
               </section>
 
-              {selectedShout && <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-indigo-950"><span className="flex items-center gap-2 font-semibold"><Gift className="h-5 w-5" />Using {selectedShout.shouter_name}&apos;s shout — this order is $0 for you.</span><button type="button" onClick={() => { setSelectedShout(null); setShoutCheckoutId(null); }} className="text-sm font-bold underline">Buy normally</button></div>}
+              {selectedShout && <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-indigo-950"><span className="flex items-center gap-2 font-semibold"><Gift className="h-5 w-5" />Using {selectedShout.shouter_name}&apos;s shout — only Alcoholic drinks are free.</span><button type="button" onClick={() => { setSelectedShout(null); setShoutCheckoutId(null); }} className="text-sm font-bold underline">Buy normally</button></div>}
 
               {quickPickItems.length > 0 && selectedCategory === ALL_ITEMS_KEY && !searchQuery && (
               <div className="mb-6">
@@ -752,7 +748,7 @@ const OrderingScreen = () => {
                           {item.name}
                         </div>
                         <div className="text-emerald-600 font-bold">
-                          {selectedShout ? "$0.00 with Beer Shout" : `$${item.price.toFixed(2)}`}
+                          {selectedShout && item.category === ALCOHOLIC_DRINKS_CATEGORY ? "$0.00 with Beer Shout" : `$${item.price.toFixed(2)} paid by you`}
                         </div>
                       </div>
                       <button
@@ -801,6 +797,13 @@ const OrderingScreen = () => {
                   Clear Cart
                 </button>
               )}
+              {selectedShout && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-950">
+                  <p className="font-semibold">Only Alcoholic drinks are free with this shout.</p>
+                  <div className="mt-2 flex justify-between gap-3"><span>Covered by shout</span><span className="font-bold">${shoutCartBreakdown.shoutTotal.toFixed(2)}</span></div>
+                  <div className="mt-1 flex justify-between gap-3"><span>Paid by you</span><span className="font-bold">${shoutCartBreakdown.paidTotal.toFixed(2)}</span></div>
+                </div>
+              )}
               <div className="flex items-center justify-between text-xl font-bold text-slate-900 mb-4">
                 <span>Total:</span>
                 <span className="text-3xl text-emerald-600">
@@ -832,7 +835,7 @@ const OrderingScreen = () => {
 
       {shoutChooserOpen && (
         <BeerShoutModal title="Choose a Beer Shout" onClose={() => setShoutChooserOpen(false)}>
-          {activeShouts.length === 0 ? <p className="text-slate-600">There are no active Beer Shouts right now. You can still buy normally.</p> : <div className="space-y-3">{activeShouts.map((shout) => <button key={shout.id} type="button" onClick={() => { if (cart.some((item) => item.category !== ALCOHOLIC_DRINKS_CATEGORY)) { toast.error("Remove non-alcoholic items before using a Beer Shout."); return; } setSelectedShout(shout); setShoutCheckoutId(null); setShoutChooserOpen(false); }} className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left hover:border-amber-400 hover:bg-amber-50"><span className="block text-lg font-bold text-slate-900">{shout.shouter_name}</span><span className="mt-1 block text-slate-600">${Number(shout.remaining_amount).toFixed(2)} left · ends {formatBeerShoutExpiry(shout.expires_at)}</span></button>)}</div>}
+          {activeShouts.length === 0 ? <p className="text-slate-600">There are no active Beer Shouts right now. You can still buy normally.</p> : <div className="space-y-3">{activeShouts.map((shout) => <button key={shout.id} type="button" onClick={() => { setSelectedShout(shout); setShoutCheckoutId(null); setShoutChooserOpen(false); }} className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left hover:border-amber-400 hover:bg-amber-50"><span className="block text-lg font-bold text-slate-900">{shout.shouter_name}</span><span className="mt-1 block text-slate-600">${Number(shout.remaining_amount).toFixed(2)} left · ends {formatBeerShoutExpiry(shout.expires_at)}</span></button>)}</div>}
           <button type="button" onClick={() => { setShoutChooserOpen(false); setAlcoholChoiceOpen(false); }} className="mt-5 h-12 w-full rounded-xl border border-slate-300 font-bold text-slate-700">Buy normally</button>
         </BeerShoutModal>
       )}

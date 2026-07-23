@@ -695,6 +695,7 @@ JoeRoom is a small social-club workplace service, not a public retail site. One 
 
 - Added a shared, time-limited Beer Shout workflow. Employees can start a shout with their own maximum amount and a 1-hour, 2-hour, or end-of-day duration, then confirm before it begins or ends.
 - Alcoholic drinks now offer an explicit choice to use a selected active shout or buy normally. A shout-funded order remains in the recipient's history and stock records but costs the recipient $0; the shouter is settled separately when the shout ends.
+- A Beer Shout checkout can now include ordinary items as well. Alcoholic drinks are covered by the selected shout, while all other items are recorded as a normal paid order for the employee in the same protected checkout. The cart clearly shows what the shout covers and what the employee pays.
 - A shout now ends automatically as soon as its remaining balance cannot pay for any in-stock Alcoholic drink, so staff are never shown an active but unusable tab.
 - The employee-selection screen shows active shout information and simple instructions for both starting a shout and using one. The ordering screen shows the shouter's own active tab and its remaining amount/time.
 - Billing exports place a separate `Beer Shouts` sheet before Tick Transfer so the committee can manually add the finalized shout charges to Master without creating recipient ticks.

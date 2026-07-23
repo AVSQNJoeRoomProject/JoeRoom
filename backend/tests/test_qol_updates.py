@@ -200,20 +200,42 @@ def test_normal_alcohol_order_does_not_automatically_use_an_active_shout():
         assert run(db.beer_shout_uses.count_documents({"beer_shout_id": shout["id"]})) == 0
 
 
-def test_selected_shout_rejects_non_alcoholic_items_without_partial_writes():
+def test_selected_shout_charges_non_alcoholic_items_in_the_same_checkout():
     with setup_client() as client:
         shouter = create_employee(client, first_name="Sam", last_name="Shouter")
-        recipient = create_employee(client, first_name="Riley", last_name="Recipient")
+        recipient = create_employee(client, balance=1.0, first_name="Riley", last_name="Recipient")
+        beer = create_alcoholic_item(client, name="Test beer", price=3.5, stock=10)
         non_alcoholic = create_menu_item(client, "Soft drink")
-        shout = start_beer_shout(client, shouter)
+        shout = start_beer_shout(client, shouter, maximum_amount=10.0)
 
-        response = shout_checkout(client, shout, recipient, non_alcoholic, "ineligible-checkout")
+        response = client.post(
+            f"/api/beer-shouts/{shout['id']}/checkout",
+            json={
+                "checkout_id": "mixed-checkout",
+                "employee_id": recipient["id"],
+                "items": [
+                    {"menu_item_id": beer["id"], "quantity": 1},
+                    {"menu_item_id": non_alcoholic["id"], "quantity": 2},
+                ],
+            },
+        )
 
-        assert response.status_code == 400
-        assert "Drinks (Alcoholic)" in response.json()["detail"]
-        assert run(db.orders.count_documents({})) == 0
-        assert run(db.beer_shout_uses.count_documents({})) == 0
-        assert client.get(f"/api/menu-items/{non_alcoholic['id']}").json()["current_stock"] == 10
+        assert response.status_code == 200, response.text
+        assert response.json()["id"] == "mixed-checkout"
+        assert response.json()["total_amount"] == 0
+        assert run(db.beer_shout_uses.count_documents({"order_id": "mixed-checkout"})) == 1
+        paid_order = run(db.orders.find_one({"id": "mixed-checkout:paid"}))
+        assert paid_order["total_amount"] == 5.0
+        assert paid_order["items"] == [{
+            "menu_item_id": non_alcoholic["id"],
+            "menu_item_name": "Soft drink",
+            "quantity": 2,
+            "price_at_time": 2.5,
+        }]
+        assert run(db.employees.find_one({"id": recipient["id"]}))["balance"] == 6.0
+        assert run(db.beer_shouts.find_one({"id": shout["id"]}))["amount_used"] == 3.5
+        assert client.get(f"/api/menu-items/{beer['id']}").json()["current_stock"] == 9
+        assert client.get(f"/api/menu-items/{non_alcoholic['id']}").json()["current_stock"] == 8
 
 
 def test_selected_shout_rejects_insufficient_remaining_funds_without_partial_writes():
