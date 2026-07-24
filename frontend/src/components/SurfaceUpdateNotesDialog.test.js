@@ -27,8 +27,8 @@ test("shows current major and minor Joe Room Update notes only when open", () =>
   expect(openContainer.textContent).toContain("What's changed");
   expect(openContainer.textContent).toContain("1.0.1-beta.3");
   expect(openContainer.textContent).toContain("Beer Shout");
-  expect(openContainer.textContent).toContain("Other improvements");
-  expect(openContainer.textContent).toContain("Clearer prompts help avoid accidental large orders.");
+  expect(openContainer.textContent).toContain("Other changes");
+  expect(openContainer.textContent).toContain("Ordering and card selection are easier to use on the Surface.");
   expect(openContainer.querySelector('[data-testid="joe-room-update-minor-notes"]')).toBeTruthy();
   expect(openContainer.textContent).not.toContain("What's new");
 

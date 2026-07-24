@@ -13,14 +13,7 @@ export const JOE_ROOM_UPDATES = [
       }
     ],
     "minor": [
-      "The Beer Shout action is easier to find while choosing a card or ordering.",
-      "Clearer prompts help avoid accidental large orders.",
-      "Recently used cards also stay in the employee directory, so they are easier to find.",
-      "Text, cards, and touch controls are larger and easier to use on the Surface.",
-      "The ordering screen keeps categories and your cart visible on wider displays, with more compact readable item cards.",
-      "The category list is more compact on wider screens, so common categories stay visible together.",
-      "Price groups are compact on wider screens, so the full list stays visible together.",
-      "Development previews now use the same 3:2 screen shape as the Surface Go 3.",
+      "Ordering and card selection are easier to use on the Surface.",
       "Drinks now open normally when there is no active Beer Shout."
     ]
   },

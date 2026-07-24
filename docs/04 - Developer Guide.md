@@ -61,7 +61,9 @@ internal debugging, test work, refactoring, or invisible fixes. Include a bug
 fix only when it was reported by a user and changes what staff experience.
 For each minor entry, record its `type` as `improvement` or `bug` and its
 `origin` as `user` or `internal`; internal bug fixes are excluded from the
-staff update automatically.
+staff update automatically. Add `audience: "staff"` only when a person using
+JoeRoom needs to know the outcome. Keep technical, layout-tuning, build, and
+development-preview details in the development history only.
 
 `npm run dev` and `npm run dist` prepare the update screen from that block.
 Before a release, check that the root `package.json` version and the update

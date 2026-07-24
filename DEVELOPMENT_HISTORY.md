@@ -21,9 +21,9 @@ This structured block is the staff-facing summary bundled by `npm run dev` and
 behaviour changes as development completes. Do not add internal testing,
 debugging, refactoring, or invisible fixes. Include a bug fix when it was
 reported by a user and changes what staff experience. Each `minor` entry has
-`text`, `type` (`improvement` or `bug`), and `origin` (`user` or `internal`).
-Internal bug fixes are automatically excluded; improvements and user-reported
-bug fixes are included.
+`text`, `type` (`improvement` or `bug`), `origin` (`user` or `internal`), and
+`audience` (`staff` or `developer`). Only explicitly staff-facing entries are
+shown in the app; developer entries remain technical history only.
 
 <!-- JOE_ROOM_UPDATE_START
 {
@@ -83,7 +83,8 @@ bug fixes are included.
       { "text": "The category list is more compact on wider screens, so common categories stay visible together.", "type": "improvement", "origin": "internal" },
       { "text": "Price groups are compact on wider screens, so the full list stays visible together.", "type": "improvement", "origin": "internal" },
       { "text": "Development previews now use the same 3:2 screen shape as the Surface Go 3.", "type": "improvement", "origin": "internal" },
-      { "text": "Drinks now open normally when there is no active Beer Shout.", "type": "bug", "origin": "user" }
+      { "text": "Ordering and card selection are easier to use on the Surface.", "type": "improvement", "origin": "internal", "audience": "staff" },
+      { "text": "Drinks now open normally when there is no active Beer Shout.", "type": "bug", "origin": "user", "audience": "staff" }
     ]
   }
 }

@@ -21,10 +21,10 @@ const validateUpdate = (update, label) => {
 };
 
 const visibleMinorNotes = (minor, label) => minor.map((entry) => {
-  if (typeof entry === "string") return entry;
   if (!entry?.text || !["bug", "improvement"].includes(entry.type) || !["user", "internal"].includes(entry.origin)) {
     throw new Error(`${label} minor entries need text, type (bug or improvement), and origin (user or internal).`);
   }
+  if (entry.audience !== "staff") return null;
   if (entry.type === "bug" && entry.origin !== "user") return null;
   return entry.text;
 }).filter(Boolean);

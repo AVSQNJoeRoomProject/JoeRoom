@@ -51,7 +51,7 @@ const SurfaceUpdateNotesDialog = ({ open, onClose }) => {
               ))}
               {release.minor.length > 0 && (
                 <section className="mt-5 border-t border-slate-200 pt-5">
-                  <h3 className="text-sm font-bold uppercase tracking-wide text-slate-600">Other improvements</h3>
+                  <h3 className="text-sm font-bold uppercase tracking-wide text-slate-600">Other changes</h3>
                   <ul data-testid="joe-room-update-minor-notes" className="mt-3 space-y-2 text-base leading-6 text-slate-700">
                     {release.minor.map((note) => <li key={note}>{note}</li>)}
                   </ul>

@@ -16,7 +16,8 @@ test("turns the current update and archived updates into newest-first release da
     "major": [{ "title": "Beer Shout", "bullets": ["Start a shared, time-limited shout for drinks."] }],
     "minor": [
       { "text": "Clearer prompts help avoid accidental large orders.", "type": "improvement", "origin": "internal" },
-      { "text": "Recently used cards no longer disappear from the employee directory.", "type": "bug", "origin": "user" },
+      { "text": "Recently used cards no longer disappear from the employee directory.", "type": "bug", "origin": "user", "audience": "staff" },
+      { "text": "A development-only layout adjustment.", "type": "improvement", "origin": "internal", "audience": "developer" },
       { "text": "An internal test-only correction.", "type": "bug", "origin": "internal" }
     ]
   }
@@ -29,7 +30,6 @@ JOE_ROOM_UPDATE_END -->`;
       releasedOn: "2026-07-24",
       major: [{ title: "Beer Shout", bullets: ["Start a shared, time-limited shout for drinks."] }],
       minor: [
-        "Clearer prompts help avoid accidental large orders.",
         "Recently used cards no longer disappear from the employee directory.",
       ],
     },
