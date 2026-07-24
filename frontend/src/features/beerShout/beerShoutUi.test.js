@@ -5,6 +5,7 @@ import {
   getBeerShoutBannerText,
   getBeerShoutCartBreakdown,
   getBeerShoutCartTotal,
+  shouldOfferBeerShout,
 } from "./beerShoutUi";
 
 describe("Beer Shout UI helpers", () => {
@@ -70,5 +71,21 @@ describe("Beer Shout UI helpers", () => {
 
     expect(requiresLargeOrderConfirmation(cart, { type: "click" })).toBe(true);
     expect(requiresLargeOrderConfirmation(cart, true)).toBe(false);
+  });
+
+  it("offers the alcohol choice only when an active Beer Shout exists", () => {
+    expect(shouldOfferBeerShout({
+      browseMode: "category",
+      category: "Drinks (Alcoholic)",
+      selectedShout: null,
+      activeShouts: [],
+    })).toBe(false);
+
+    expect(shouldOfferBeerShout({
+      browseMode: "category",
+      category: "Drinks (Alcoholic)",
+      selectedShout: null,
+      activeShouts: [{ id: "shout-1" }],
+    })).toBe(true);
   });
 });

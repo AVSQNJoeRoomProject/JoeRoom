@@ -24,6 +24,14 @@ export const getBeerShoutBannerText = (shouts, now = new Date()) => {
 
 const BEER_SHOUT_CATEGORY = "Drinks (Alcoholic)";
 
+export const shouldOfferBeerShout = ({ browseMode, category, selectedShout, activeShouts }) => (
+  browseMode === "category"
+  && category === BEER_SHOUT_CATEGORY
+  && !selectedShout
+  && Array.isArray(activeShouts)
+  && activeShouts.length > 0
+);
+
 export const getBeerShoutCartBreakdown = (cart, selectedShout) => {
   if (!selectedShout) {
     return { shoutTotal: 0, paidTotal: cart.reduce(

@@ -47,6 +47,10 @@ This starts the React development server, Electron desktop window, and local Fas
 
 Stop development mode with `Ctrl+C` in the terminal that started it.
 
+Development mode opens a 1280 by 853, 3:2 preview window, matching a Surface
+Go 3's normal 150% Windows-scale viewport. The installed app remains
+full-screen on the Surface.
+
 ## Joe Room Update notes
 
 During development, record each staff-visible feature, UI/UX improvement, or

@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
-import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartBreakdown, getBeerShoutCartTotal, getBeerShoutExpiry, getUnusuallyLargeCartItems, requiresLargeOrderConfirmation } from "../features/beerShout/beerShoutUi";
+import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartBreakdown, getBeerShoutCartTotal, getBeerShoutExpiry, getUnusuallyLargeCartItems, requiresLargeOrderConfirmation, shouldOfferBeerShout } from "../features/beerShout/beerShoutUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -220,7 +220,7 @@ const OrderingScreen = () => {
     setSelectedCategory(category);
     setSearchQuery("");
     setIsBrowseOpen(false);
-    if (browseMode === "category" && category === ALCOHOLIC_DRINKS_CATEGORY && !selectedShout) {
+    if (shouldOfferBeerShout({ browseMode, category, selectedShout, activeShouts })) {
       setAlcoholChoiceOpen(true);
     }
   };
@@ -286,41 +286,41 @@ const OrderingScreen = () => {
             <button
               aria-label="Close browse menu"
               onClick={() => setIsBrowseOpen(false)}
-              className="fixed inset-0 z-30 bg-slate-900/35 2xl:hidden"
+              className="fixed inset-0 z-30 bg-slate-900/35 lg:hidden"
             />
           )}
           {isCartOpen && (
             <button
               aria-label="Close cart"
               onClick={() => setIsCartOpen(false)}
-              className="fixed inset-0 z-40 bg-slate-900/35 2xl:hidden"
+              className="fixed inset-0 z-40 bg-slate-900/35 lg:hidden"
             />
           )}
           {/* Categories Pane */}
           <div
-            className={`h-full overflow-y-auto border-r border-slate-200 bg-white p-4 space-y-4 2xl:static 2xl:z-auto 2xl:block 2xl:w-[280px] 2xl:flex-shrink-0 2xl:shadow-none ${
+            className={`h-full overflow-y-auto border-r border-slate-200 bg-white p-4 space-y-4 lg:static lg:z-auto lg:block lg:w-[240px] lg:flex-shrink-0 lg:space-y-2 lg:p-3 lg:shadow-none ${
               isBrowseOpen
                 ? "fixed inset-y-0 left-0 z-40 w-[min(86vw,340px)] shadow-2xl"
                 : "hidden"
             }`}
           >
-            <div className="mb-6">
+            <div className="mb-6 lg:mb-3">
               <div className="mb-2 flex items-center justify-between">
                 <h2
-                  className="text-2xl font-bold text-slate-900"
+                  className="text-2xl font-bold text-slate-900 lg:text-xl"
                   style={{ fontFamily: "Outfit" }}
                 >
                   Browse Items By
                 </h2>
                 <button
                   onClick={() => setIsBrowseOpen(false)}
-                  className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 2xl:hidden"
+                  className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 lg:hidden"
                   aria-label="Close browse menu"
                 >
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <div className="mt-4 flex rounded-xl bg-slate-100 p-1">
+              <div className="mt-4 flex rounded-xl bg-slate-100 p-1 lg:mt-2">
                 <button
                   onClick={() => {
                     setBrowseMode("category");
@@ -357,7 +357,7 @@ const OrderingScreen = () => {
                 setSearchQuery("");
                 setIsBrowseOpen(false);
               }}
-              className={`min-h-[56px] w-full flex items-center justify-start px-5 py-3 rounded-xl font-semibold text-lg border-2 transition-all active:scale-95 ${
+              className={`min-h-[56px] w-full flex items-center justify-start px-5 py-3 rounded-xl font-semibold text-lg border-2 transition-all active:scale-95 lg:px-3 lg:text-base ${browseMode === "price" ? "lg:min-h-10 lg:py-1.5" : "lg:min-h-12 lg:py-2"} ${
                 selectedCategory === ALL_ITEMS_KEY
                   ? "border-emerald-500 bg-emerald-50 text-emerald-900"
                   : "border-transparent bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -371,7 +371,7 @@ const OrderingScreen = () => {
                 key={category}
                 data-testid={`category-btn-${category.toLowerCase().replace(/[^a-z0-9]/g, "-")}`}
                 onClick={() => handleCategorySelect(category)}
-                className={`w-full min-h-[56px] px-5 py-3 rounded-xl font-medium text-lg border-2 transition-all active:scale-95 text-left leading-tight ${
+                className={`w-full min-h-[56px] px-5 py-3 rounded-xl font-medium text-lg border-2 transition-all active:scale-95 text-left leading-tight lg:px-3 lg:text-base ${browseMode === "price" ? "lg:min-h-10 lg:py-1.5" : "lg:min-h-12 lg:py-2"} ${
                   selectedCategory === category
                     ? "border-emerald-500 bg-emerald-50 text-emerald-900"
                     : "border-transparent bg-slate-100 text-slate-700 hover:bg-slate-200"
@@ -386,7 +386,7 @@ const OrderingScreen = () => {
           <div className="flex min-w-0 flex-1 flex-col bg-slate-50">
             {/* Keep the Surface Go controls outside the scroll area. This
                 avoids menu cards showing behind a sticky overlay. */}
-            <div className="z-20 border-b border-slate-200 bg-white px-3 py-3 shadow-sm sm:px-4 2xl:hidden">
+            <div className="z-20 border-b border-slate-200 bg-white px-3 py-3 shadow-sm sm:px-4 lg:hidden">
               <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 sm:gap-3">
                 <button
                   onClick={() => setIsBrowseOpen(true)}
@@ -452,7 +452,7 @@ const OrderingScreen = () => {
 
             <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
             <div className="mb-6">
-              <div className="mb-6 hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:rounded-3xl sm:p-6 2xl:block">
+              <div className="mb-5 hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:block">
                 <div className="flex items-center gap-3 sm:gap-5">
                   {currentEmployee.photo ? (
                     <img
@@ -469,7 +469,7 @@ const OrderingScreen = () => {
 
                   <div className="flex-1">
                     <div
-                      className="text-xl font-bold text-slate-900 sm:text-3xl"
+                      className="text-xl font-bold text-slate-900 lg:text-2xl"
                       style={{ fontFamily: "Outfit" }}
                     >
                       {currentEmployee.display_name}
@@ -543,7 +543,7 @@ const OrderingScreen = () => {
               </div>
               )}
 
-              <div className="mb-8 hidden flex-col gap-3 2xl:flex 2xl:flex-row">
+              <div className="mb-5 hidden flex-col gap-3 lg:flex lg:flex-row">
                 <input
                   data-testid="menu-search-input-desktop"
                   type="text"
@@ -577,11 +577,11 @@ const OrderingScreen = () => {
                 No items found
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3 sm:gap-4 2xl:grid-cols-3 2xl:gap-6">
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3 xl:gap-5">
                 {filteredItems.map((item) => (
                   <div
                     key={item.id}
-                    className={`flex min-h-40 flex-col rounded-2xl border bg-white p-3 transition-[border-color,box-shadow,transform] duration-200 sm:min-h-44 sm:p-4 2xl:min-h-64 2xl:rounded-3xl 2xl:p-5 ${
+                    className={`flex min-h-40 flex-col rounded-2xl border bg-white p-3 transition-[border-color,box-shadow,transform] duration-200 sm:min-h-44 sm:p-4 lg:min-h-[210px] lg:p-4 ${
                       item.current_stock === 0
                         ? "border-slate-200 opacity-50"
                         : "border-slate-200 shadow-sm hover:-translate-y-1 hover:border-emerald-400 hover:shadow-xl"
@@ -604,7 +604,7 @@ const OrderingScreen = () => {
                         </div>
                       )}
 
-                      <div className="mt-3 text-2xl font-extrabold tracking-tight text-emerald-600 sm:text-3xl 2xl:mt-4 2xl:text-4xl">
+                      <div className="mt-3 text-2xl font-extrabold tracking-tight text-emerald-600 sm:text-3xl">
                         ${item.price.toFixed(2)}
                       </div>
 
@@ -657,7 +657,7 @@ const OrderingScreen = () => {
             )}
             </div>
 
-            <div className="border-t border-slate-200 bg-white p-3 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] sm:px-4 2xl:hidden">
+            <div className="border-t border-slate-200 bg-white p-3 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] sm:px-4 lg:hidden">
             <button
               data-testid="open-cart-btn"
               onClick={() => setIsCartOpen(true)}
@@ -686,7 +686,7 @@ const OrderingScreen = () => {
 
           {/* Cart Pane */}
           <div
-            className={`h-full flex-col bg-white border-l border-slate-100 2xl:relative 2xl:z-auto 2xl:flex 2xl:w-[320px] 2xl:flex-shrink-0 ${
+            className={`h-full flex-col bg-white border-l border-slate-100 lg:relative lg:z-auto lg:flex lg:w-[320px] lg:flex-shrink-0 ${
               isCartOpen
                 ? "fixed inset-y-0 right-0 z-50 flex w-[min(92vw,380px)] shadow-2xl"
                 : "hidden"
@@ -706,7 +706,7 @@ const OrderingScreen = () => {
                 </h2>
                 <button
                   onClick={() => setIsCartOpen(false)}
-                  className="ml-auto flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 2xl:hidden"
+                  className="ml-auto flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 lg:hidden"
                   aria-label="Close cart"
                 >
                   <X className="h-5 w-5" />

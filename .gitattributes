@@ -1,0 +1,6 @@
+# Keep documentation and source files consistent across Windows workstations.
+*.md text eol=lf
+*.js text eol=lf
+*.jsx text eol=lf
+*.cjs text eol=lf
+*.json text eol=lf

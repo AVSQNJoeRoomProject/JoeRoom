@@ -78,7 +78,12 @@ bug fixes are included.
       { "text": "The Beer Shout action is easier to find while choosing a card or ordering.", "type": "improvement", "origin": "internal" },
       { "text": "Clearer prompts help avoid accidental large orders.", "type": "improvement", "origin": "internal" },
       { "text": "Recently used cards also stay in the employee directory, so they are easier to find.", "type": "improvement", "origin": "internal" },
-      { "text": "Text, cards, and touch controls are larger and easier to use on the Surface.", "type": "improvement", "origin": "internal" }
+      { "text": "Text, cards, and touch controls are larger and easier to use on the Surface.", "type": "improvement", "origin": "internal" },
+      { "text": "The ordering screen keeps categories and your cart visible on wider displays, with more compact readable item cards.", "type": "improvement", "origin": "internal" },
+      { "text": "The category list is more compact on wider screens, so common categories stay visible together.", "type": "improvement", "origin": "internal" },
+      { "text": "Price groups are compact on wider screens, so the full list stays visible together.", "type": "improvement", "origin": "internal" },
+      { "text": "Development previews now use the same 3:2 screen shape as the Surface Go 3.", "type": "improvement", "origin": "internal" },
+      { "text": "Drinks now open normally when there is no active Beer Shout.", "type": "bug", "origin": "user" }
     ]
   }
 }

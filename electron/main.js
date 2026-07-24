@@ -122,14 +122,17 @@ function isBackendPortInUse() {
 }
 
 async function createWindow() {
+  const isDevelopment = !app.isPackaged;
   const win = new BrowserWindow({
-    // The Surface Go 3 is the primary kiosk device. Start in a clean,
-    // borderless full-screen view but keep it easy to leave with F11.
+    // A Surface Go 3 is 1920x1280 (3:2). At its normal 150% Windows scale,
+    // that is a 1280x853 logical-pixel viewport. Development uses that exact
+    // preview size; the installed kiosk remains full-screen on the device.
     width: 1280,
-    height: 800,
+    height: 853,
+    useContentSize: isDevelopment,
     minWidth: 1024,
-    minHeight: 720,
-    fullscreen: true,
+    minHeight: 683,
+    fullscreen: app.isPackaged,
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,
@@ -157,7 +160,6 @@ async function createWindow() {
     win.loadFile(path.join(__dirname, "..", "frontend", "build", "index.html"));
   } else {
     await win.loadURL("http://localhost:3000");
-    win.webContents.openDevTools();
   }
 }
 
