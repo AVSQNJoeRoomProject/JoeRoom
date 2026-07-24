@@ -46,3 +46,11 @@
 - Use Terra for ordinary investigation and focused implementation.
 - Use Sol for billing or database decisions, multi-file integration, unclear bugs, and final review.
 - Parallelize only independent read-only investigation or isolated worktrees. Never let concurrent writers touch the same files or a live database.
+
+## Code-mode tool concurrency
+
+- In Code Mode, when functions.exec is available, batch independent tool calls within a bounded stage into one functions.exec invocation.
+- Prefer await Promise.allSettled([...]) for independent inspections, diagnostics, and verification where partial results remain useful. Inspect every result.
+- Use await Promise.all([...]) only when every call must succeed for the stage to proceed and any later results are not needed if one fails. It does not cancel already-started calls.
+- Keep dependencies, waits/resumes, approvals, conflicting mutations, shared-output builds, live mutations, patches, and investigations driven by earlier results sequential.
+- Do not split otherwise independent, batchable inspections across separate outer tool calls.
