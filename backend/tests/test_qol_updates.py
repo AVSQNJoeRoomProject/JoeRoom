@@ -804,6 +804,53 @@ def test_blacklist_timer_starts_at_blacklist_threshold_and_is_refreshed_on_list(
         assert refreshed["blacklisted"] is True
 
 
+def test_immediate_blacklist_is_strict_and_keeps_delayed_timer_running():
+    with setup_client() as client:
+        settings = client.put(
+            "/api/settings",
+            json={
+                "blacklist_balance_threshold": 100,
+                "blacklist_days_threshold": 28,
+                "immediate_blacklist_balance_threshold": 200,
+            },
+        )
+        assert settings.status_code == 200, settings.text
+        assert client.get("/api/settings").json()["immediate_blacklist_balance_threshold"] == 200
+
+        employee = create_employee(client, balance=200)
+        employee_id = employee["id"]
+        assert client.get(f"/api/employees/{employee_id}").json()["blacklisted"] is False
+
+        client.put(f"/api/employees/{employee_id}", json={"balance": 201})
+        immediately_blacklisted = client.get(f"/api/employees/{employee_id}").json()
+        assert immediately_blacklisted["blacklisted"] is True
+        assert immediately_blacklisted["blacklist_exceeded_since"]
+
+        client.put(f"/api/employees/{employee_id}", json={"balance": 150})
+        before_delayed_rule = client.get(f"/api/employees/{employee_id}").json()
+        assert before_delayed_rule["blacklisted"] is False
+        assert before_delayed_rule["blacklist_exceeded_since"]
+
+        run(
+            db.employees.update_one(
+                {"id": employee_id},
+                {"$set": {"blacklist_exceeded_since": (datetime.now(timezone.utc) - timedelta(days=29)).isoformat()}},
+            )
+        )
+        after_delayed_rule = client.get(f"/api/employees/{employee_id}").json()
+        assert after_delayed_rule["blacklisted"] is True
+
+
+def test_employee_update_can_apply_committee_blacklist():
+    with setup_client() as client:
+        employee = create_employee(client)
+        result = client.put(f"/api/employees/{employee['id']}", json={"blacklisted": True})
+
+        assert result.status_code == 200, result.text
+        assert result.json()["committee_blacklisted"] is True
+        assert result.json()["blacklisted"] is True
+
+
 def test_mail_failure_message_is_safe_and_actionable():
     reason = _email_failure_reason(smtplib.SMTPAuthenticationError(535, b"Credentials rejected"))
     assert "App Password" in reason

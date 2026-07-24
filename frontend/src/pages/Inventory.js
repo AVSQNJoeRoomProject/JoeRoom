@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Plus, Minus, Package, AlertTriangle, Download, Printer, Check, X, ArrowRightLeft, Store, Warehouse, Search, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
+import TouchNumberInput from '../components/ui/TouchNumberInput';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -605,7 +606,7 @@ const Inventory = () => {
             </div>
             <div className="mt-6 grid grid-cols-2 gap-3 text-center text-sm font-semibold"><div className="rounded-2xl bg-sky-50 p-4 text-sky-800"><div className="text-xs font-medium text-sky-700">In storage now</div><div className="mt-1 text-2xl font-bold">{moveItem.storage_stock || 0}</div></div><div className="rounded-2xl bg-emerald-50 p-4 text-emerald-800"><div className="text-xs font-medium text-emerald-700">Ready to sell now</div><div className="mt-1 text-2xl font-bold">{moveItem.current_stock}</div></div></div>
             <label className="mt-6 block text-lg font-semibold text-slate-800">How many are you putting on the shelf or in the fridge?</label>
-            <input data-testid="move-to-sale-quantity-input" type="number" min="1" max={moveItem.storage_stock || 0} inputMode="numeric" value={moveQuantity} onChange={(event) => setMoveQuantity(event.target.value)} autoFocus className="mt-2 h-14 w-full rounded-xl border-2 border-slate-300 px-4 text-xl font-semibold outline-none focus:border-emerald-500" />
+            <TouchNumberInput data-testid="move-to-sale-quantity-input" min={1} max={moveItem.storage_stock || 0} value={moveQuantity} onChange={setMoveQuantity} ariaLabel="Move quantity" autoFocus className="mt-2" />
             <p className="mt-3 text-sm leading-6 text-slate-500">These items will become available for employees to order immediately. Storage stock stays unavailable until moved.</p>
             <div className="mt-6 flex gap-3"><button type="button" onClick={() => { setMoveItem(null); setMoveQuantity('1'); }} disabled={movingStock} className="h-14 flex-1 rounded-xl border-2 border-slate-300 font-semibold text-slate-700 disabled:opacity-50">Cancel</button><button data-testid="confirm-move-to-sale-btn" type="button" onClick={moveToSale} disabled={movingStock} className="h-14 flex-1 rounded-xl bg-emerald-600 font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50">{movingStock ? 'Moving…' : 'Move to shelf/fridge'}</button></div>
           </div>

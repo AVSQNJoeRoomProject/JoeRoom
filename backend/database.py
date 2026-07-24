@@ -46,6 +46,7 @@ class SettingsDB(SQLModel, table=True):
     warning_days_threshold: int = 14
     blacklist_balance_threshold: float = 100.0
     blacklist_days_threshold: int = 28
+    immediate_blacklist_balance_threshold: float = 200.0
     committee_notification_email: str = ""
 
 
@@ -277,6 +278,13 @@ def create_db_and_tables():
                 text(
                     "ALTER TABLE settings "
                     "ADD COLUMN committee_notification_email VARCHAR NOT NULL DEFAULT ''"
+                )
+            )
+        if "immediate_blacklist_balance_threshold" not in settings_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE settings "
+                    "ADD COLUMN immediate_blacklist_balance_threshold FLOAT NOT NULL DEFAULT 200"
                 )
             )
         if "stock_location" not in inventory_history_columns:

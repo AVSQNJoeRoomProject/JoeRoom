@@ -763,6 +763,13 @@ Orders decrease only Ready-to-sell shelf/fridge stock. Storage stock is not orde
 
 The installer updates program files. Live database and device email configuration are intentionally outside the program folder, so an ordinary installer update should not overwrite them.
 
+## Blacklist controls and touch numeric entry — 24 July 2026
+
+- Added a configurable immediate blacklist balance, defaulting to $200. A balance over this value suspends the card straight away while the separate $100-for-28-days timer continues independently and resets only when the balance returns to $100 or below.
+- Added an explicit `Blacklist immediately` control to Edit Employee. It shows the existing committee blacklist status and cannot silently clear a suspension; Clear blacklist remains a separate deliberate action.
+- Replaced committee-facing browser number spinners with large touch controls for balances, thresholds, stock, quantities, and Beer Shout amounts. Direct entry remains available through both the touch numeric keypad and an attached keyboard.
+- Safety verification: focused immediate-blacklist and touch-control tests passed; backend temporary-database suites passed (39 tests); frontend production build compiled successfully. The installed committee database, Surface device, and real Master workbook were not accessed.
+
 ## Operating model
 
 JoeRoom is a small social-club workplace service, not a public retail site. One shared device accepts purchases; the committee manages the operational and billing process. Design changes should keep that model simple, fast, recoverable, and understandable by committee members who are not software specialists.

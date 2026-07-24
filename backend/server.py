@@ -585,6 +585,7 @@ class Settings(BaseModel):
     warning_days_threshold: int = 14
     blacklist_balance_threshold: float = 100.0
     blacklist_days_threshold: int = 28
+    immediate_blacklist_balance_threshold: float = 200.0
     committee_notification_email: str = ""
     email_notifications_ready: bool = False
     email_delivery_method: str = ""
@@ -599,6 +600,7 @@ class SettingsUpdate(BaseModel):
     warning_days_threshold: Optional[int] = None
     blacklist_balance_threshold: Optional[float] = None
     blacklist_days_threshold: Optional[int] = None
+    immediate_blacklist_balance_threshold: Optional[float] = None
     committee_notification_email: Optional[str] = None
 
 class SetupRequest(BaseModel):
@@ -914,6 +916,7 @@ async def complete_setup(request: SetupRequest):
         "warning_days_threshold": 14,
         "blacklist_balance_threshold": 100.0,
         "blacklist_days_threshold": 28,
+        "immediate_blacklist_balance_threshold": 200.0,
         "committee_notification_email": "",
     }
     await db.settings.delete_many({})
@@ -932,6 +935,7 @@ async def get_settings():
         "warning_days_threshold": 14,
         "blacklist_balance_threshold": 100.0,
         "blacklist_days_threshold": 28,
+        "immediate_blacklist_balance_threshold": 200.0,
         "committee_notification_email": "",
     }
     updates = {}
@@ -968,6 +972,10 @@ async def update_settings(update: SettingsUpdate):
         update_dict["committee_notification_email"] = address
     
     await db.settings.update_one({}, {"$set": update_dict})
+    if {"blacklist_balance_threshold", "blacklist_days_threshold", "immediate_blacklist_balance_threshold"} & update_dict.keys():
+        employees = await db.employees.find({}, {"_id": 0, "id": 1}).to_list(10000)
+        for employee in employees:
+            await check_and_update_blacklist(employee["id"])
     return {"message": "Settings updated successfully"}
 
 
@@ -1406,6 +1414,10 @@ async def update_employee(employee_id: str, update: EmployeeUpdate):
     if not update_dict:
         raise HTTPException(status_code=400, detail="No fields to update")
     
+    if update_dict.pop("blacklisted", None) is True:
+        update_dict["committee_blacklisted"] = True
+        update_dict["blacklisted"] = True
+
     # Handle balance changes with new blacklist logic
     if "balance" in update_dict:
         await db.employees.update_one({"id": employee_id}, {"$set": update_dict})
@@ -1510,6 +1522,7 @@ async def check_and_update_blacklist(employee_id: str):
     warning_threshold = settings.get("warning_balance_threshold", 40.0)
     blacklist_threshold = settings.get("blacklist_balance_threshold", 100.0)
     blacklist_days = settings.get("blacklist_days_threshold", 28)
+    immediate_blacklist_threshold = settings.get("immediate_blacklist_balance_threshold", 200.0)
 
     employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
     if not employee:
@@ -1545,9 +1558,11 @@ async def check_and_update_blacklist(employee_id: str):
         days_diff = (now - exceeded_date).days
         should_blacklist = days_diff >= blacklist_days
 
+    should_blacklist_immediately = balance > immediate_blacklist_threshold
+
     # A committee suspension always wins; automatic suspension is recalculated
     # so it is removed when a balance falls below the configured threshold.
-    effective_blacklist = should_blacklist or committee_blacklisted
+    effective_blacklist = should_blacklist or should_blacklist_immediately or committee_blacklisted
     if employee.get("blacklisted", False) != effective_blacklist:
         updates["blacklisted"] = effective_blacklist
 

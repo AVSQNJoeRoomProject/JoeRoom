@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
+import TouchNumberInput from "../components/ui/TouchNumberInput";
 import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartBreakdown, getBeerShoutCartTotal, getBeerShoutExpiry, getUnusuallyLargeCartItems, requiresLargeOrderConfirmation, shouldOfferBeerShout } from "../features/beerShout/beerShoutUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
@@ -841,7 +842,7 @@ const OrderingScreen = () => {
 
       {startShoutOpen && (
         <BeerShoutModal title="Start Beer Shout" onClose={() => setStartShoutOpen(false)}>
-          <label className="block font-semibold text-slate-700">Maximum amount<input data-testid="beer-shout-amount" type="number" min="0.01" step="0.50" value={shoutAmount} onChange={(event) => setShoutAmount(event.target.value)} className="mt-2 h-14 w-full rounded-xl border-2 border-slate-300 px-4 text-xl font-bold outline-none focus:border-amber-500" /></label>
+          <label className="block font-semibold text-slate-700">Maximum amount<TouchNumberInput data-testid="beer-shout-amount" min={0.01} step={0.5} allowDecimal value={shoutAmount} onChange={setShoutAmount} ariaLabel="Beer Shout maximum amount" className="mt-2" /></label>
           <p className="mt-5 font-semibold text-slate-700">How long should it run?</p><div className="mt-2 grid grid-cols-3 gap-2">{[["1", "1 hour"], ["2", "2 hours"], ["end-of-day", "End today"]].map(([value, label]) => <button key={value} type="button" onClick={() => setShoutDuration(value)} className={`h-14 rounded-xl font-bold ${shoutDuration === value ? "bg-amber-600 text-white" : "border border-slate-300 bg-white text-slate-700"}`}>{label}</button>)}</div>
           <button type="button" disabled={!Number(shoutAmount) || Number(shoutAmount) <= 0} onClick={() => setStartShoutConfirmOpen(true)} className="mt-6 h-14 w-full rounded-2xl bg-amber-600 font-bold text-white disabled:opacity-50">Review Beer Shout</button>
         </BeerShoutModal>

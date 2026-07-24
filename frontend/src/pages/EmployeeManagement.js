@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { compressImageToBase64 } from "../utils/imageUtils";
+import TouchNumberInput from "../components/ui/TouchNumberInput";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -35,6 +36,7 @@ const EmployeeManagement = () => {
     display_name: "",
     balance: "0",
     active: true,
+    blacklisted: false,
     photo: null,
   });
   const fileInputRef = useRef(null);
@@ -77,6 +79,8 @@ const EmployeeManagement = () => {
         balance: parseFloat(formData.balance),
       };
 
+      if (!editingEmployee) delete data.blacklisted;
+
       if (editingEmployee) {
         await axios.put(`${API}/employees/${editingEmployee.id}`, data);
         toast.success("Employee updated");
@@ -103,6 +107,7 @@ const EmployeeManagement = () => {
       display_name: employee.display_name,
       balance: employee.balance.toString(),
       active: employee.active,
+      blacklisted: employee.committee_blacklisted,
       photo: employee.photo || null,
     });
     setShowModal(true);
@@ -160,6 +165,7 @@ const EmployeeManagement = () => {
       display_name: "",
       balance: "0",
       active: true,
+      blacklisted: false,
       photo: null,
     });
   };
@@ -638,19 +644,30 @@ const EmployeeManagement = () => {
                 <label className="block text-lg font-semibold text-slate-700 mb-2">
                   Balance
                 </label>
-                <input
+                <TouchNumberInput
                   data-testid="employee-balance-input"
-                  type="number"
-                  step="1"
                   required
                   value={formData.balance}
-                  onChange={(e) =>
-                    setFormData({ ...formData, balance: e.target.value })
-                  }
-                  className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                  onChange={(balance) => setFormData({ ...formData, balance })}
+                  step={1}
+                  allowDecimal
+                  ariaLabel="Balance"
                 />
-                <p className="mt-2 text-sm text-slate-500">Use the arrows for $1 changes, or type an exact amount when cents are needed.</p>
+                <p className="mt-2 text-sm text-slate-500">Use the large buttons for $1 changes, or type an exact amount when cents are needed.</p>
               </div>
+              {editingEmployee && (
+                <div className="flex items-center gap-3 rounded-xl border-2 border-red-200 bg-red-50 p-3">
+                  <input
+                    data-testid="employee-blacklist-checkbox"
+                    type="checkbox"
+                    checked={formData.blacklisted}
+                    onChange={(e) => setFormData({ ...formData, blacklisted: e.target.checked })}
+                    disabled={editingEmployee.committee_blacklisted}
+                    className="h-6 w-6 rounded border-2 border-red-300 disabled:opacity-70"
+                  />
+                  <label className="text-lg font-semibold text-red-900">{editingEmployee.committee_blacklisted ? "Blacklisted by committee — use Clear blacklist to remove" : "Blacklist immediately"}</label>
+                </div>
+              )}
               <div className="flex items-center gap-3">
                 <input
                   data-testid="employee-active-checkbox"

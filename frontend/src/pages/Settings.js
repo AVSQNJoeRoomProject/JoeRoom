@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Lock, Save, Info, AlertTriangle, Database, Download, ShieldCheck, Upload, Mail, Send } from 'lucide-react';
 import { toast } from 'sonner';
+import TouchNumberInput from '../components/ui/TouchNumberInput';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -15,7 +16,8 @@ const Settings = () => {
     warning_balance_threshold: 40,
     warning_days_threshold: 14,
     blacklist_balance_threshold: 100,
-    blacklist_days_threshold: 28
+    blacklist_days_threshold: 28,
+    immediate_blacklist_balance_threshold: 200
   });
   const [loading, setLoading] = useState(false);
   const [savingThresholds, setSavingThresholds] = useState(false);
@@ -44,7 +46,8 @@ const Settings = () => {
         warning_balance_threshold: response.data.warning_balance_threshold ?? 40,
         warning_days_threshold: response.data.warning_days_threshold ?? 14,
         blacklist_balance_threshold: response.data.blacklist_balance_threshold ?? 100,
-        blacklist_days_threshold: response.data.blacklist_days_threshold ?? 28
+        blacklist_days_threshold: response.data.blacklist_days_threshold ?? 28,
+        immediate_blacklist_balance_threshold: response.data.immediate_blacklist_balance_threshold ?? 200
       });
     } catch (error) {
       console.error('Failed to load settings');
@@ -154,7 +157,8 @@ const Settings = () => {
         warning_balance_threshold: parseFloat(thresholds.warning_balance_threshold),
         warning_days_threshold: parseInt(thresholds.warning_days_threshold),
         blacklist_balance_threshold: parseFloat(thresholds.blacklist_balance_threshold),
-        blacklist_days_threshold: parseInt(thresholds.blacklist_days_threshold)
+        blacklist_days_threshold: parseInt(thresholds.blacklist_days_threshold),
+        immediate_blacklist_balance_threshold: parseFloat(thresholds.immediate_blacklist_balance_threshold)
       });
       toast.success('Thresholds updated successfully');
       loadSettings();
@@ -378,23 +382,23 @@ const Settings = () => {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="block text-sm font-semibold text-slate-700 mb-2">Balance ($)</label>
-                  <input
+                  <TouchNumberInput
                     data-testid="warning-balance-input"
-                    type="number"
-                    step="0.01"
                     value={thresholds.warning_balance_threshold}
-                    onChange={(e) => setThresholds({...thresholds, warning_balance_threshold: e.target.value})}
-                    className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                    onChange={(warning_balance_threshold) => setThresholds({...thresholds, warning_balance_threshold})}
+                    step={1}
+                    allowDecimal
+                    ariaLabel="Warning balance"
                   />
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-slate-700 mb-2">Days</label>
-                  <input
+                  <TouchNumberInput
                     data-testid="warning-days-input"
-                    type="number"
                     value={thresholds.warning_days_threshold}
-                    onChange={(e) => setThresholds({...thresholds, warning_days_threshold: e.target.value})}
-                    className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                    onChange={(warning_days_threshold) => setThresholds({...thresholds, warning_days_threshold})}
+                    min={0}
+                    ariaLabel="Warning days"
                   />
                 </div>
               </div>
@@ -408,25 +412,43 @@ const Settings = () => {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="block text-sm font-semibold text-slate-700 mb-2">Balance ($)</label>
-                  <input
+                  <TouchNumberInput
                     data-testid="blacklist-balance-input"
-                    type="number"
-                    step="0.01"
                     value={thresholds.blacklist_balance_threshold}
-                    onChange={(e) => setThresholds({...thresholds, blacklist_balance_threshold: e.target.value})}
-                    className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                    onChange={(blacklist_balance_threshold) => setThresholds({...thresholds, blacklist_balance_threshold})}
+                    step={1}
+                    allowDecimal
+                    ariaLabel="Delayed blacklist balance"
                   />
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-slate-700 mb-2">Days</label>
-                  <input
+                  <TouchNumberInput
                     data-testid="blacklist-days-input"
-                    type="number"
                     value={thresholds.blacklist_days_threshold}
-                    onChange={(e) => setThresholds({...thresholds, blacklist_days_threshold: e.target.value})}
-                    className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                    onChange={(blacklist_days_threshold) => setThresholds({...thresholds, blacklist_days_threshold})}
+                    min={0}
+                    ariaLabel="Delayed blacklist days"
                   />
                 </div>
+              </div>
+            </div>
+
+            <div className="bg-red-100 border border-red-300 rounded-xl p-4">
+              <h3 className="font-bold text-red-950 mb-2">Immediate Blacklist Threshold</h3>
+              <p className="text-sm text-red-900 mb-4">
+                Users are automatically blacklisted as soon as their balance exceeds this amount.
+              </p>
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-2">Balance ($)</label>
+                <TouchNumberInput
+                  data-testid="immediate-blacklist-balance-input"
+                  value={thresholds.immediate_blacklist_balance_threshold}
+                  onChange={(immediate_blacklist_balance_threshold) => setThresholds({...thresholds, immediate_blacklist_balance_threshold})}
+                  step={1}
+                  allowDecimal
+                  ariaLabel="Immediate blacklist balance"
+                />
               </div>
             </div>
 
