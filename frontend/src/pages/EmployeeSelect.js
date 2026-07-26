@@ -265,7 +265,7 @@ const EmployeeSelect = () => {
         {/* Header */}
 
         <AppHeader
-          title="Employee Selection"
+          title="USER SELECTION"
           actions={
             <button
               data-testid="committee-login-btn"
