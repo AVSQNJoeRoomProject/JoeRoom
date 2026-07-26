@@ -2,6 +2,8 @@
 
 This guide is only for the person maintaining the JoeRoom source code and creating installers. Committee members should use the installed app and the [Committee Handbook](00%20-%20Committee%20Handbook.md), not these commands.
 
+For a newcomer-friendly overview of both committee operation and technical maintenance, start with the [Complete Guidebook](07%20-%20JoeRoom%20Complete%20Guidebook.md). The matching Word and PDF copies are kept beside it for offline handover.
+
 ## What this project contains
 
 | Folder/file | Purpose |

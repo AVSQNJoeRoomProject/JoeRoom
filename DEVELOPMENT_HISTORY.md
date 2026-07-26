@@ -121,6 +121,14 @@ release-artifact/updater test suites passed locally. The partially uploaded
 beta.4 release requires a re-run after the workflow correction or manual
 completion with its local `latest.yml` and blockmap.
 
+### Complete newcomer guidebook (26 July 2026)
+
+Added a single beginner-first handover guide covering daily use, backups,
+billing, Gmail, PC moves, remote updates, safe Git/GitHub maintenance, and
+troubleshooting. It is kept in Markdown for maintenance, plus matching Word
+and PDF copies in `docs` so a future committee or technical maintainer can use
+it without needing a GitHub account or source-tool knowledge.
+
 # 1. Project Overview
 
 ## Purpose of JoeRoom
