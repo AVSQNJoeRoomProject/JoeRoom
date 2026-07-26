@@ -1,0 +1,55 @@
+name: Publish JoeRoom release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Confirm release tag matches package version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          if ("${{ github.ref_name }}" -ne "v$version") {
+            throw "Tag v${{ github.ref_name }} does not match package version v$version."
+          }
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          npm ci
+          npm ci --prefix frontend
+          python -m venv backend\venv
+          backend\venv\Scripts\python.exe -m pip install -r backend\requirements.txt -r backend\requirements-dev.txt
+
+      - name: Run focused safety checks
+        shell: pwsh
+        run: |
+          node --test electron\release-config.test.js electron\updater.test.js scripts\check-update-release.test.cjs
+          powershell -ExecutionPolicy Bypass -File .\scripts\verify-safe.ps1
+
+      - name: Build and publish compiled release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN }}
+        run: |
+          npm run dist -- --publish always
+          npm run check:update-release -- .\dist

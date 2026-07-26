@@ -1,6 +1,8 @@
 from pathlib import Path
+from datetime import datetime
 import os
 import shutil
+import sqlite3
 import sys
 from typing import Any, Dict, List, Optional, Type
 
@@ -212,7 +214,49 @@ class BeerShoutUseDB(SQLModel, table=True):
     used_at: str
 
 
+COMPATIBILITY_COLUMNS = {
+    "menu_items": {"price_group", "storage_stock", "reorder_trigger_level"},
+    "export_history": {"cycle_name"},
+    "settings": {"committee_notification_email", "immediate_blacklist_balance_threshold"},
+    "employees": {"blacklist_exceeded_since", "temporary", "temporary_expires_at", "self_registered"},
+    "inventory_history": {"stock_location"},
+    "billing_cycles": {"removed_from_print_bills", "beer_shout_settlement_ids", "beer_shout_settlement_snapshot"},
+    "beer_shouts": {"settlement_amount", "settlement_finalized_at"},
+}
+
+
+def _schema_needs_compatibility_migration() -> bool:
+    inspector = inspect(engine)
+    existing_tables = set(inspector.get_table_names())
+    if not existing_tables:
+        return False
+    if set(SQLModel.metadata.tables) - existing_tables:
+        return True
+    return any(
+        required_columns - {column["name"] for column in inspector.get_columns(table_name)}
+        for table_name, required_columns in COMPATIBILITY_COLUMNS.items()
+    )
+
+
+def _create_migration_backup() -> Path:
+    """Snapshot an existing SQLite database before applying additive schema changes."""
+    backup_dir = DATABASE_PATH.parent / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    backup_path = backup_dir / f"JoeRoom-before-migration-{timestamp}.db"
+    source = sqlite3.connect(str(DATABASE_PATH))
+    destination = sqlite3.connect(str(backup_path))
+    try:
+        source.backup(destination)
+    finally:
+        destination.close()
+        source.close()
+    return backup_path
+
+
 def create_db_and_tables():
+    if DATABASE_PATH.exists() and _schema_needs_compatibility_migration():
+        _create_migration_backup()
     SQLModel.metadata.create_all(engine)
 
     # SQLModel creates missing tables but does not add fields to existing ones.

@@ -493,8 +493,17 @@ def test_existing_database_gains_beer_shout_persistence_without_changing_orders(
         )
 
     monkeypatch.setattr(database, "engine", legacy_engine)
+    monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "legacy-joeroom.db")
     try:
         create_db_and_tables()
+
+        migration_backups = list((tmp_path / "backups").glob("JoeRoom-before-migration-*.db"))
+        assert len(migration_backups) == 1
+        backup_tables = set(inspect(create_sqlalchemy_engine(
+            f"sqlite:///{migration_backups[0]}",
+            connect_args={"check_same_thread": False},
+        )).get_table_names())
+        assert {"orders", "beer_shouts"} <= backup_tables
 
         table_names = set(inspect(legacy_engine).get_table_names())
         assert {"beer_shouts", "beer_shout_uses"} <= table_names

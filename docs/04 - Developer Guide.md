@@ -99,6 +99,39 @@ This builds the FastAPI executable, production frontend, and Windows NSIS instal
 
 Do not run `npm run dist` while another person is using the same source checkout for active work.
 
+## Remote Surface updates through GitHub Releases
+
+The packaged app checks the public `AVSQNJoeRoomProject/JoeRoom-Releases`
+repository directly. The private `JoeRoom` source repository and its GitHub
+Actions secret remain separate. The installed Surface contains no GitHub token,
+Node.js, npm, Git, or source checkout requirement.
+
+For each release:
+
+1. Increment the root `package.json` version and commit it. The first
+   updater-enabled version is `1.0.1-beta.4`; do not publish a lower version.
+2. Push an exactly matching tag such as `v1.0.1-beta.4` to the private source
+   repository, or start **Publish JoeRoom release** manually in GitHub Actions.
+3. The workflow uses `RELEASE_REPO_TOKEN` only while publishing the NSIS
+   installer, `.blockmap`, and `latest.yml` to `JoeRoom-Releases`.
+4. Back up the Surface through Settings before rollout. Install beta.4 manually
+   once; it is the bridge from the old manual installer to automatic updates.
+5. Later releases: in Committee Settings choose **Check for updates**, then
+   **Restart to install** after the download completes.
+6. After installation, smoke-test employee selection, a disposable order, and
+   Settings. Do not treat a build as proof that an installed update preserved
+   real data.
+
+The app never checks for remote updates in development mode. It does not
+restart automatically; a committee member must explicitly select the restart
+button after a download completes. The installed app checks once after startup
+and then every six hours while it is running. If a release includes a database
+schema change, JoeRoom first creates a timestamped SQLite snapshot in its local
+`backups` folder before applying its additive compatibility migration.
+Before installation, JoeRoom displays a native confirmation that reminds the
+committee to finish any order, edit, export, or backup; choosing **Not yet**
+leaves the downloaded update ready to install later.
+
 ## Installed-app data locations
 
 | Item | Installed-app location |

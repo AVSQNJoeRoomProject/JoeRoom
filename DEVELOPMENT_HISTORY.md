@@ -90,6 +90,24 @@ shown in the app; developer entries remain technical history only.
 }
 JOE_ROOM_UPDATE_END -->
 
+## Remote Surface updates (26 July 2026 source change)
+
+JoeRoom now has a packaged-app-only Electron update path for the public
+`AVSQNJoeRoomProject/JoeRoom-Releases` GitHub Releases repository. The Surface
+contains no GitHub token or local update-feed configuration, and
+shows Committee Settings status for checking, downloading, ready-to-install,
+or a non-blocking error. An update is installed only after the committee
+selects **Restart to install**; it does not alter the SQLite database, billing,
+or Gmail configuration.
+
+The release maintainer can validate a local output folder before publishing;
+it requires `latest.yml`, the NSIS installer, and its blockmap. Focused Node
+tests cover feed validation, local path selection, updater status/restart
+rules, six-hour periodic checking, non-sensitive lifecycle logs, release-artifact
+validation, and a legacy-database pre-migration snapshot. The frontend update-card test and
+production frontend build are recorded only after they are run. Packaging,
+public-host upload, and installed-Surface smoke testing remain release steps.
+
 # 1. Project Overview
 
 ## Purpose of JoeRoom

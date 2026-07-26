@@ -1,12 +1,55 @@
-const { app, BrowserWindow, dialog, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const { execFileSync, spawn } = require("child_process");
 const path = require("path");
 const http = require("http");
+const { GITHUB_RELEASE_CONFIG } = require("./release-config");
+const { createUpdaterService } = require("./updater");
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 let backendProcess;
 let backendStartTimer;
 let isQuitting = false;
 let isStoppingBackend = false;
+let mainWindow;
+let updateService = {
+  getStatus: () => ({ state: "unavailable", message: "Remote updates are available in the installed JoeRoom app." }),
+  check: async () => undefined,
+  restartToInstall: () => false,
+};
+
+function publishUpdateStatus(status) {
+  if (!mainWindow?.isDestroyed()) {
+    mainWindow.webContents.send("joeroom-updates:status-changed", status);
+  }
+}
+
+function initialiseRemoteUpdates() {
+  if (!app.isPackaged) return;
+
+  const { autoUpdater } = require("electron-updater");
+  updateService = createUpdaterService({
+    autoUpdater,
+    config: GITHUB_RELEASE_CONFIG,
+    publishStatus: publishUpdateStatus,
+    confirmRestart: () => dialog.showMessageBoxSync(mainWindow, {
+      type: "question",
+      buttons: ["Restart to install", "Not yet"],
+      defaultId: 1,
+      cancelId: 1,
+      title: "Install JoeRoom update",
+      message: "Restart JoeRoom to install the downloaded update?",
+      detail: "Finish any order, edit, export, or backup first. JoeRoom will close and reopen after installation.",
+    }) === 0,
+  });
+  setTimeout(() => {
+    updateService.check().catch(() => {});
+  }, 1_000);
+  updateService.startPeriodicChecks(UPDATE_CHECK_INTERVAL_MS);
+}
+
+ipcMain.handle("joeroom-updates:status", () => updateService.getStatus());
+ipcMain.handle("joeroom-updates:check", () => updateService.check());
+ipcMain.handle("joeroom-updates:restart", () => updateService.restartToInstall());
 
 function getBackendPath() {
   if (app.isPackaged) {
@@ -123,7 +166,7 @@ function isBackendPortInUse() {
 
 async function createWindow() {
   const isDevelopment = !app.isPackaged;
-  const win = new BrowserWindow({
+  mainWindow = new BrowserWindow({
     // A Surface Go 3 is 1920x1280 (3:2). At its normal 150% Windows scale,
     // that is a 1280x853 logical-pixel viewport. Development uses that exact
     // preview size; the installed kiosk remains full-screen on the device.
@@ -137,19 +180,20 @@ async function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      preload: path.join(__dirname, "preload.js"),
     },
   });
 
-  win.webContents.on("before-input-event", (event, input) => {
+  mainWindow.webContents.on("before-input-event", (event, input) => {
     if (input.type === "keyDown" && (input.key === "F11" || (input.control && input.shift && input.key.toLowerCase() === "f"))) {
-      win.setFullScreen(!win.isFullScreen());
+      mainWindow.setFullScreen(!mainWindow.isFullScreen());
       event.preventDefault();
     }
   });
 
   // Google sign-in must happen in the user's normal browser. This lets Google
   // redirect safely back to JoeRoom's local backend when authorisation ends.
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("https://accounts.google.com/")) {
       shell.openExternal(url);
     }
@@ -157,10 +201,12 @@ async function createWindow() {
   });
 
   if (app.isPackaged) {
-    win.loadFile(path.join(__dirname, "..", "frontend", "build", "index.html"));
+    await mainWindow.loadFile(path.join(__dirname, "..", "frontend", "build", "index.html"));
   } else {
-    await win.loadURL("http://localhost:3000");
+    await mainWindow.loadURL("http://localhost:3000");
   }
+
+  initialiseRemoteUpdates();
 }
 
 app.whenReady().then(async () => {

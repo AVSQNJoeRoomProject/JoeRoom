@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Lock, Save, Info, AlertTriangle, Database, Download, ShieldCheck, Upload, Mail, Send } from 'lucide-react';
 import { toast } from 'sonner';
 import TouchNumberInput from '../components/ui/TouchNumberInput';
+import RemoteUpdateCard from '../components/RemoteUpdateCard';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -254,10 +255,7 @@ const Settings = () => {
               </div>
             </div>
           </div>
-          <div className="mt-6 bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-blue-800">
-            <strong>How to update:</strong> Contact your system administrator to deploy the latest version.
-            All committee members will automatically receive updates the next time they access the app.
-          </div>
+          <RemoteUpdateCard />
         </div>
 
         {/* Committee email alerts */}
