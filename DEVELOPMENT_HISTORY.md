@@ -108,6 +108,19 @@ validation, and a legacy-database pre-migration snapshot. The frontend update-ca
 production frontend build are recorded only after they are run. Packaging,
 public-host upload, and installed-Surface smoke testing remain release steps.
 
+### Release publishing correction (26 July 2026)
+
+The first public prerelease exposed an electron-builder publishing race: its
+installer reached GitHub while the matching `latest.yml` and blockmap did not.
+The workflow now builds without direct publishing, validates the complete local
+update set, creates or reuses one public prerelease through GitHub CLI, and
+uploads the installer, blockmap, and manifest together. The workflow-only
+`RELEASE_REPO_TOKEN` remains the sole credential used for this action; the
+installed app still has no token. A focused workflow-policy test and the
+release-artifact/updater test suites passed locally. The partially uploaded
+beta.4 release requires a re-run after the workflow correction or manual
+completion with its local `latest.yml` and blockmap.
+
 # 1. Project Overview
 
 ## Purpose of JoeRoom

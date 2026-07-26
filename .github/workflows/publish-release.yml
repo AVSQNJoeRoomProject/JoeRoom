@@ -46,10 +46,31 @@ jobs:
           node --test electron\release-config.test.js electron\updater.test.js scripts\check-update-release.test.cjs
           powershell -ExecutionPolicy Bypass -File .\scripts\verify-safe.ps1
 
-      - name: Build and publish compiled release assets
+      - name: Build release assets without publishing
+        shell: pwsh
+        run: |
+          npm run dist -- --publish never
+          npm run check:update-release -- .\dist
+
+      - name: Publish the verified Windows update release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN }}
         run: |
-          npm run dist -- --publish always
-          npm run check:update-release -- .\dist
+          $version = node -p "require('./package.json').version"
+          $tag = "v$version"
+          $releaseRepo = "AVSQNJoeRoomProject/JoeRoom-Releases"
+
+          gh release view $tag --repo $releaseRepo 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $releaseRepo --title "JoeRoom $version" --prerelease --notes "JoeRoom $version"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not create public release $tag."
+            }
+          }
+
+          gh release upload $tag --repo $releaseRepo `
+            .\dist\latest.yml `
+            ".\dist\JoeRoom-Setup-$version.exe" `
+            ".\dist\JoeRoom-Setup-$version.exe.blockmap" `
+            --clobber

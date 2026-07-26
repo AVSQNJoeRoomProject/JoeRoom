@@ -112,8 +112,11 @@ For each release:
    updater-enabled version is `1.0.1-beta.4`; do not publish a lower version.
 2. Push an exactly matching tag such as `v1.0.1-beta.4` to the private source
    repository, or start **Publish JoeRoom release** manually in GitHub Actions.
-3. The workflow uses `RELEASE_REPO_TOKEN` only while publishing the NSIS
-   installer, `.blockmap`, and `latest.yml` to `JoeRoom-Releases`.
+3. The workflow builds the NSIS installer without publishing, verifies its
+   `latest.yml` and `.blockmap`, then creates or reuses the matching public
+   prerelease and uploads the three verified files. It uses
+   `RELEASE_REPO_TOKEN` only for that GitHub Actions publishing step; do not
+   create the public-repository tag or release manually.
 4. Back up the Surface through Settings before rollout. Install beta.4 manually
    once; it is the bridge from the old manual installer to automatic updates.
 5. Later releases: in Committee Settings choose **Check for updates**, then
