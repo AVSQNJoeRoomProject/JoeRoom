@@ -20,6 +20,11 @@ Before making a release from a later working tree, check Git status and commit a
 - The instructions explicitly require reviewing `git status` and adding only the files from the intended change. They prohibit `git add .` and exclude local database folders, backups, secrets, OAuth files, installers, and build output.
 - The matching Word and PDF guidebook copies were regenerated from the Markdown source. Structural checks confirmed the new publishing heading, generic version command, push command, and database warning in both files. Visual DOCX page rendering was not available because LibreOffice is not installed on this development PC.
 
+## Installed-version display correction — 26 July 2026
+
+- Settings previously displayed a stale backend constant (`1.0.1-beta.3`) even after Electron had installed a newer release. Electron now supplies its packaged application version when starting the local backend, so Settings reports the version actually installed.
+- Focused Electron/updater tests and the safe temporary-database backend suites passed (39 tests). This correction requires a release newer than `1.0.2` to reach devices already running 1.0.2.
+
 ## Joe Room Update — Unreleased
 
 This structured block is the staff-facing summary bundled by `npm run dev` and

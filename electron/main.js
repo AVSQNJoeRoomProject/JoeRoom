@@ -4,6 +4,7 @@ const path = require("path");
 const http = require("http");
 const { GITHUB_RELEASE_CONFIG } = require("./release-config");
 const { createUpdaterService } = require("./updater");
+const { makeBackendEnvironment } = require("./backend-launch");
 const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 let backendProcess;
@@ -66,6 +67,7 @@ function startBackend() {
     backendProcess = spawn(getBackendPath(), [], {
       windowsHide: true,
       stdio: "inherit",
+      env: makeBackendEnvironment(process.env, app.getVersion()),
     });
   } else {
     const pythonExe = path.join(
@@ -84,6 +86,7 @@ function startBackend() {
         cwd: path.join(__dirname, "..", "backend"),
         windowsHide: true,
         stdio: "inherit",
+        env: makeBackendEnvironment(process.env, app.getVersion()),
       },
     );
   }

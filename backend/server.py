@@ -58,7 +58,9 @@ app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
 MAX_BACKUP_BYTES = 128 * 1024 * 1024
-APP_VERSION = "1.0.1-beta.3"
+# Electron supplies its package version whenever it starts the local backend.
+# This avoids a second hard-coded version that can drift from a release.
+APP_VERSION = os.environ.get("JOEROOM_APP_VERSION", "Development build")
 APP_DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JoeRoom"
 GMAIL_OAUTH_CLIENT_PATH = APP_DATA_DIR / "gmail-oauth-client.json"
 GMAIL_OAUTH_TOKEN_PATH = APP_DATA_DIR / "gmail-oauth-token.json"
