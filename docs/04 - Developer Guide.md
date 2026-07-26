@@ -103,6 +103,8 @@ Do not run `npm run dist` while another person is using the same source checkout
 
 ## Remote Surface updates through GitHub Releases
 
+For a beginner-friendly, click-by-click publishing procedure, use **Part 4: Technical maintainer handbook** in `docs/07 - JoeRoom Complete Guidebook.md`. That is the primary release procedure; this section records the technical behaviour behind it.
+
 The packaged app checks the public `AVSQNJoeRoomProject/JoeRoom-Releases`
 repository directly. The private `JoeRoom` source repository and its GitHub
 Actions secret remain separate. The installed Surface contains no GitHub token,

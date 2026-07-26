@@ -116,7 +116,7 @@ JoeRoom never checks for updates while running in development mode. A failed int
 - **Release repository:** the public `AVSQNJoeRoomProject/JoeRoom-Releases` project containing compiled update files only.
 - **Commit:** a saved, named set of source changes.
 - **Push:** upload commits to GitHub.
-- **Tag:** a version label such as `v1.0.1-beta.5`.
+- **Tag:** a version label such as `v1.2.3`.
 - **GitHub Actions:** GitHub's automated build machine.
 - **Installer:** the Windows `.exe` used for the first manual install or recovery.
 
@@ -143,40 +143,113 @@ backend\venv\Scripts\python.exe -m pip install -r backend\requirements.txt -r ba
 
 Run the local preview with `npm run dev`. This is not the installed app and does not check for remote updates.
 
-### Safe change and release workflow
+### Publishing a JoeRoom update — follow these steps exactly
 
-1. Open PowerShell in the source folder and run `git status`.
-2. If unexpected files are listed, stop and understand them before editing.
-3. Pull shared work: `git pull`.
-4. Make the smallest intended change and update the relevant guide/history entry.
-5. Run relevant tests. For normal backend work use `powershell -ExecutionPolicy Bypass -File .\scripts\verify-safe.ps1`. Do not run legacy iteration 4 or 5 tests as a routine check.
-6. For a new version, increase the root `package.json` version. Never publish a version lower than an installed Surface version.
-7. Review `git status`, then add only intended files: `git add path\to\file`.
-8. Commit with a clear message, then push: `git push`.
-9. Create and push the matching tag: `git tag v1.0.1-beta.5` then `git push origin v1.0.1-beta.5`.
+Use this section only when the source-code change is tested and ready to become an installed Windows update. Committee users do not do these steps. A technical maintainer does them on the development PC, in the private `JoeRoom` source folder.
 
-### Publish a remote update
+Do not run `npm run dist` to publish a normal remote update. GitHub Actions builds the installer in the cloud after the version tag is pushed.
 
-The private repository contains the **Publish JoeRoom release** workflow.
+#### 1. Choose the new version number
 
-1. After the version commit and matching tag are pushed, open the private repository on GitHub.
-2. Choose **Actions** > **Publish JoeRoom release**.
-3. Open the matching run and wait for a green success result. If needed, choose **Run workflow**, leave branch as `main`, and run it.
-4. Open the public release repository and confirm the release has exactly these update assets:
-   - `JoeRoom-Setup-<version>.exe`
-   - `JoeRoom-Setup-<version>.exe.blockmap`
+Use a version greater than every version already released or installed on a Surface. Pick one of these patterns:
+
+- **Patch:** `1.0.2` becomes `1.0.3` for a small correction.
+- **Minor:** `1.0.3` becomes `1.1.0` for a meaningful new feature that does not break normal use.
+- **Major:** `1.1.0` becomes `2.0.0` only for a major change or compatibility break.
+
+In the commands below, replace `<new-version>` with the one version you chose. It may be `1.0.3`, `1.1.0`, `2.0.0`, or a later valid version. Never copy an example version if it is not your intended next version.
+
+#### 2. Open the correct command window
+
+1. On the development PC, close JoeRoom's development preview if it is running.
+2. Open **File Explorer** and open the private source folder. Its normal location is `C:\Users\<your Windows user>\Desktop\JoeRoom`.
+3. Click the folder path at the top of File Explorer, type `powershell`, then press **Enter**.
+4. A blue or black PowerShell window opens. Its prompt must end in `\JoeRoom>`. If it does not, close it and repeat these steps. Do not type release commands into the installed JoeRoom application or on the Surface unless that PC is deliberately your development PC.
+
+#### 3. Check what will be saved to GitHub
+
+Type this and press **Enter**:
+
+```powershell
+git status
+```
+
+Read the list before doing anything else. It shows changed and untracked files. Stop if you see a database, backup, real spreadsheet, password/token file, or a change you do not recognise. In particular, never add `backend/database/`, `node_modules/`, `dist/`, Gmail/OAuth files, `.env` files, or installer files.
+
+The files you add are different for every update. Add only the files that belong to the change you made. For example, if you intentionally changed a page and one guide, use the actual file names shown by `git status`:
+
+```powershell
+git add frontend\src\pages\ExamplePage.js
+git add "docs\07 - JoeRoom Complete Guidebook.md"
+```
+
+Do not copy those example file names unless you changed those exact files. Never use `git add .`.
+
+Check the selected files again:
+
+```powershell
+git status
+```
+
+The files under **Changes to be committed** should be only the work you intend to publish. If they are correct, save them with a short explanation:
+
+```powershell
+git commit -m "Describe the change clearly"
+git push origin main
+```
+
+For example, `git commit -m "Add billing report export"` is clear. This first commit saves the feature or correction itself. It is separate from the version commit in the next step.
+
+#### 4. Create the release version and matching tag
+
+Only continue when `git status` is clean apart from nothing at all. Type the following, replacing `<new-version>` once:
+
+```powershell
+npm version <new-version> -m "Release %s"
+```
+
+For example, for a small correction after `1.0.2`, type:
+
+```powershell
+npm version 1.0.3 -m "Release %s"
+```
+
+`npm version` safely updates the root `package.json` and `package-lock.json`, creates a commit named `Release <new-version>`, and creates the matching tag `v<new-version>`. Do not edit the version files by hand and do not create a second tag manually.
+
+Push the version commit and its generated tag together:
+
+```powershell
+git push origin main --follow-tags
+```
+
+When it succeeds, the release has started automatically. You do not need to run `npm run dist` locally or upload an installer yourself.
+
+#### 5. Watch the cloud build and confirm the public update
+
+1. In a browser, open the private `AVSQNJoeRoomProject/JoeRoom` repository.
+2. Select **Actions**, then select **Publish JoeRoom release**.
+3. Open the newest run for `v<new-version>` and wait for a green tick. A red cross means the update is not ready; do not make another version just to retry.
+4. Open the public `AVSQNJoeRoomProject/JoeRoom-Releases` repository, then **Releases**.
+5. Open the release named with your new version and confirm it contains all three files:
+   - `JoeRoom-Setup-<new-version>.exe`
+   - `JoeRoom-Setup-<new-version>.exe.blockmap`
    - `latest.yml`
-5. Test the release on a non-critical device before treating it as ready for the Surface.
 
-The workflow builds first, checks all three files, then creates/reuses the public prerelease and uploads the verified files together. Do not manually add a release tag or upload partial update files unless recovering a failed run.
+Those three files are one update set. The installer alone is not enough for automatic updates.
 
-### If publishing fails
+#### 6. Install and check the update
 
-1. Do not delete the public release or create a second version in panic.
-2. Open the failed Actions job and copy the final red error lines.
-3. Check the public release asset list. An update is incomplete if `latest.yml` or the matching `.blockmap` is missing.
-4. Confirm the workflow uses the `RELEASE_REPO_TOKEN` secret and that it has Contents read/write access only to `JoeRoom-Releases`.
-5. Fix the workflow/source, push the fix, then use **Run workflow** on `main` to repair the same version. The workflow safely replaces matching assets.
+For a Surface running an older manual build, the first updater-enabled release may need to be installed manually from the `.exe` once. Do this after taking a backup in **Committee > Settings**. Later releases are received in **Committee > Settings > Software updates > Check for updates**, followed by **Restart to install** when it is safe to restart.
+
+After installation, check **USER SELECTION**, Settings, and one disposable order. The installed app does not need Git, Node.js, npm, the private source repository, or a GitHub token.
+
+#### If publishing fails
+
+1. Do not delete the public release, create a new version, or create/upload files manually in panic.
+2. In GitHub **Actions**, open the failed run and copy the last red error text.
+3. Check the public release asset list. It is incomplete if `latest.yml` or the matching `.blockmap` is missing.
+4. Confirm the private repository still has the `RELEASE_REPO_TOKEN` Actions secret with Contents read/write access only to `JoeRoom-Releases`.
+5. Fix the stated problem in the private source repository, push that fix, then use **Run workflow** on `main` only to repair the same incomplete version. Ask for help if the error is unclear.
 
 ## Part 5 - Quick troubleshooting
 

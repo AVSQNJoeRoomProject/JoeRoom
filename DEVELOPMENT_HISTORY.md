@@ -14,6 +14,12 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Beginner remote-release publishing guide — 26 July 2026
+
+- Reworked the permanent complete guidebook into a version-neutral, step-by-step procedure for publishing a future remote update. It now explains where to open PowerShell, how to choose patch/minor/major version numbers, how `npm version <new-version>` creates the version commit and matching tag, and how to use GitHub Actions without running a local installer build.
+- The instructions explicitly require reviewing `git status` and adding only the files from the intended change. They prohibit `git add .` and exclude local database folders, backups, secrets, OAuth files, installers, and build output.
+- The matching Word and PDF guidebook copies were regenerated from the Markdown source. Structural checks confirmed the new publishing heading, generic version command, push command, and database warning in both files. Visual DOCX page rendering was not available because LibreOffice is not installed on this development PC.
+
 ## Joe Room Update — Unreleased
 
 This structured block is the staff-facing summary bundled by `npm run dev` and
