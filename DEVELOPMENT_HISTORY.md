@@ -14,6 +14,12 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## In-app update-note completion rule — 28 July 2026
+
+- Added a durable agent requirement that every future update, improvement, or bug fix appropriate for users to know about is represented accurately in the app's `What's new` notes before its release is prepared. Changes affecting how staff or committee users see, use, or interact with JoeRoom are a common example, not the only trigger.
+- The source of truth remains the `Joe Room Update — Unreleased` structured block below; `npm run prepare:release-notes` generates the frontend data used by the dialog. Internal-only maintenance stays out of staff-facing notes.
+- This is a development-process safeguard only; it does not change the installed application, database, billing rules, or committee data.
+
 ## Beginner remote-release publishing guide — 26 July 2026
 
 - Reworked the permanent complete guidebook into a version-neutral, step-by-step procedure for publishing a future remote update. It now explains where to open PowerShell, how to choose patch/minor/major version numbers, how `npm version <new-version>` creates the version commit and matching tag, and how to use GitHub Actions without running a local installer build.
@@ -82,6 +88,13 @@ shown in the app; developer entries remain technical history only.
         "bullets": [
           "Start a shared, time-limited shout for alcoholic drinks.",
           "Ordinary items can still be paid for normally in the same order."
+        ]
+      },
+      {
+        "title": "Smarter committee sales tools",
+        "bullets": [
+          "Search sales by person, item, date, category, or discounted purchases, then review a complete sales overview including items with no sales.",
+          "The committee can discount any item in $0.50 steps while staff see the original price, and can create or email a summary sales report without individual purchase details."
         ]
       }
     ],

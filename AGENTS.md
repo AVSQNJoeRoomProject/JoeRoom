@@ -39,6 +39,13 @@
 - Record the purpose, affected area, data or workflow safety impact, and the verification that actually ran.
 - Do not describe proposals, investigations, or unverified work as completed implementation.
 
+## In-app update notes
+
+- When a completed update, improvement, or bug fix in a future release is appropriate for users to know about, update the `Joe Room Update — Unreleased` structured block in `DEVELOPMENT_HISTORY.md` with a clear, accurate staff-facing summary before preparing that release. Changes to how staff or committee users see, use, or interact with JoeRoom are a common example, not the only case.
+- The release-note preparation step generates `frontend/src/data/joeRoomUpdates.js`; do not edit that generated file directly.
+- Include meaningful new features, usability improvements, and user-experienced bug fixes. Exclude internal testing, refactoring, debugging, and invisible maintenance work from the staff-facing notes.
+- Before a release, ensure the notes describe the actual completed changes and that the version shown by the generated in-app `What's new` dialog matches the version being released.
+
 ## Model and subagent routing
 
 - Keep the main task on Terra with medium effort and standard speed unless the user or task requires otherwise.

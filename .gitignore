@@ -36,6 +36,7 @@ backend/.pytest_cache/
 
 # Local JoeRoom data and packaging helpers
 backend/database/JoeRoom.db
+backend/database/backups/
 backend/database/restore-safety/
 backend/database/JoeRoom-before-*.db
 .pnpm-store/

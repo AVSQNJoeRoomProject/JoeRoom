@@ -79,6 +79,24 @@ def create_menu_item(client, name="Temporary test item"):
     return response.json()
 
 
+def create_discountable_item(client, name="Discount test item", stock=2):
+    response = client.post(
+        "/api/menu-items",
+        json={
+            "name": name,
+            "category": "Misc",
+            "price_group": "$3.00",
+            "price": 3.0,
+            "current_stock": stock,
+            "reorder_level": 1,
+            "discount_active": True,
+            "discount_price": 2.0,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def create_alcoholic_item(client, name="Test beer", price=6.0, stock=10):
     response = client.post(
         "/api/menu-items",
@@ -999,3 +1017,48 @@ def test_frozen_billing_sheet_is_emailed_to_the_committee(monkeypatch):
     assert filename.endswith(".xlsx")
     assert contents.startswith(b"PK")
     assert media_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def test_discount_records_the_sale_price_and_ends_when_ready_stock_sells_out():
+    with setup_client() as client:
+        employee = create_employee(client)
+        item = create_discountable_item(client, stock=1)
+
+        assert item["price"] == 2.0
+        assert item["regular_price"] == 3.0
+        order = client.post("/api/orders", json={"employee_id": employee["id"], "items": [{"menu_item_id": item["id"], "quantity": 1}]})
+        assert order.status_code == 200, order.text
+        assert order.json()["total_amount"] == 2.0
+        assert order.json()["items"][0]["price_at_time"] == 2.0
+        assert order.json()["items"][0]["regular_price_at_time"] == 3.0
+        assert order.json()["items"][0]["discounted"] is True
+
+        saved_item = client.get(f"/api/menu-items/{item['id']}").json()
+        assert saved_item["current_stock"] == 0
+        assert saved_item["discount_active"] is False
+
+
+def test_sales_analysis_includes_zero_sale_items_and_logs_can_filter_by_employee():
+    with setup_client() as client:
+        employee = create_employee(client, first_name="Log", last_name="Finder")
+        sold = create_discountable_item(client, name="Sold item", stock=3)
+        never_sold = create_menu_item(client, name="Never sold item")
+        response = client.post("/api/orders", json={"employee_id": employee["id"], "items": [{"menu_item_id": sold["id"], "quantity": 1}]})
+        assert response.status_code == 200, response.text
+
+        analysis = client.get("/api/reports/sales/analysis")
+        assert analysis.status_code == 200, analysis.text
+        analysis_data = analysis.json()
+        zero_ids = {row["item_id"] for row in analysis_data["zero_sale_items"]}
+        assert never_sold["id"] in zero_ids
+        assert all("employee_name" not in row for row in analysis_data["items"])
+
+        logs = client.get("/api/reports/sales/logs", params={"employee_query": "Finder", "discounted": "true"})
+        assert logs.status_code == 200, logs.text
+        assert len(logs.json()) == 1
+        assert logs.json()[0]["item_name"] == "Sold item"
+
+        pdf = client.get("/api/reports/sales/analysis.pdf")
+        assert pdf.status_code == 200, pdf.text
+        assert pdf.headers["content-type"].startswith("application/pdf")
+        assert pdf.content.startswith(b"%PDF-")

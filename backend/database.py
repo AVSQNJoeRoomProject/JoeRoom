@@ -85,6 +85,10 @@ class MenuItemDB(SQLModel, table=True):
     reorder_level: int
     reorder_trigger_level: int = 0
     active: bool = True
+    discount_active: bool = False
+    discount_price: Optional[float] = None
+    created_at: Optional[str] = None
+    cost_price: Optional[float] = None
 
 
 class OrderDB(SQLModel, table=True):
@@ -215,7 +219,7 @@ class BeerShoutUseDB(SQLModel, table=True):
 
 
 COMPATIBILITY_COLUMNS = {
-    "menu_items": {"price_group", "storage_stock", "reorder_trigger_level"},
+    "menu_items": {"price_group", "storage_stock", "reorder_trigger_level", "discount_active", "discount_price", "created_at", "cost_price"},
     "export_history": {"cycle_name"},
     "settings": {"committee_notification_email", "immediate_blacklist_balance_threshold"},
     "employees": {"blacklist_exceeded_since", "temporary", "temporary_expires_at", "self_registered"},
@@ -317,6 +321,14 @@ def create_db_and_tables():
             connection.execute(
                 text("UPDATE menu_items SET reorder_trigger_level = reorder_level")
             )
+        if "discount_active" not in menu_columns:
+            connection.execute(text("ALTER TABLE menu_items ADD COLUMN discount_active BOOLEAN NOT NULL DEFAULT 0"))
+        if "discount_price" not in menu_columns:
+            connection.execute(text("ALTER TABLE menu_items ADD COLUMN discount_price FLOAT"))
+        if "created_at" not in menu_columns:
+            connection.execute(text("ALTER TABLE menu_items ADD COLUMN created_at VARCHAR"))
+        if "cost_price" not in menu_columns:
+            connection.execute(text("ALTER TABLE menu_items ADD COLUMN cost_price FLOAT"))
         if "committee_notification_email" not in settings_columns:
             connection.execute(
                 text(

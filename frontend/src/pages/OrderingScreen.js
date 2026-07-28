@@ -536,7 +536,7 @@ const OrderingScreen = () => {
                       </div>
 
                       <div className={`mt-1 text-lg font-bold ${item.current_stock === 0 ? "text-slate-500" : "text-emerald-600"}`}>
-                        {item.current_stock === 0 ? (item.storage_stock > 0 ? "Not ready for sale" : "Out of stock") : `$${item.price.toFixed(2)}`}
+                        {item.current_stock === 0 ? (item.storage_stock > 0 ? "Not ready for sale" : "Out of stock") : <>{item.discount_active && <span className="mr-2 text-sm text-slate-400 line-through">${item.regular_price.toFixed(2)}</span>}${item.price.toFixed(2)}</>}
                       </div>
                     </button>
                   ))}
@@ -606,7 +606,7 @@ const OrderingScreen = () => {
                       )}
 
                       <div className="mt-3 text-2xl font-extrabold tracking-tight text-emerald-600 sm:text-3xl">
-                        ${item.price.toFixed(2)}
+                        {item.discount_active && <span className="mr-2 text-sm text-slate-400 line-through">${item.regular_price.toFixed(2)}</span>}${item.price.toFixed(2)}
                       </div>
 
                       <div className="mt-2 text-sm text-slate-500">
@@ -748,7 +748,7 @@ const OrderingScreen = () => {
                           {item.name}
                         </div>
                         <div className="text-emerald-600 font-bold">
-                          {selectedShout && item.category === ALCOHOLIC_DRINKS_CATEGORY ? "$0.00 with Beer Shout" : `$${item.price.toFixed(2)} paid by you`}
+                          {selectedShout && item.category === ALCOHOLIC_DRINKS_CATEGORY ? "$0.00 with Beer Shout" : <>{item.discount_active && <span className="mr-2 text-sm text-slate-400 line-through">${item.regular_price.toFixed(2)}</span>}${item.price.toFixed(2)} paid by you</>}
                         </div>
                       </div>
                       <button

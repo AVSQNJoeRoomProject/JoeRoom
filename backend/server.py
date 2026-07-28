@@ -679,6 +679,11 @@ class MenuItem(BaseModel):
     reorder_level: int
     reorder_trigger_level: int = 0
     active: bool = True
+    discount_active: bool = False
+    discount_price: Optional[float] = None
+    created_at: Optional[str] = None
+    regular_price: Optional[float] = None
+    cost_price: Optional[float] = None
 
 class MenuItemCreate(BaseModel):
     name: str
@@ -690,6 +695,9 @@ class MenuItemCreate(BaseModel):
     reorder_level: int = Field(ge=0)
     reorder_trigger_level: Optional[int] = Field(default=None, ge=0)
     active: bool = True
+    discount_active: bool = False
+    discount_price: Optional[float] = None
+    cost_price: Optional[float] = Field(default=None, ge=0)
 class MenuItemUpdate(BaseModel):
     name: Optional[str] = None
     category: Optional[str] = None
@@ -700,6 +708,9 @@ class MenuItemUpdate(BaseModel):
     reorder_level: Optional[int] = Field(default=None, ge=0)
     reorder_trigger_level: Optional[int] = Field(default=None, ge=0)
     active: Optional[bool] = None
+    discount_active: Optional[bool] = None
+    discount_price: Optional[float] = None
+    cost_price: Optional[float] = Field(default=None, ge=0)
 
 class OrderItemInput(BaseModel):
     menu_item_id: str
@@ -726,11 +737,45 @@ class OrderEditRequest(BaseModel):
     items: Optional[List[OrderItemInput]] = None
 
 class OrderItem(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    # Keep legacy order-item JSON unchanged unless a newly discounted sale adds
+    # explicit sale metadata. Frozen billing snapshots depend on that shape.
+    model_config = ConfigDict(extra="allow")
     menu_item_id: str
     menu_item_name: str
     quantity: int
     price_at_time: float
+
+
+def _is_half_dollar_price(value: float) -> bool:
+    return (_money(value) * 2) % 1 == 0
+
+
+def _validate_discount(item: Dict[str, Any], update: Dict[str, Any]) -> None:
+    active = bool(update.get("discount_active", item.get("discount_active", False)))
+    discount_price = update.get("discount_price", item.get("discount_price"))
+    regular_price = float(update.get("price", item.get("price", 0)))
+    if not active:
+        return
+    if discount_price is None:
+        raise HTTPException(status_code=422, detail="Choose a discounted sale price before turning a discount on.")
+    if not _is_half_dollar_price(float(discount_price)):
+        raise HTTPException(status_code=422, detail="Discounted sale prices must use $0.50 steps.")
+    if float(discount_price) < 0.5 or float(discount_price) >= regular_price:
+        raise HTTPException(status_code=422, detail="The discounted sale price must be at least $0.50 and lower than the regular price.")
+
+
+def _sale_price(item: Dict[str, Any]) -> float:
+    if item.get("discount_active") and item.get("discount_price") is not None:
+        return float(item["discount_price"])
+    return float(item["price"])
+
+
+def _menu_item_for_client(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Expose the live sale price while retaining the crossed-out regular price for staff."""
+    result = dict(item)
+    result["regular_price"] = float(item["price"])
+    result["price"] = _sale_price(item)
+    return result
 
 class Order(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -1645,6 +1690,17 @@ async def get_popular_items(
             item_stats[key]["total_revenue"] += item["price_at_time"] * item["quantity"]
             item_stats[key]["order_count"] += 1
 
+    # Zero-sale menu items must be visible to the committee as well; they are
+    # the main candidates for review rather than data to silently omit.
+    active_items = await db.menu_items.find({"active": True}, {"_id": 0}).to_list(1000)
+    for menu_item in active_items:
+        item_stats.setdefault(menu_item["id"], {
+            "item_name": menu_item["name"],
+            "total_quantity": 0,
+            "total_revenue": 0.0,
+            "order_count": 0,
+        })
+
     ranked = sorted(
         item_stats.values(),
         key=lambda x: x["total_quantity"],
@@ -1662,7 +1718,7 @@ async def get_menu_items(active_only: bool = False, category: Optional[str] = No
         query["category"] = category
     
     menu_items = await db.menu_items.find(query, {"_id": 0}).sort("name", 1).to_list(1000)
-    return menu_items
+    return [_menu_item_for_client(item) for item in menu_items]
 
 @api_router.get("/menu-items/popular", response_model=List[MenuItem])
 async def get_popular_menu_items():
@@ -1708,7 +1764,7 @@ async def get_popular_menu_items():
         )
 
         if menu_item:
-            popular_items.append(menu_item)
+            popular_items.append(_menu_item_for_client(menu_item))
 
     return popular_items
 
@@ -1717,7 +1773,7 @@ async def get_menu_item(item_id: str):
     item = await db.menu_items.find_one({"id": item_id}, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Menu item not found")
-    return item
+    return _menu_item_for_client(item)
 
 @api_router.post("/menu-items", response_model=MenuItem)
 async def create_menu_item(item: MenuItemCreate):
@@ -1728,9 +1784,11 @@ async def create_menu_item(item: MenuItemCreate):
         item_data["reorder_trigger_level"] = item_data["reorder_level"]
     if item_data["reorder_trigger_level"] > item_data["reorder_level"]:
         raise HTTPException(status_code=422, detail="The low-stock trigger cannot be higher than the restock target.")
+    _validate_discount(item_data, item_data)
+    item_data["created_at"] = datetime.now(timezone.utc).isoformat()
     item_obj = MenuItem(**item_data)
     await db.menu_items.insert_one(item_obj.model_dump())
-    return item_obj
+    return _menu_item_for_client(item_obj.model_dump())
 
 @api_router.put("/menu-items/{item_id}", response_model=MenuItem)
 async def update_menu_item(item_id: str, update: MenuItemUpdate):
@@ -1748,10 +1806,11 @@ async def update_menu_item(item_id: str, update: MenuItemUpdate):
     )
     if proposed_trigger > proposed_target:
         raise HTTPException(status_code=422, detail="The low-stock trigger cannot be higher than the restock target.")
+    _validate_discount(item, update_dict)
     
     await db.menu_items.update_one({"id": item_id}, {"$set": update_dict})
     updated_item = await db.menu_items.find_one({"id": item_id}, {"_id": 0})
-    return updated_item
+    return _menu_item_for_client(updated_item)
 
 @api_router.delete("/menu-items/{item_id}")
 async def delete_menu_item(item_id: str):
@@ -2058,10 +2117,10 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                     )
                 if menu_item.category == BEER_SHOUT_CATEGORY:
                     shouted_menu_items.append((menu_item, quantity))
-                    shouted_total += _money(menu_item.price) * quantity
+                    shouted_total += _money(_sale_price(menu_item.model_dump())) * quantity
                 else:
                     paid_menu_items.append((menu_item, quantity))
-                    paid_total += _money(menu_item.price) * quantity
+                    paid_total += _money(_sale_price(menu_item.model_dump())) * quantity
 
             if not shouted_menu_items:
                 raise HTTPException(
@@ -2083,7 +2142,7 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                     menu_item_id=menu_item.id,
                     menu_item_name=menu_item.name,
                     quantity=quantity,
-                    price_at_time=menu_item.price,
+                    price_at_time=_sale_price(menu_item.model_dump()),
                 ).model_dump()
                 for menu_item, quantity in shouted_menu_items
             ]
@@ -2109,7 +2168,7 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                             menu_item_id=menu_item.id,
                             menu_item_name=menu_item.name,
                             quantity=quantity,
-                            price_at_time=menu_item.price,
+                            price_at_time=_sale_price(menu_item.model_dump()),
                         ).model_dump()
                         for menu_item, quantity in paid_menu_items
                     ],
@@ -2121,8 +2180,11 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                 session.add(recipient)
 
             for menu_item, quantity in shouted_menu_items:
-                line_total = _money(menu_item.price) * quantity
+                sale_price = _sale_price(menu_item.model_dump())
+                line_total = _money(sale_price) * quantity
                 menu_item.current_stock -= quantity
+                if menu_item.discount_active and menu_item.current_stock <= 0:
+                    menu_item.discount_active = False
                 session.add(menu_item)
                 session.add(
                     InventoryHistoryDB(
@@ -2148,7 +2210,7 @@ async def checkout_with_beer_shout(shout_id: str, checkout: BeerShoutCheckoutReq
                         menu_item_id=menu_item.id,
                         menu_item_name=menu_item.name,
                         quantity=quantity,
-                        unit_price=menu_item.price,
+                        unit_price=sale_price,
                         total_amount=float(line_total),
                         used_at=now.isoformat(),
                     )
@@ -2222,6 +2284,13 @@ async def create_order(order: OrderCreate):
             {"id": item_input.menu_item_id},
             {"$inc": {"current_stock": -item_input.quantity}}
         )
+        if menu_item.get("discount_active") and menu_item["current_stock"] - item_input.quantity <= 0:
+            # A discount ends when the ready-to-sell shelf/fridge stock sells out.
+            # Storage stock deliberately does not keep a discount active.
+            await db.menu_items.update_one(
+                {"id": item_input.menu_item_id},
+                {"$set": {"discount_active": False}},
+            )
         
         # Record inventory history
         inv_history = InventoryHistory(
@@ -2235,14 +2304,20 @@ async def create_order(order: OrderCreate):
         await db.inventory_history.insert_one(inv_history.model_dump())
         
         # Create order item
-        order_item = OrderItem(
-            menu_item_id=item_input.menu_item_id,
-            menu_item_name=menu_item["name"],
-            quantity=item_input.quantity,
-            price_at_time=menu_item["price"]
-        )
+        order_item_data = {
+            "menu_item_id": item_input.menu_item_id,
+            "menu_item_name": menu_item["name"],
+            "quantity": item_input.quantity,
+            "price_at_time": _sale_price(menu_item),
+        }
+        if menu_item.get("discount_active"):
+            order_item_data.update({
+                "regular_price_at_time": float(menu_item["price"]),
+                "discounted": True,
+            })
+        order_item = OrderItem(**order_item_data)
         order_items.append(order_item)
-        total_amount += menu_item["price"] * item_input.quantity
+        total_amount += _sale_price(menu_item) * item_input.quantity
     
     # Create order
     order_obj = Order(
@@ -2393,9 +2468,9 @@ async def edit_order(order_id: str, edit: OrderEditRequest):
             menu_item_id=item_input.menu_item_id,
             menu_item_name=menu_item["name"],
             quantity=item_input.quantity,
-            price_at_time=menu_item["price"]
+            price_at_time=_sale_price(menu_item)
         ))
-        total_amount += menu_item["price"] * item_input.quantity
+        total_amount += _sale_price(menu_item) * item_input.quantity
 
     # Update balance for new employee
     new_balance = new_employee.get("balance", 0.0) + total_amount
@@ -2607,6 +2682,175 @@ async def export_shopping_list():
 # =====================
 # REPORTS
 # =====================
+
+def _report_period_query(start_date: Optional[str], end_date: Optional[str]) -> Dict[str, Any]:
+    if start_date and end_date:
+        end_boundary = f"{end_date}T23:59:59.999999+00:00" if len(end_date) == 10 else end_date
+        return {"order_date": {"$gte": start_date, "$lte": end_boundary}}
+    return {}
+
+
+def _matches_sales_date(value: str, start_date: Optional[str], end_date: Optional[str]) -> bool:
+    return (not start_date or value >= start_date) and (not end_date or value <= end_date)
+
+
+async def _sales_analysis(start_date: Optional[str] = None, end_date: Optional[str] = None) -> Dict[str, Any]:
+    """Build a staff-safe sales overview. Individual employee names never enter this payload."""
+    orders = await db.orders.find(_report_period_query(start_date, end_date), {"_id": 0}).to_list(10000)
+    menu_items = await db.menu_items.find({}, {"_id": 0}).to_list(1000)
+    now = datetime.now(timezone.utc)
+    threshold = now - timedelta(days=28)
+    item_stats = {
+        item["id"]: {
+            "item_id": item["id"], "item_name": item["name"], "category": item["category"],
+            "total_quantity": 0, "total_revenue": 0.0, "order_count": 0, "last_sold_at": None,
+            "regular_price": float(item["price"]), "discount_active": bool(item.get("discount_active")),
+            "discount_price": item.get("discount_price"), "cost_price": item.get("cost_price"),
+            "estimated_profit": None,
+        }
+        for item in menu_items
+    }
+    category_stats: Dict[str, Dict[str, Any]] = {}
+    for order in orders:
+        for sold in order.get("items", []):
+            item_id = sold.get("menu_item_id")
+            if item_id not in item_stats:
+                item_stats[item_id] = {
+                    "item_id": item_id, "item_name": sold.get("menu_item_name", "Archived item"), "category": "Archived/unknown",
+                    "total_quantity": 0, "total_revenue": 0.0, "order_count": 0, "last_sold_at": None,
+                    "regular_price": None, "discount_active": False, "discount_price": None, "cost_price": None,
+                    "estimated_profit": None,
+                }
+            row = item_stats[item_id]
+            quantity = int(sold.get("quantity", 0))
+            revenue = float(sold.get("price_at_time", 0)) * quantity
+            row["total_quantity"] += quantity
+            row["total_revenue"] += revenue
+            row["order_count"] += 1
+            if row["last_sold_at"] is None or order["order_date"] > row["last_sold_at"]:
+                row["last_sold_at"] = order["order_date"]
+            category = row["category"]
+            category_row = category_stats.setdefault(category, {"category": category, "total_quantity": 0, "total_revenue": 0.0})
+            category_row["total_quantity"] += quantity
+            category_row["total_revenue"] += revenue
+
+    for row in item_stats.values():
+        cost = row.get("cost_price")
+        if cost is not None:
+            row["estimated_profit"] = round(row["total_revenue"] - float(cost) * row["total_quantity"], 2)
+        last_sold = _parse_timestamp(row["last_sold_at"])
+        row["slow_sale_flag"] = last_sold is None or last_sold <= threshold
+        row["never_sold"] = last_sold is None
+        row["total_revenue"] = round(row["total_revenue"], 2)
+
+    items = sorted(item_stats.values(), key=lambda row: (-row["total_quantity"], row["item_name"].lower()))
+    revenue = round(sum(row["total_revenue"] for row in item_stats.values()), 2)
+    known_profit = round(sum(row["estimated_profit"] or 0 for row in item_stats.values()), 2)
+    return {
+        "period": {"start_date": start_date, "end_date": end_date},
+        "overview": {"order_count": len(orders), "sales_revenue": revenue, "estimated_profit": known_profit},
+        "items": items,
+        "categories": sorted(category_stats.values(), key=lambda row: -row["total_revenue"]),
+        "slow_sale_items": [row for row in items if row["slow_sale_flag"]],
+        "zero_sale_items": [row for row in items if row["total_quantity"] == 0],
+    }
+
+
+def _pdf_text(value: Any) -> str:
+    return str(value).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _sales_report_pdf(report: Dict[str, Any]) -> bytes:
+    """Create a compact, dependency-free PDF summary with no employee-level data."""
+    overview = report["overview"]
+    period = report["period"]
+    lines = [
+        "JoeRoom sales analysis", f"Period: {period.get('start_date') or 'All time'} to {period.get('end_date') or 'today'}",
+        f"Orders: {overview['order_count']}", f"Sales revenue: ${overview['sales_revenue']:.2f}",
+        f"Estimated profit (items with a recorded cost): ${overview['estimated_profit']:.2f}", "",
+        "Top-selling items:",
+    ]
+    for row in report["items"][:12]:
+        lines.append(f"{row['item_name']}: {row['total_quantity']} sold, ${row['total_revenue']:.2f}")
+    lines.append("")
+    lines.append("Slow or no-sale items to review:")
+    for row in report["slow_sale_items"][:12]:
+        label = "never sold" if row["never_sold"] else f"last sold {row['last_sold_at'][:10]}"
+        lines.append(f"{row['item_name']}: {label}")
+    stream = "BT /F1 11 Tf 50 790 Td 14 TL " + " ".join(f"({_pdf_text(line)}) Tj T*" for line in lines) + " ET"
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", f"<< /Length {len(stream.encode('latin-1', 'replace'))} >>\nstream\n{stream}\nendstream",
+    ]
+    output = "%PDF-1.4\n"
+    offsets = [0]
+    for index, body in enumerate(objects, 1):
+        offsets.append(len(output.encode("latin-1", "replace")))
+        output += f"{index} 0 obj\n{body}\nendobj\n"
+    xref = len(output.encode("latin-1", "replace"))
+    output += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{offset:010d} 00000 n \n" for offset in offsets[1:])
+    output += f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
+    return output.encode("latin-1", "replace")
+
+
+async def _send_sales_summary_email(start_date: Optional[str], end_date: Optional[str], label: str) -> Dict[str, Any]:
+    report = await _sales_analysis(start_date, end_date)
+    overview = report["overview"]
+    return await _send_committee_email(
+        f"JoeRoom sales analysis: {label}",
+        f"Sales revenue: ${overview['sales_revenue']:.2f}\nOrders: {overview['order_count']}\n"
+        f"Slow/no-sale items to review: {len(report['slow_sale_items'])}\n\n"
+        "The attached report is a summary only and does not include individual employee purchases.",
+        ("JoeRoom Sales Analysis.pdf", _sales_report_pdf(report), "application/pdf"),
+    )
+
+
+@api_router.get("/reports/sales/analysis")
+async def get_sales_analysis(start_date: Optional[str] = None, end_date: Optional[str] = None):
+    return await _sales_analysis(start_date, end_date)
+
+
+@api_router.get("/reports/sales/logs")
+async def get_sales_logs(
+    start_date: Optional[str] = None, end_date: Optional[str] = None, employee_query: Optional[str] = None,
+    item_query: Optional[str] = None, category: Optional[str] = None, discounted: Optional[bool] = None,
+):
+    menu_items = await db.menu_items.find({}, {"_id": 0}).to_list(1000)
+    categories = {item["id"]: item["category"] for item in menu_items}
+    employee_query = (employee_query or "").strip().lower()
+    item_query = (item_query or "").strip().lower()
+    rows = []
+    for order in await db.orders.find(_report_period_query(start_date, end_date), {"_id": 0}).sort("order_date", -1).to_list(10000):
+        if employee_query and employee_query not in order.get("employee_name", "").lower():
+            continue
+        for item in order.get("items", []):
+            item_category = categories.get(item.get("menu_item_id"), "Archived/unknown")
+            item_discounted = bool(item.get("discounted", False))
+            if item_query and item_query not in item.get("menu_item_name", "").lower():
+                continue
+            if category and category != item_category:
+                continue
+            if discounted is not None and item_discounted != discounted:
+                continue
+            rows.append({"order_id": order["id"], "order_date": order["order_date"], "employee_name": order["employee_name"],
+                         "item_name": item.get("menu_item_name"), "category": item_category, "quantity": item.get("quantity", 0),
+                         "price": item.get("price_at_time", 0), "revenue": round(float(item.get("price_at_time", 0)) * int(item.get("quantity", 0)), 2),
+                         "discounted": item_discounted})
+    return rows
+
+
+@api_router.get("/reports/sales/analysis.pdf")
+async def download_sales_analysis(start_date: Optional[str] = None, end_date: Optional[str] = None):
+    return StreamingResponse(io.BytesIO(_sales_report_pdf(await _sales_analysis(start_date, end_date))), media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=JoeRoom Sales Analysis.pdf"})
+
+
+@api_router.post("/reports/sales/analysis/email")
+async def email_sales_analysis(start_date: Optional[str] = None, end_date: Optional[str] = None):
+    delivery = await _send_sales_summary_email(start_date, end_date, "committee report")
+    if not delivery.get("sent"):
+        raise HTTPException(status_code=409, detail=delivery.get("reason", "The sales report could not be emailed."))
+    return delivery
 
 @api_router.get("/reports/dashboard")
 async def get_dashboard_stats():
@@ -3563,6 +3807,12 @@ async def reconcile_billing_cycle(cycle_id: str, file: UploadFile = File(...)):
             f"{' was' if len(archived_removed_employees) == 1 else 's were'} archived because "
             f"{'it was' if len(archived_removed_employees) == 1 else 'they were'} removed from Print BILLS."
         )
+    # This is deliberately best-effort: official billing reconciliation must not
+    # be blocked by an unavailable mail connection. The immutable cycle and its
+    # Excel snapshots have already been committed above.
+    sales_report_delivery = await _send_sales_summary_email(
+        cycle["start_date"], cycle["end_date"], cycle["cycle_name"],
+    )
     return {
         "message": (
             "Final Print BILLS totals imported. New purchases were retained in each balance."
@@ -3572,6 +3822,7 @@ async def reconcile_billing_cycle(cycle_id: str, file: UploadFile = File(...)):
         "reconciled_at": reconciled_at,
         "updated_employees": len(validation["matched_rows"]),
         "archived_removed_employees": archived_removed_employees,
+        "sales_report_email": sales_report_delivery,
     }
 
 
