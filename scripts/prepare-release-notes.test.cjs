@@ -1,48 +1,60 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
+const { checkReleaseNotes } = require("./check-release-notes.cjs");
+const { finalizeReleaseNotes } = require("./finalize-release-notes.cjs");
 const { parseJoeRoomUpdates } = require("./prepare-release-notes.cjs");
 
-test("turns the current update and archived updates into newest-first release data", () => {
-  const history = `
-<!-- JOE_ROOM_UPDATE_START
-{
-  "archive": [{
-    "version": "Earlier update",
-    "releasedOn": "2026-07-22",
-    "major": [{ "title": "Easier ordering", "bullets": ["Food and drink categories are easier to reach."] }],
-    "minor": []
-  }],
-  "current": {
-    "major": [{ "title": "Beer Shout", "bullets": ["Start a shared, time-limited shout for drinks."] }],
-    "minor": [
-      { "text": "Clearer prompts help avoid accidental large orders.", "type": "improvement", "origin": "internal" },
-      { "text": "Recently used cards no longer disappear from the employee directory.", "type": "bug", "origin": "user", "audience": "staff" },
-      { "text": "A development-only layout adjustment.", "type": "improvement", "origin": "internal", "audience": "developer" },
-      { "text": "An internal test-only correction.", "type": "bug", "origin": "internal" }
-    ]
-  }
-}
-JOE_ROOM_UPDATE_END -->`;
+const history = (source) => `<!-- JOE_ROOM_UPDATE_START\n${JSON.stringify(source, null, 2)}\nJOE_ROOM_UPDATE_END -->`;
+const entry = { title: "Accurate history", bullets: ["The release history is correct."] };
 
-  assert.deepEqual(parseJoeRoomUpdates(history, "1.0.1-beta.3", "2026-07-24"), [
-    {
-      version: "1.0.1-beta.3",
-      releasedOn: "2026-07-24",
-      major: [{ title: "Beer Shout", bullets: ["Start a shared, time-limited shout for drinks."] }],
-      minor: [
-        "Recently used cards no longer disappear from the employee directory.",
-      ],
-    },
-    {
-      version: "Earlier update",
-      releasedOn: "2026-07-22",
-      major: [{ title: "Easier ordering", bullets: ["Food and drink categories are easier to reach."] }],
-      minor: [],
-    },
+test("renders finalized releases and leaves drafts out of the app history", () => {
+  const source = {
+    archive: [
+      { version: "1.1.0", releasedOn: "2026-07-28", major: [entry], minor: [] },
+      { version: "Earlier updates", releasedOn: "2026-07-22", legacy: true, major: [entry], minor: [] },
+    ],
+    unreleased: { major: [entry], minor: [] },
+  };
+  assert.deepEqual(parseJoeRoomUpdates(history(source)), [
+    { version: "1.1.0", releasedOn: "2026-07-28", major: [entry], minor: [] },
+    { version: "Earlier updates", releasedOn: "2026-07-22", major: [entry], minor: [] },
   ]);
 });
 
-test("rejects an empty current update", () => {
-  const history = '<!-- JOE_ROOM_UPDATE_START\n{"archive": [], "current": {"major": [], "minor": []}}\nJOE_ROOM_UPDATE_END -->';
-  assert.throws(() => parseJoeRoomUpdates(history, "1.0.1-beta.3", "2026-07-24"), /at least one staff-facing entry/);
+test("rejects the unsafe legacy current release block", () => {
+  assert.throws(() => parseJoeRoomUpdates(history({ archive: [], current: { major: [entry], minor: [] } })), /archive plus an unreleased block/);
+});
+
+test("finalizing notes stamps the requested version and lets the release gate pass", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "joeroom-notes-"));
+  try {
+    fs.mkdirSync(path.join(root, "frontend", "src", "data"), { recursive: true });
+    fs.writeFileSync(path.join(root, "DEVELOPMENT_HISTORY.md"), history({
+      archive: [{ version: "1.1.0", releasedOn: "2026-07-28", major: [entry], minor: [] }],
+      unreleased: { major: [{ title: "Correction", bullets: ["This is a new correction."] }], minor: [] },
+    }));
+    finalizeReleaseNotes(root, "1.1.1", "2026-07-29");
+    checkReleaseNotes(root, "1.1.1");
+    const finalized = fs.readFileSync(path.join(root, "DEVELOPMENT_HISTORY.md"), "utf8");
+    assert.match(finalized, /"version": "1.1.1"/);
+    assert.match(finalized, /"unreleased": \{\s*"major": \[\]/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("release gate blocks a mismatched version", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "joeroom-notes-"));
+  try {
+    fs.writeFileSync(path.join(root, "DEVELOPMENT_HISTORY.md"), history({
+      archive: [{ version: "1.1.0", releasedOn: "2026-07-28", major: [entry], minor: [] }],
+      unreleased: { major: [], minor: [] },
+    }));
+    assert.throws(() => checkReleaseNotes(root, "1.1.1"), /Finalize the staff notes/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

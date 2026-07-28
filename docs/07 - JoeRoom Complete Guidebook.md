@@ -200,7 +200,23 @@ git push origin main
 
 For example, `git commit -m "Add billing report export"` is clear. This first commit saves the feature or correction itself. It is separate from the version commit in the next step.
 
-#### 4. Create the release version and matching tag
+#### 4. Finalise the in-app What's changed notes
+
+Before creating the version tag, add any staff-visible change to the `unreleased` release-note block in `DEVELOPMENT_HISTORY.md`. Then finalize those notes with the exact version and today's release date:
+
+```powershell
+npm run finalize:release-notes -- <new-version> <YYYY-MM-DD>
+```
+
+For example, a 1.1.1 release on 28 July 2026 is:
+
+```powershell
+npm run finalize:release-notes -- 1.1.1 2026-07-28
+```
+
+This locks the wording, version, and date that will appear in the app and regenerates its update-history data. Review and commit the resulting changes before continuing. Do not reuse an existing version number: release a new patch version to correct a published update.
+
+#### 5. Create the release version and matching tag
 
 Only continue when `git status` is clean apart from nothing at all. Type the following, replacing `<new-version>` once:
 
@@ -224,7 +240,7 @@ git push origin main --follow-tags
 
 When it succeeds, the release has started automatically. You do not need to run `npm run dist` locally or upload an installer yourself.
 
-#### 5. Watch the cloud build and confirm the public update
+#### 6. Watch the cloud build and confirm the public update
 
 1. In a browser, open the private `AVSQNJoeRoomProject/JoeRoom` repository.
 2. Select **Actions**, then select **Publish JoeRoom release**.
@@ -237,7 +253,7 @@ When it succeeds, the release has started automatically. You do not need to run 
 
 Those three files are one update set. The installer alone is not enough for automatic updates.
 
-#### 6. Install and check the update
+#### 7. Install and check the update
 
 For a Surface running an older manual build, the first updater-enabled release may need to be installed manually from the `.exe` once. Do this after taking a backup in **Committee > Settings**. Later releases are received in **Committee > Settings > Software updates > Check for updates**, followed by **Restart to install** when it is safe to restart.
 

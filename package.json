@@ -6,6 +6,9 @@
   "private": true,
   "scripts": {
     "prepare:release-notes": "node scripts\\prepare-release-notes.cjs",
+    "finalize:release-notes": "node scripts\\finalize-release-notes.cjs",
+    "check:release-notes": "node scripts\\check-release-notes.cjs",
+    "preversion": "node scripts\\check-release-notes.cjs",
     "check:update-release": "node scripts\\check-update-release.cjs",
     "frontend": "npm run prepare:release-notes && cd frontend && npm start",
     "electron": "electron .",

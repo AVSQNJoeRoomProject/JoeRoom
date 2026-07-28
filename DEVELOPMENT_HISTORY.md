@@ -14,6 +14,12 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Versioned in-app update-note finalization — 28 July 2026
+
+- Corrected the release-note workflow after the published 1.1.0 dialog accidentally grouped the earlier Beer Shout work with the new committee sales tools. Beer Shout was implemented on 23 July 2026; it is now kept in its own historical release entry.
+- Future staff-facing notes are drafted only in the `unreleased` block, then finalized with a chosen version and date before a release. The version command now refuses to create a tag unless that finalized version is the newest entry and no draft staff notes remain.
+- This protects the accuracy of the in-app `What's changed` history. It does not affect the local database, billing cycles, Excel exports, ordering, or existing 1.1.0 installations.
+
 ## In-app update-note completion rule — 28 July 2026
 
 - Added a durable agent requirement that every future update, improvement, or bug fix appropriate for users to know about is represented accurately in the app's `What's new` notes before its release is prepared. Changes affecting how staff or committee users see, use, or interact with JoeRoom are a common example, not the only trigger.
@@ -46,8 +52,103 @@ shown in the app; developer entries remain technical history only.
 {
   "archive": [
     {
+      "version": "1.1.1",
+      "releasedOn": "2026-07-28",
+      "major": [
+        {
+          "title": "Accurate update history",
+          "bullets": [
+            "The What's changed screen now keeps earlier Beer Shout work separate from the committee sales-tools update, with the correct release history."
+          ]
+        }
+      ],
+      "minor": []
+    },
+    {
+      "version": "1.1.0",
+      "releasedOn": "2026-07-28",
+      "major": [
+        {
+          "title": "Smarter committee sales tools",
+          "bullets": [
+            "Search sales by person, item, date, category, or discounted purchases, then review a complete sales overview including items with no sales.",
+            "The committee can discount any item in $0.50 steps while staff see the original price, and can create or email a summary sales report without individual purchase details."
+          ]
+        }
+      ],
+      "minor": []
+    },
+    {
+      "version": "1.0.1-beta.4",
+      "releasedOn": "2026-07-26",
+      "major": [
+        {
+          "title": "Beer Shout",
+          "bullets": [
+            "Start a shared, time-limited shout for alcoholic drinks.",
+            "Ordinary items can still be paid for normally in the same order."
+          ]
+        }
+      ],
+      "minor": [
+        {
+          "text": "The Beer Shout action is easier to find while choosing a card or ordering.",
+          "type": "improvement",
+          "origin": "internal"
+        },
+        {
+          "text": "Clearer prompts help avoid accidental large orders.",
+          "type": "improvement",
+          "origin": "internal"
+        },
+        {
+          "text": "Recently used cards also stay in the employee directory, so they are easier to find.",
+          "type": "improvement",
+          "origin": "internal"
+        },
+        {
+          "text": "Text, cards, and touch controls are larger and easier to use on the Surface.",
+          "type": "improvement",
+          "origin": "internal"
+        },
+        {
+          "text": "The ordering screen keeps categories and your cart visible on wider displays, with more compact readable item cards.",
+          "type": "improvement",
+          "origin": "internal"
+        },
+        {
+          "text": "The category list is more compact on wider screens, so common categories stay visible together.",
+          "type": "improvement",
+          "origin": "internal"
+        },
+        {
+          "text": "Price groups are compact on wider screens, so the full list stays visible together.",
+          "type": "improvement",
+          "origin": "internal"
+        },
+        {
+          "text": "Development previews now use the same 3:2 screen shape as the Surface Go 3.",
+          "type": "improvement",
+          "origin": "internal"
+        },
+        {
+          "text": "Ordering and card selection are easier to use on the Surface.",
+          "type": "improvement",
+          "origin": "internal",
+          "audience": "staff"
+        },
+        {
+          "text": "Drinks now open normally when there is no active Beer Shout.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
+    {
       "version": "Earlier updates",
       "releasedOn": "2026-07-22",
+      "legacy": true,
       "major": [
         {
           "title": "A clearer cart while ordering",
@@ -81,35 +182,9 @@ shown in the app; developer entries remain technical history only.
       "minor": []
     }
   ],
-  "current": {
-    "major": [
-      {
-        "title": "Beer Shout",
-        "bullets": [
-          "Start a shared, time-limited shout for alcoholic drinks.",
-          "Ordinary items can still be paid for normally in the same order."
-        ]
-      },
-      {
-        "title": "Smarter committee sales tools",
-        "bullets": [
-          "Search sales by person, item, date, category, or discounted purchases, then review a complete sales overview including items with no sales.",
-          "The committee can discount any item in $0.50 steps while staff see the original price, and can create or email a summary sales report without individual purchase details."
-        ]
-      }
-    ],
-    "minor": [
-      { "text": "The Beer Shout action is easier to find while choosing a card or ordering.", "type": "improvement", "origin": "internal" },
-      { "text": "Clearer prompts help avoid accidental large orders.", "type": "improvement", "origin": "internal" },
-      { "text": "Recently used cards also stay in the employee directory, so they are easier to find.", "type": "improvement", "origin": "internal" },
-      { "text": "Text, cards, and touch controls are larger and easier to use on the Surface.", "type": "improvement", "origin": "internal" },
-      { "text": "The ordering screen keeps categories and your cart visible on wider displays, with more compact readable item cards.", "type": "improvement", "origin": "internal" },
-      { "text": "The category list is more compact on wider screens, so common categories stay visible together.", "type": "improvement", "origin": "internal" },
-      { "text": "Price groups are compact on wider screens, so the full list stays visible together.", "type": "improvement", "origin": "internal" },
-      { "text": "Development previews now use the same 3:2 screen shape as the Surface Go 3.", "type": "improvement", "origin": "internal" },
-      { "text": "Ordering and card selection are easier to use on the Surface.", "type": "improvement", "origin": "internal", "audience": "staff" },
-      { "text": "Drinks now open normally when there is no active Beer Shout.", "type": "bug", "origin": "user", "audience": "staff" }
-    ]
+  "unreleased": {
+    "major": [],
+    "minor": []
   }
 }
 JOE_ROOM_UPDATE_END -->
