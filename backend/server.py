@@ -2684,10 +2684,12 @@ async def export_shopping_list():
 # =====================
 
 def _report_period_query(start_date: Optional[str], end_date: Optional[str]) -> Dict[str, Any]:
-    if start_date and end_date:
-        end_boundary = f"{end_date}T23:59:59.999999+00:00" if len(end_date) == 10 else end_date
-        return {"order_date": {"$gte": start_date, "$lte": end_boundary}}
-    return {}
+    bounds: Dict[str, str] = {}
+    if start_date:
+        bounds["$gte"] = start_date
+    if end_date:
+        bounds["$lte"] = f"{end_date}T23:59:59.999999+00:00" if len(end_date) == 10 else end_date
+    return {"order_date": bounds} if bounds else {}
 
 
 def _matches_sales_date(value: str, start_date: Optional[str], end_date: Optional[str]) -> bool:
@@ -2697,33 +2699,69 @@ def _matches_sales_date(value: str, start_date: Optional[str], end_date: Optiona
 async def _sales_analysis(start_date: Optional[str] = None, end_date: Optional[str] = None) -> Dict[str, Any]:
     """Build a staff-safe sales overview. Individual employee names never enter this payload."""
     orders = await db.orders.find(_report_period_query(start_date, end_date), {"_id": 0}).to_list(10000)
+    historical_orders = await db.orders.find({}, {"_id": 0}).to_list(10000)
     menu_items = await db.menu_items.find({}, {"_id": 0}).to_list(1000)
-    now = datetime.now(timezone.utc)
-    threshold = now - timedelta(days=28)
+    if end_date:
+        parsed_end = _parse_timestamp(end_date)
+        if len(end_date) == 10:
+            parsed_end = datetime.fromisoformat(end_date).replace(tzinfo=timezone.utc) + timedelta(days=1) - timedelta(microseconds=1)
+        as_of = parsed_end or datetime.now(timezone.utc)
+    else:
+        as_of = datetime.now(timezone.utc)
+    threshold = as_of - timedelta(days=28)
     item_stats = {
         item["id"]: {
             "item_id": item["id"], "item_name": item["name"], "category": item["category"],
             "total_quantity": 0, "total_revenue": 0.0, "order_count": 0, "last_sold_at": None,
+            "lifetime_last_sold_at": None, "lifetime_sale_count": 0, "created_at": item.get("created_at"),
             "regular_price": float(item["price"]), "discount_active": bool(item.get("discount_active")),
             "discount_price": item.get("discount_price"), "cost_price": item.get("cost_price"),
-            "estimated_profit": None,
+            "estimated_profit": None, "discounted_quantity": 0, "discounted_revenue": 0.0,
+            "discount_regular_value": 0.0,
         }
         for item in menu_items
     }
-    category_stats: Dict[str, Dict[str, Any]] = {}
-    for order in orders:
+
+    def row_for_sold(sold: Dict[str, Any]) -> Dict[str, Any]:
+        item_id = sold.get("menu_item_id")
+        if item_id not in item_stats:
+            item_stats[item_id] = {
+                "item_id": item_id, "item_name": sold.get("menu_item_name", "Archived item"), "category": "Archived/unknown",
+                "total_quantity": 0, "total_revenue": 0.0, "order_count": 0, "last_sold_at": None,
+                "lifetime_last_sold_at": None, "lifetime_sale_count": 0, "created_at": None,
+                "regular_price": None, "discount_active": False, "discount_price": None, "cost_price": None,
+                "estimated_profit": None, "discounted_quantity": 0, "discounted_revenue": 0.0,
+                "discount_regular_value": 0.0,
+            }
+        return item_stats[item_id]
+
+    # Lifetime status is calculated as at the report end date, not only from
+    # purchases inside the selected period. This keeps historical reports and
+    # newly introduced menu items from being mislabelled.
+    for order in historical_orders:
+        order_time = _parse_timestamp(order.get("order_date"))
+        if not order_time or order_time > as_of:
+            continue
         for sold in order.get("items", []):
-            item_id = sold.get("menu_item_id")
-            if item_id not in item_stats:
-                item_stats[item_id] = {
-                    "item_id": item_id, "item_name": sold.get("menu_item_name", "Archived item"), "category": "Archived/unknown",
-                    "total_quantity": 0, "total_revenue": 0.0, "order_count": 0, "last_sold_at": None,
-                    "regular_price": None, "discount_active": False, "discount_price": None, "cost_price": None,
-                    "estimated_profit": None,
-                }
-            row = item_stats[item_id]
+            row = row_for_sold(sold)
+            row["lifetime_sale_count"] += int(sold.get("quantity", 0))
+            if row["lifetime_last_sold_at"] is None or order.get("order_date", "") > row["lifetime_last_sold_at"]:
+                row["lifetime_last_sold_at"] = order.get("order_date")
+
+    category_stats: Dict[str, Dict[str, Any]] = {}
+    daily_revenue: Dict[str, float] = {}
+    purchaser_ids = set()
+    discount_summary = {"units": 0, "actual_revenue": 0.0, "regular_value": 0.0}
+    for order in orders:
+        purchaser_id = order.get("employee_id")
+        if purchaser_id:
+            purchaser_ids.add(purchaser_id)
+        order_revenue = 0.0
+        for sold in order.get("items", []):
+            row = row_for_sold(sold)
             quantity = int(sold.get("quantity", 0))
             revenue = float(sold.get("price_at_time", 0)) * quantity
+            order_revenue += revenue
             row["total_quantity"] += quantity
             row["total_revenue"] += revenue
             row["order_count"] += 1
@@ -2733,56 +2771,127 @@ async def _sales_analysis(start_date: Optional[str] = None, end_date: Optional[s
             category_row = category_stats.setdefault(category, {"category": category, "total_quantity": 0, "total_revenue": 0.0})
             category_row["total_quantity"] += quantity
             category_row["total_revenue"] += revenue
+            if sold.get("discounted"):
+                regular_price = float(sold.get("regular_price_at_time", sold.get("price_at_time", 0)))
+                regular_value = regular_price * quantity
+                row["discounted_quantity"] += quantity
+                row["discounted_revenue"] += revenue
+                row["discount_regular_value"] += regular_value
+                discount_summary["units"] += quantity
+                discount_summary["actual_revenue"] += revenue
+                discount_summary["regular_value"] += regular_value
+        order_day = str(order.get("order_date", ""))[:10]
+        if order_day:
+            daily_revenue[order_day] = daily_revenue.get(order_day, 0.0) + order_revenue
 
     for row in item_stats.values():
         cost = row.get("cost_price")
-        if cost is not None:
+        if cost is not None and row["total_quantity"]:
             row["estimated_profit"] = round(row["total_revenue"] - float(cost) * row["total_quantity"], 2)
-        last_sold = _parse_timestamp(row["last_sold_at"])
-        row["slow_sale_flag"] = last_sold is None or last_sold <= threshold
-        row["never_sold"] = last_sold is None
+        created_at = _parse_timestamp(row.get("created_at"))
+        lifetime_last_sold = _parse_timestamp(row.get("lifetime_last_sold_at"))
+        row["new_item"] = bool(created_at and created_at > threshold)
+        row["never_sold"] = row["lifetime_sale_count"] == 0
+        row["slow_sale_flag"] = not row["new_item"] and (row["never_sold"] or bool(lifetime_last_sold and lifetime_last_sold <= threshold))
+        row["zero_sales_in_period"] = row["total_quantity"] == 0
         row["total_revenue"] = round(row["total_revenue"], 2)
+        row["discounted_revenue"] = round(row["discounted_revenue"], 2)
+        row["discount_regular_value"] = round(row["discount_regular_value"], 2)
+        if row["new_item"] and row["never_sold"]:
+            row["attention_status"] = "New item"
+        elif row["never_sold"]:
+            row["attention_status"] = "Never sold"
+        elif row["slow_sale_flag"]:
+            row["attention_status"] = "No sale 28d+"
+        elif row["zero_sales_in_period"]:
+            row["attention_status"] = "No sale this period"
+        else:
+            row["attention_status"] = "Selling"
 
     items = sorted(item_stats.values(), key=lambda row: (-row["total_quantity"], row["item_name"].lower()))
     revenue = round(sum(row["total_revenue"] for row in item_stats.values()), 2)
-    known_profit = round(sum(row["estimated_profit"] or 0 for row in item_stats.values()), 2)
+    profit_rows = [row for row in item_stats.values() if row["estimated_profit"] is not None]
+    known_profit = round(sum(row["estimated_profit"] for row in profit_rows), 2)
+    profit_covered_revenue = round(sum(row["total_revenue"] for row in profit_rows), 2)
     return {
         "period": {"start_date": start_date, "end_date": end_date},
-        "overview": {"order_count": len(orders), "sales_revenue": revenue, "estimated_profit": known_profit},
+        "overview": {
+            "order_count": len(orders), "sales_revenue": revenue, "estimated_profit": known_profit,
+            "profit_covered_revenue": profit_covered_revenue, "purchaser_count": len(purchaser_ids),
+            "average_order_value": round(revenue / len(orders), 2) if orders else 0.0,
+        },
         "items": items,
         "categories": sorted(category_stats.values(), key=lambda row: -row["total_revenue"]),
         "slow_sale_items": [row for row in items if row["slow_sale_flag"]],
-        "zero_sale_items": [row for row in items if row["total_quantity"] == 0],
+        "zero_sale_items": [row for row in items if row["zero_sales_in_period"]],
+        "trend": [{"date": day, "revenue": round(value, 2)} for day, value in sorted(daily_revenue.items())],
+        "discounts": {
+            **{key: round(value, 2) if isinstance(value, float) else value for key, value in discount_summary.items()},
+            "savings": round(discount_summary["regular_value"] - discount_summary["actual_revenue"], 2),
+            "active_item_count": sum(1 for row in items if row["discount_active"]),
+        },
     }
 
 
 def _pdf_text(value: Any) -> str:
-    return str(value).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    return str(value).encode("latin-1", "replace").decode("latin-1").replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def _sales_report_pdf(report: Dict[str, Any]) -> bytes:
-    """Create a compact, dependency-free PDF summary with no employee-level data."""
-    overview = report["overview"]
-    period = report["period"]
-    lines = [
-        "JoeRoom sales analysis", f"Period: {period.get('start_date') or 'All time'} to {period.get('end_date') or 'today'}",
-        f"Orders: {overview['order_count']}", f"Sales revenue: ${overview['sales_revenue']:.2f}",
-        f"Estimated profit (items with a recorded cost): ${overview['estimated_profit']:.2f}", "",
-        "Top-selling items:",
-    ]
-    for row in report["items"][:12]:
-        lines.append(f"{row['item_name']}: {row['total_quantity']} sold, ${row['total_revenue']:.2f}")
-    lines.append("")
-    lines.append("Slow or no-sale items to review:")
-    for row in report["slow_sale_items"][:12]:
-        label = "never sold" if row["never_sold"] else f"last sold {row['last_sold_at'][:10]}"
-        lines.append(f"{row['item_name']}: {label}")
-    stream = "BT /F1 11 Tf 50 790 Td 14 TL " + " ".join(f"({_pdf_text(line)}) Tj T*" for line in lines) + " ET"
+def _pdf_rgb(hex_value: str) -> str:
+    value = hex_value.lstrip("#")
+    return " ".join(f"{int(value[index:index + 2], 16) / 255:.3f}" for index in (0, 2, 4))
+
+
+def _pdf_draw_text(commands: List[str], value: Any, x: float, y: float, size: float = 10, color: str = "#172033", bold: bool = False) -> None:
+    commands.append(f"{_pdf_rgb(color)} rg BT /F{'2' if bold else '1'} {size:.1f} Tf {x:.1f} {y:.1f} Td ({_pdf_text(value)}) Tj ET")
+
+
+def _pdf_draw_right(commands: List[str], value: Any, x: float, y: float, size: float = 10, color: str = "#172033", bold: bool = False) -> None:
+    # Helvetica is proportional, but this conservative estimate keeps compact
+    # dashboard labels inside their cards without needing a font dependency.
+    estimated_width = len(str(value)) * size * (0.56 if bold else 0.50)
+    _pdf_draw_text(commands, value, x - estimated_width, y, size, color, bold)
+
+
+def _pdf_rect(commands: List[str], x: float, y: float, width: float, height: float, color: str) -> None:
+    commands.append(f"{_pdf_rgb(color)} rg {x:.1f} {y:.1f} {width:.1f} {height:.1f} re f")
+
+
+def _pdf_line(commands: List[str], x1: float, y1: float, x2: float, y2: float, color: str, width: float = 1) -> None:
+    commands.append(f"{_pdf_rgb(color)} RG {width:.1f} w {x1:.1f} {y1:.1f} m {x2:.1f} {y2:.1f} l S")
+
+
+def _pdf_wrapped(commands: List[str], value: str, x: float, y: float, width: float, size: float = 9, leading: float = 12, color: str = "#60708A", max_lines: int = 3) -> None:
+    words = value.split()
+    lines, current = [], ""
+    max_characters = max(12, int(width / (size * 0.52)))
+    for word in words:
+        candidate = f"{current} {word}".strip()
+        if len(candidate) <= max_characters:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    for index, line in enumerate(lines[:max_lines]):
+        _pdf_draw_text(commands, line, x, y - index * leading, size, color)
+
+
+def _pdf_build_document(pages: List[str], width: int = 842, height: int = 595) -> bytes:
+    page_object_numbers = [5 + index * 2 for index in range(len(pages))]
     objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", f"<< /Length {len(stream.encode('latin-1', 'replace'))} >>\nstream\n{stream}\nendstream",
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{' '.join(f'{number} 0 R' for number in page_object_numbers)}] /Count {len(pages)} >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
     ]
+    for page_number, stream in zip(page_object_numbers, pages):
+        content_number = page_number + 1
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_number} 0 R >>")
+        encoded = stream.encode("latin-1", "replace")
+        objects.append(f"<< /Length {len(encoded)} >>\nstream\n{stream}\nendstream")
     output = "%PDF-1.4\n"
     offsets = [0]
     for index, body in enumerate(objects, 1):
@@ -2792,6 +2901,128 @@ def _sales_report_pdf(report: Dict[str, Any]) -> bytes:
     output += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{offset:010d} 00000 n \n" for offset in offsets[1:])
     output += f"trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
     return output.encode("latin-1", "replace")
+
+
+def _pdf_status_color(status: str) -> str:
+    return {
+        "Selling": "#DDF4E8", "New item": "#E5ECFF", "Never sold": "#FFE2E2",
+        "No sale 28d+": "#FFF0D9", "No sale this period": "#F1E9FF",
+    }.get(status, "#E9EEF6")
+
+
+def _pdf_short(value: str, maximum: int) -> str:
+    return value if len(value) <= maximum else f"{value[:maximum - 3]}..."
+
+
+def _sales_report_pdf(report: Dict[str, Any]) -> bytes:
+    """Create the committee's landscape sales dashboard and complete item appendix."""
+    overview = report["overview"]
+    period = report["period"]
+    start_label = period.get("start_date") or "All time"
+    end_label = period.get("end_date") or "today"
+    items = report["items"]
+    categories = report["categories"][:5]
+    trend = report.get("trend", [])
+    if len(trend) > 12:
+        step = (len(trend) + 11) // 12
+        trend = [{"date": group[-1]["date"], "revenue": round(sum(point["revenue"] for point in group), 2)} for group in (trend[index:index + step] for index in range(0, len(trend), step))]
+    detail_chunks = [items[index:index + 16] for index in range(0, len(items), 16)] or [[]]
+    page_count = 1 + len(detail_chunks)
+    pages: List[str] = []
+
+    commands: List[str] = []
+    _pdf_rect(commands, 0, 0, 842, 595, "#071B33")
+    _pdf_draw_text(commands, "JOEROOM / ANALYTICS", 34, 555, 8, "#52D6C9", True)
+    _pdf_draw_text(commands, "Sales command centre", 34, 520, 25, "#F6F9FF", True)
+    _pdf_draw_text(commands, f"{start_label} to {end_label}", 34, 500, 8.5, "#AABBD0")
+    _pdf_rect(commands, 699, 529, 109, 27, "#102B4A")
+    _pdf_draw_text(commands, "COMMITTEE PDF", 715, 540, 7, "#F6F9FF", True)
+    kpis = [
+        ("REVENUE", f"${overview['sales_revenue']:,.2f}"), ("ORDERS", f"{overview['order_count']:,}"),
+        ("ITEMS SOLD", f"{sum(row['total_quantity'] for row in items):,}"), ("PURCHASERS", f"{overview['purchaser_count']:,}"),
+        ("AVG ORDER", f"${overview['average_order_value']:,.2f}"), ("TO REVIEW", str(len(report["slow_sale_items"]))),
+    ]
+    for index, (label, value) in enumerate(kpis):
+        x = 34 + index * 130
+        _pdf_rect(commands, x, 430, 120, 54, "#102B4A")
+        _pdf_draw_text(commands, label, x + 10, 461, 5.8, "#AABBD0", True)
+        _pdf_draw_text(commands, value, x + 10, 440, 14, "#F6F9FF", True)
+    _pdf_rect(commands, 34, 165, 375, 244, "#102B4A")
+    _pdf_draw_text(commands, "SALES TREND", 52, 384, 7, "#52D6C9", True)
+    _pdf_draw_text(commands, "Revenue across the selected period", 52, 360, 15, "#F6F9FF", True)
+    chart_x, chart_y, chart_w, chart_h = 62, 225, 327, 95
+    for level in range(4):
+        _pdf_line(commands, chart_x, chart_y + level * chart_h / 3, chart_x + chart_w, chart_y + level * chart_h / 3, "#294560", 0.5)
+    if trend:
+        maximum = max(point["revenue"] for point in trend) * 1.12 or 1
+        points = [(chart_x + index * chart_w / max(1, len(trend) - 1), chart_y + point["revenue"] / maximum * chart_h) for index, point in enumerate(trend)]
+        for index in range(1, len(points)):
+            _pdf_line(commands, points[index - 1][0], points[index - 1][1], points[index][0], points[index][1], "#3D7BFF", 2.5)
+        for index, point in enumerate(points):
+            _pdf_rect(commands, point[0] - 3, point[1] - 3, 6, 6, "#3D7BFF")
+            if index in {0, len(points) - 1} or len(points) <= 6:
+                _pdf_draw_text(commands, trend[index]["date"][-5:], point[0] - 10, chart_y - 17, 6.5, "#AABBD0", True)
+    else:
+        _pdf_draw_text(commands, "No sales in this period", 150, 270, 11, "#AABBD0", True)
+    _pdf_rect(commands, 421, 165, 184, 244, "#102B4A")
+    _pdf_draw_text(commands, "CATEGORY MIX", 439, 384, 7, "#52D6C9", True)
+    category_max = max([row["total_revenue"] for row in categories] or [1])
+    for index, row in enumerate(categories):
+        y = 348 - index * 38
+        _pdf_draw_text(commands, _pdf_short(row["category"], 18), 439, y, 8, "#F6F9FF", True)
+        _pdf_draw_right(commands, f"${row['total_revenue']:,.0f}", 585, y, 7.5, "#F6F9FF")
+        _pdf_rect(commands, 439, y - 13, 146, 5, "#294560")
+        _pdf_rect(commands, 439, y - 13, 146 * row["total_revenue"] / category_max, 5, ["#3D7BFF", "#52D6C9", "#8B67D8", "#E7A53E", "#9BA8BC"][index])
+    _pdf_rect(commands, 617, 165, 191, 244, "#102B4A")
+    _pdf_draw_text(commands, "TOP PRODUCTS", 635, 384, 7, "#52D6C9", True)
+    top_items = items[:5]
+    top_max = max([row["total_revenue"] for row in top_items] or [1])
+    for index, row in enumerate(top_items):
+        y = 348 - index * 37
+        _pdf_draw_text(commands, _pdf_short(row["item_name"], 20), 635, y, 8, "#F6F9FF", True)
+        _pdf_draw_right(commands, f"${row['total_revenue']:,.0f}", 789, y, 7.5, "#F6F9FF")
+        _pdf_rect(commands, 635, y - 13, 154, 6, "#294560")
+        _pdf_rect(commands, 635, y - 13, 154 * row["total_revenue"] / top_max, 6, "#3D7BFF")
+    _pdf_rect(commands, 34, 44, 774, 100, "#0B3B3C")
+    _pdf_draw_text(commands, "COMMITTEE READING", 52, 119, 7, "#52D6C9", True)
+    _pdf_draw_text(commands, f"{len(report['slow_sale_items'])} items need review; {report['discounts']['active_item_count']} discounts are active.", 52, 92, 16, "#F6F9FF", True)
+    discount_text = (
+        f"Discounted sales were ${report['discounts']['actual_revenue']:,.2f}, saving customers ${report['discounts']['savings']:,.2f}."
+        if report["discounts"]["units"] else "No discounted sales were recorded in this period."
+    )
+    _pdf_wrapped(commands, f"{discount_text} Charts show the strongest performers. The following pages list every menu item and remain free of individual employee names, cards, or purchase records.", 52, 70, 680, 8.5, 12, "#C5E4E2")
+    _pdf_draw_text(commands, "Committee summary - no individual employee purchase details", 34, 20, 7, "#AABBD0")
+    _pdf_draw_right(commands, f"Page 1 of {page_count}", 808, 20, 7, "#AABBD0", True)
+    pages.append("\n".join(commands))
+
+    for detail_index, chunk in enumerate(detail_chunks, 2):
+        commands = []
+        _pdf_rect(commands, 0, 0, 842, 595, "#F3F6FA")
+        _pdf_draw_text(commands, "FULL ITEM REGISTER", 34, 555, 8, "#2457E6", True)
+        _pdf_draw_text(commands, "Every menu item, without individual employee logs", 34, 525, 21, "#13253E", True)
+        _pdf_draw_text(commands, "Additional pages are added automatically for larger catalogues.", 34, 505, 8, "#6C7B90")
+        _pdf_rect(commands, 34, 67, 774, 410, "#FFFFFF")
+        columns = [("ITEM", 52), ("CATEGORY", 286), ("UNITS", 472), ("REVENUE", 545), ("LAST SALE", 650), ("STATUS", 730)]
+        for label, x in columns:
+            _pdf_draw_text(commands, label, x, 448, 6, "#77869B", True)
+        _pdf_line(commands, 52, 438, 790, 438, "#DFE6EF", 1)
+        for row_index, row in enumerate(chunk):
+            y = 410 - row_index * 23
+            if row_index % 2:
+                _pdf_rect(commands, 46, y - 9, 750, 20, "#F7F9FC")
+            _pdf_draw_text(commands, _pdf_short(row["item_name"], 36), 52, y, 8, "#16253A", True)
+            _pdf_draw_text(commands, _pdf_short(row["category"], 24), 286, y, 7, "#6C7B90")
+            _pdf_draw_right(commands, str(row["total_quantity"]), 510, y, 7.5, "#16253A")
+            _pdf_draw_right(commands, f"${row['total_revenue']:,.2f}", 608, y, 7.5, "#16253A")
+            last_sale = row.get("lifetime_last_sold_at")
+            _pdf_draw_right(commands, last_sale[:10] if last_sale else "Never", 700, y, 7.2, "#16253A")
+            status = row["attention_status"]
+            _pdf_rect(commands, 718, y - 5, 70, 14, _pdf_status_color(status))
+            _pdf_draw_text(commands, _pdf_short(status.upper(), 12), 723, y - 0.5, 5.4, "#36485C", True)
+        _pdf_draw_text(commands, "Committee summary - no individual employee purchase details", 34, 20, 7, "#78879A")
+        _pdf_draw_right(commands, f"Page {detail_index} of {page_count}", 808, 20, 7, "#78879A", True)
+        pages.append("\n".join(commands))
+    return _pdf_build_document(pages)
 
 
 async def _send_sales_summary_email(start_date: Optional[str], end_date: Optional[str], label: str) -> Dict[str, Any]:

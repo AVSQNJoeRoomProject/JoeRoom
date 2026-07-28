@@ -1052,13 +1052,24 @@ def test_sales_analysis_includes_zero_sale_items_and_logs_can_filter_by_employee
         zero_ids = {row["item_id"] for row in analysis_data["zero_sale_items"]}
         assert never_sold["id"] in zero_ids
         assert all("employee_name" not in row for row in analysis_data["items"])
+        assert analysis_data["overview"]["purchaser_count"] == 1
+        assert analysis_data["discounts"]["units"] == 1
+        assert analysis_data["discounts"]["savings"] == 1.0
+        never_sold_row = next(row for row in analysis_data["items"] if row["item_id"] == never_sold["id"])
+        assert never_sold_row["attention_status"] == "New item"
 
         logs = client.get("/api/reports/sales/logs", params={"employee_query": "Finder", "discounted": "true"})
         assert logs.status_code == 200, logs.text
         assert len(logs.json()) == 1
         assert logs.json()[0]["item_name"] == "Sold item"
 
+        for index in range(17):
+            create_menu_item(client, name=f"PDF catalogue item {index:02d}")
+
         pdf = client.get("/api/reports/sales/analysis.pdf")
         assert pdf.status_code == 200, pdf.text
         assert pdf.headers["content-type"].startswith("application/pdf")
         assert pdf.content.startswith(b"%PDF-")
+        assert b"/Count 3" in pdf.content
+        assert b"Sales command centre" in pdf.content
+        assert b"Log Finder" not in pdf.content

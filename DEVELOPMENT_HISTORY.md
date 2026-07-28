@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Committee sales PDF dashboard - 28 July 2026
+
+- Replaced the plain-text Sales Analysis export with a landscape committee dashboard: headline sales figures, a period sales trend, category mix, top products, an attention summary, and a complete paginated item register. The same improved PDF is used when the committee emails the report.
+- The PDF remains aggregate-only. It contains no employee names, cards, or individual purchase records, and does not alter billing cycles, tick-transfer workbooks, or Excel exports.
+- Corrected report-status logic so lifetime no-sale and 28-day flags are measured as at the selected report end date. Newly introduced items remain out of the slow-sale queue for their first 28 days.
+- Safe temporary-database tests passed (41 tests), and a rendered three-page export was visually checked using a temporary 22-item catalogue.
+
 ## Versioned in-app update-note finalization — 28 July 2026
 
 - Corrected the release-note workflow after the published 1.1.0 dialog accidentally grouped the earlier Beer Shout work with the new committee sales tools. Beer Shout was implemented on 23 July 2026; it is now kept in its own historical release entry.
@@ -183,7 +190,15 @@ shown in the app; developer entries remain technical history only.
     }
   ],
   "unreleased": {
-    "major": [],
+    "major": [
+      {
+        "title": "Clearer committee sales reports",
+        "bullets": [
+          "Exported Sales Analysis PDFs now open as a visual dashboard with key sales figures, category and top-item charts, and an easy-to-read committee summary.",
+          "The complete menu-item register now continues across pages, with accurate slow-sale and new-item status while keeping individual employee purchase details private."
+        ]
+      }
+    ],
     "minor": []
   }
 }
