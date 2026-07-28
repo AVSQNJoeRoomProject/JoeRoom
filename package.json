@@ -1,6 +1,6 @@
 {
   "name": "joeroom",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "JoeRoom Desktop",
   "main": "electron/main.js",
   "private": true,
