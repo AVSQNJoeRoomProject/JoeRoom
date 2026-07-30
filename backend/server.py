@@ -7,6 +7,9 @@ from database import (
     InventoryHistoryDB,
     MenuItemDB,
     OrderDB,
+    RestockCorrectionDB,
+    RestockLineDB,
+    RestockRunDB,
     create_db_and_tables,
     db,
     engine,
@@ -43,6 +46,10 @@ import zipfile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from urllib.parse import urlencode
 import requests
+import re
+import cv2
+import numpy as np
+from rapidocr_onnxruntime import RapidOCR
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -67,6 +74,7 @@ GMAIL_OAUTH_TOKEN_PATH = APP_DATA_DIR / "gmail-oauth-token.json"
 GMAIL_OAUTH_REDIRECT_URI = "http://127.0.0.1:8000/api/settings/gmail/oauth-callback"
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 GMAIL_OAUTH_STATES: Dict[str, datetime] = {}
+LOCAL_RECEIPT_OCR: Optional[RapidOCR] = None
 
 
 def _parse_timestamp(value: Optional[str]) -> Optional[datetime]:
@@ -799,6 +807,51 @@ class InventoryMoveToSale(BaseModel):
     menu_item_id: str
     quantity: int = Field(gt=0)
     reason: Optional[str] = ""
+    restock_line_id: Optional[str] = None
+    price_conflict_choice: Optional[Literal["keep_queued", "use_incoming"]] = None
+
+
+class RestockReceipt(BaseModel):
+    file_name: str = Field(min_length=1, max_length=180)
+    note: str = Field(default="", max_length=240)
+    file_data: Optional[str] = None
+
+
+class ReceiptPreviewPart(BaseModel):
+    file_name: str = Field(min_length=1, max_length=180)
+    file_data: str = Field(min_length=20)
+
+
+class ReceiptPreviewRequest(BaseModel):
+    parts: List[ReceiptPreviewPart] = Field(min_length=1, max_length=12)
+
+
+class RestockLineCreate(BaseModel):
+    menu_item_id: str
+    receipt_description: str = Field(min_length=1, max_length=240)
+    pack_count: int = Field(gt=0)
+    units_per_pack: int = Field(gt=0)
+    total_cost: float = Field(ge=0)
+    future_sale_price: float = Field(gt=0)
+
+
+class RestockLineCorrection(BaseModel):
+    receipt_description: str = Field(min_length=1, max_length=240)
+    pack_count: int = Field(gt=0)
+    units_per_pack: int = Field(gt=0)
+    total_cost: float = Field(ge=0)
+    future_sale_price: float = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=500)
+    remove_entire_line: bool = False
+    remove_ready_stock: bool = False
+
+
+class RestockCreate(BaseModel):
+    restock_date: str
+    supplier_summary: str = Field(default="", max_length=240)
+    receipts: List[RestockReceipt] = Field(default_factory=list)
+    notes: str = Field(default="", max_length=1000)
+    lines: List[RestockLineCreate] = Field(min_length=1)
 
 class InventoryHistory(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -810,6 +863,24 @@ class InventoryHistory(BaseModel):
     stock_location: str = "ready"
     reason: str
     date: str
+
+
+async def _apply_pending_sale_price_if_empty(menu_item_id: str, new_ready_stock: int) -> None:
+    """Policy 2 applies the chosen future price only after mixed ready stock is gone."""
+    if new_ready_stock > 0:
+        return
+    item = await db.menu_items.find_one({"id": menu_item_id}, {"_id": 0})
+    if item and item.get("pending_sale_price") is not None:
+        price = float(item["pending_sale_price"])
+        await db.menu_items.update_one(
+            {"id": menu_item_id},
+            {"$set": {
+                "price": price,
+                "price_group": f"${price:.2f}",
+                "pending_sale_price": None,
+                "pending_sale_price_context": None,
+            }},
+        )
 
 class ExportHistory(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -2284,6 +2355,10 @@ async def create_order(order: OrderCreate):
             {"id": item_input.menu_item_id},
             {"$inc": {"current_stock": -item_input.quantity}}
         )
+        await _apply_pending_sale_price_if_empty(
+            item_input.menu_item_id,
+            int(menu_item["current_stock"]) - item_input.quantity,
+        )
         if menu_item.get("discount_active") and menu_item["current_stock"] - item_input.quantity <= 0:
             # A discount ends when the ready-to-sell shelf/fridge stock sells out.
             # Storage stock deliberately does not keep a discount active.
@@ -2566,9 +2641,99 @@ async def move_inventory_to_sale(move: InventoryMoveToSale):
             detail=f"Only {storage_stock} {menu_item['name']} available in storage.",
         )
 
+    storage_lines = [
+        line for line in await db.restock_lines.find({"menu_item_id": move.menu_item_id}, {"_id": 0}).to_list(1000)
+        if int(line.get("storage_quantity", 0)) > 0
+    ]
+    if move.restock_line_id:
+        storage_lines = [line for line in storage_lines if line["id"] == move.restock_line_id]
+        if not storage_lines:
+            raise HTTPException(status_code=400, detail="That storage record no longer has stock available.")
+    storage_lines.sort(key=lambda line: line.get("created_at", ""))
+
+    # The Storage screen always sends a single restock-line id. Keep the
+    # batch that sets the future price explicit so two different batches are
+    # never silently mixed at an arbitrary price.
+    selected_line = storage_lines[0] if storage_lines else None
+    if move.restock_line_id and selected_line and int(selected_line["storage_quantity"]) < move.quantity:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Only {selected_line['storage_quantity']} {menu_item['name']} are available in the selected storage batch.",
+        )
+    incoming_price = float(selected_line["future_sale_price"]) if selected_line else None
+    incoming_context: Optional[Dict[str, Any]] = None
+    if selected_line and incoming_price is not None:
+        run = await db.restock_runs.find_one({"id": selected_line["restock_run_id"]}, {"_id": 0})
+        incoming_context = {
+            "restock_line_id": selected_line["id"],
+            "restock_date": (run or {}).get("restock_date"),
+            "received_quantity": int(selected_line.get("total_units", 0)),
+            "moved_quantity": move.quantity,
+            "future_sale_price": incoming_price,
+        }
+
+    current_stock = int(menu_item["current_stock"])
+    current_price = float(menu_item["price"])
+    queued_price = menu_item.get("pending_sale_price")
+    has_different_incoming_price = incoming_price is not None and abs(incoming_price - current_price) > 0.0001
+    has_conflicting_queued_price = (
+        current_stock > 0
+        and has_different_incoming_price
+        and queued_price is not None
+        and abs(float(queued_price) - incoming_price) > 0.0001
+    )
+    if has_conflicting_queued_price and move.price_conflict_choice is None:
+        queued_context = menu_item.get("pending_sale_price_context") or {}
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "mixed_price_decision_required",
+                "item_name": menu_item["name"],
+                "current_price": current_price,
+                "queued": {
+                    "restock_date": queued_context.get("restock_date"),
+                    "received_quantity": queued_context.get("received_quantity"),
+                    "moved_quantity": queued_context.get("moved_quantity"),
+                    "future_sale_price": float(queued_price),
+                },
+                "incoming": incoming_context,
+            },
+        )
+
+    remaining_to_move = move.quantity
+    moved_lines = []
+    for line in storage_lines:
+        taken = min(remaining_to_move, int(line["storage_quantity"]))
+        if not taken:
+            continue
+        moved_lines.append((line, taken))
+        remaining_to_move -= taken
+        await db.restock_lines.update_one(
+            {"id": line["id"]},
+            {"$inc": {"storage_quantity": -taken, "ready_quantity": taken}},
+        )
+        if remaining_to_move == 0:
+            break
+    updates: Dict[str, Any] = {}
+    if incoming_price is not None:
+        if current_stock > 0 and has_different_incoming_price:
+            # Policy 2: the fridge remains at its active price. The first
+            # different batch queues a price; every later different batch must
+            # explicitly keep or replace that queued price before being mixed.
+            if queued_price is None or move.price_conflict_choice == "use_incoming":
+                updates["pending_sale_price"] = incoming_price
+                updates["pending_sale_price_context"] = incoming_context
+        elif current_stock == 0:
+            updates.update({
+                "price": incoming_price,
+                "price_group": f"${incoming_price:.2f}",
+                "pending_sale_price": None,
+                "pending_sale_price_context": None,
+            })
+
     await db.menu_items.update_one(
         {"id": move.menu_item_id},
-        {"$inc": {"storage_stock": -move.quantity, "current_stock": move.quantity}},
+        {"$inc": {"storage_stock": -move.quantity, "current_stock": move.quantity}, **({"$set": updates} if updates else {})},
     )
     now = datetime.now(timezone.utc).isoformat()
     reason = move.reason or "Moved from storage to shelf/fridge for sale"
@@ -2590,7 +2755,217 @@ async def move_inventory_to_sale(move: InventoryMoveToSale):
         reason=reason,
         date=now,
     ).model_dump())
+    if current_stock > 0 and has_different_incoming_price:
+        next_price = float(updates.get("pending_sale_price", queued_price or incoming_price))
+        return {"message": f"{move.quantity} {menu_item['name']} moved to shelf/fridge. Policy 2 keeps all mixed stock at ${current_price:.2f} until it is empty; ${next_price:.2f} will apply next."}
     return {"message": f"{move.quantity} {menu_item['name']} moved to shelf/fridge and ready for sale."}
+
+
+@api_router.post("/inventory/restocks")
+async def create_restock(restock: RestockCreate):
+    """Receive a committee supermarket run into Storage without changing current sale prices."""
+    now = datetime.now(timezone.utc).isoformat()
+    run_id = f"RB-{datetime.now(timezone.utc):%Y%m%d}-{str(uuid.uuid4())[:4].upper()}"
+    validated: List[Tuple[RestockLineCreate, Dict[str, Any]]] = []
+    for line in restock.lines:
+        item = await db.menu_items.find_one({"id": line.menu_item_id}, {"_id": 0})
+        if not item or not item.get("active", True):
+            raise HTTPException(status_code=422, detail="Each restock line must be matched to an active JoeRoom item.")
+        validated.append((line, item))
+
+    await db.restock_runs.insert_one(RestockRunDB(
+        id=run_id, restock_date=restock.restock_date, supplier_summary=restock.supplier_summary,
+        receipt_files=[receipt.model_dump() for receipt in restock.receipts], notes=restock.notes, created_at=now,
+    ).model_dump())
+    grouped_costs: Dict[str, Tuple[int, float]] = {}
+    for line, item in validated:
+        units = line.pack_count * line.units_per_pack
+        unit_cost = round(line.total_cost / units, 4)
+        await db.restock_lines.insert_one(RestockLineDB(
+            id=str(uuid.uuid4()), restock_run_id=run_id, menu_item_id=item["id"], menu_item_name=item["name"],
+            receipt_description=line.receipt_description, pack_count=line.pack_count, units_per_pack=line.units_per_pack,
+            total_units=units, total_cost=round(line.total_cost, 2), unit_cost=unit_cost,
+            future_sale_price=round(line.future_sale_price, 2), storage_quantity=units, created_at=now,
+        ).model_dump())
+        await db.menu_items.update_one({"id": item["id"]}, {"$inc": {"storage_stock": units}})
+        old_units, old_cost = grouped_costs.get(item["id"], (0, 0.0))
+        grouped_costs[item["id"]] = (old_units + units, old_cost + line.total_cost)
+        await db.inventory_history.insert_one(InventoryHistory(
+            menu_item_id=item["id"], menu_item_name=item["name"], action="restock", quantity_change=units,
+            stock_location="storage", reason=f"Received in restock {run_id}", date=now,
+        ).model_dump())
+    for item_id, (units, cost) in grouped_costs.items():
+        await db.menu_items.update_one({"id": item_id}, {"$set": {"cost_price": round(cost / units, 4)}})
+    return {"id": run_id, "message": f"Restock {run_id} saved. All received stock is now in Storage."}
+
+
+def _receipt_rows(blocks: List[Any]) -> List[Dict[str, Any]]:
+    """Restore left-to-right rows from the local OCR engine's positioned blocks."""
+    positioned = []
+    for block in blocks or []:
+        box, value, confidence = block
+        xs = [point[0] for point in box]
+        ys = [point[1] for point in box]
+        positioned.append({"text": str(value).strip(), "confidence": float(confidence), "x": min(xs), "y": sum(ys) / len(ys), "height": max(ys) - min(ys)})
+    positioned.sort(key=lambda block: block["y"])
+    rows: List[List[Dict[str, Any]]] = []
+    for block in positioned:
+        if not block["text"]:
+            continue
+        if rows and abs(block["y"] - sum(item["y"] for item in rows[-1]) / len(rows[-1])) <= max(14, block["height"] * 0.75):
+            rows[-1].append(block)
+        else:
+            rows.append([block])
+    return [{"text": " ".join(item["text"] for item in sorted(row, key=lambda item: item["x"])), "confidence": round(sum(item["confidence"] for item in row) / len(row), 2)} for row in rows]
+
+
+@api_router.post("/inventory/receipt-preview")
+async def preview_receipts_locally(request: ReceiptPreviewRequest):
+    """Free on-device receipt OCR. Images never leave the local JoeRoom backend."""
+    global LOCAL_RECEIPT_OCR
+    if LOCAL_RECEIPT_OCR is None:
+        LOCAL_RECEIPT_OCR = RapidOCR()
+    receipts = []
+    for part in request.parts:
+        try:
+            encoded = part.file_data.split(",", 1)[1]
+            image = cv2.imdecode(np.frombuffer(base64.b64decode(encoded), dtype=np.uint8), cv2.IMREAD_COLOR)
+            if image is None:
+                raise ValueError("Unsupported image")
+            # Gentle contrast improvement helps faint thermal-paper text without
+            # erasing the thin characters or receipt totals.
+            image = cv2.convertScaleAbs(image, alpha=1.25, beta=-12)
+            result, elapsed = LOCAL_RECEIPT_OCR(image)
+            rows = _receipt_rows(result or [])
+            receipts.append({"file_name": part.file_name, "rows": rows, "elapsed_seconds": round(sum(elapsed), 1)})
+        except Exception as error:
+            receipts.append({"file_name": part.file_name, "rows": [], "error": f"Could not read this receipt: {error}"})
+    return {"receipts": receipts}
+
+
+@api_router.get("/inventory/restocks")
+async def get_restock_runs():
+    runs = await db.restock_runs.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    lines = await db.restock_lines.find({}, {"_id": 0}).to_list(2000)
+    return [{**run, "line_count": sum(1 for line in lines if line["restock_run_id"] == run["id"]), "total_cost": round(sum(line["total_cost"] for line in lines if line["restock_run_id"] == run["id"]), 2)} for run in runs]
+
+
+@api_router.get("/inventory/restocks/{restock_id}")
+async def get_restock_run(restock_id: str):
+    run = await db.restock_runs.find_one({"id": restock_id}, {"_id": 0})
+    if not run:
+        raise HTTPException(status_code=404, detail="Restock record not found")
+    lines = await db.restock_lines.find({"restock_run_id": restock_id}, {"_id": 0}).to_list(1000)
+    corrections = await db.restock_corrections.find({"restock_run_id": restock_id}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return {**run, "lines": [{**line, "corrections": [correction for correction in corrections if correction["restock_line_id"] == line["id"]]} for line in lines]}
+
+
+@api_router.post("/inventory/restock-lines/{restock_line_id}/corrections")
+async def correct_restock_line(restock_line_id: str, correction: RestockLineCorrection):
+    """Append a correction without rewriting original purchases or stock history."""
+    line = await db.restock_lines.find_one({"id": restock_line_id}, {"_id": 0})
+    if not line:
+        raise HTTPException(status_code=404, detail="Restock line not found")
+    item = await db.menu_items.find_one({"id": line["menu_item_id"]}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="The linked JoeRoom item no longer exists")
+
+    if correction.remove_entire_line:
+        storage_to_remove = int(line.get("storage_quantity", 0))
+        ready_to_remove = int(line.get("ready_quantity", 0)) if correction.remove_ready_stock else 0
+        if ready_to_remove > int(item.get("current_stock", 0)):
+            raise HTTPException(status_code=400, detail="Some of this item has already been sold or adjusted, so JoeRoom cannot safely remove it from the fridge stock. Remove the remaining Storage stock only, then use an Inventory adjustment if needed.")
+        old_values = {key: line[key] for key in ("receipt_description", "pack_count", "units_per_pack", "total_units", "total_cost", "unit_cost", "future_sale_price", "storage_quantity", "ready_quantity")}
+        await db.restock_lines.update_one({"id": restock_line_id}, {"$set": {"storage_quantity": 0, "ready_quantity": int(line.get("ready_quantity", 0)) - ready_to_remove}})
+        stock_changes: Dict[str, int] = {"storage_stock": -storage_to_remove}
+        if ready_to_remove:
+            stock_changes["current_stock"] = -ready_to_remove
+        await db.menu_items.update_one({"id": item["id"]}, {"$inc": stock_changes})
+        now = datetime.now(timezone.utc).isoformat()
+        new_values = {**old_values, "storage_quantity": 0, "ready_quantity": int(line.get("ready_quantity", 0)) - ready_to_remove, "removed_from_storage": storage_to_remove, "removed_from_ready_stock": ready_to_remove}
+        await db.restock_corrections.insert_one(RestockCorrectionDB(
+            id=str(uuid.uuid4()), restock_line_id=restock_line_id, restock_run_id=line["restock_run_id"], menu_item_id=item["id"],
+            old_values=old_values, new_values=new_values, correction_type="remove", reason=correction.reason.strip(), created_at=now,
+        ).model_dump())
+        if storage_to_remove:
+            await db.inventory_history.insert_one(InventoryHistory(menu_item_id=item["id"], menu_item_name=item["name"], action="restock_correction_remove", quantity_change=-storage_to_remove, stock_location="storage", reason=f"Restock correction removal: {correction.reason.strip()}", date=now).model_dump())
+        if ready_to_remove:
+            await db.inventory_history.insert_one(InventoryHistory(menu_item_id=item["id"], menu_item_name=item["name"], action="restock_correction_remove", quantity_change=-ready_to_remove, stock_location="ready", reason=f"Restock correction removal: {correction.reason.strip()}", date=now).model_dump())
+        return {"message": "Incorrect restock item removed from the selected stock locations. Past purchases were not changed.", "correction": new_values}
+
+    new_total_units = correction.pack_count * correction.units_per_pack
+    already_moved = int(line.get("ready_quantity", 0))
+    if new_total_units < already_moved:
+        raise HTTPException(status_code=400, detail=f"This line already has {already_moved} unit(s) moved to the fridge, so its corrected quantity cannot be lower.")
+
+    old_values = {key: line[key] for key in ("receipt_description", "pack_count", "units_per_pack", "total_units", "total_cost", "unit_cost", "future_sale_price", "storage_quantity")}
+    quantity_change = new_total_units - int(line["total_units"])
+    new_storage_quantity = int(line["storage_quantity"]) + quantity_change
+    new_unit_cost = round(correction.total_cost / new_total_units, 4)
+    new_values = {
+        "receipt_description": correction.receipt_description,
+        "pack_count": correction.pack_count,
+        "units_per_pack": correction.units_per_pack,
+        "total_units": new_total_units,
+        "total_cost": round(correction.total_cost, 2),
+        "unit_cost": new_unit_cost,
+        "future_sale_price": round(correction.future_sale_price, 2),
+        "storage_quantity": new_storage_quantity,
+    }
+    await db.restock_lines.update_one({"id": restock_line_id}, {"$set": new_values})
+    if quantity_change:
+        await db.menu_items.update_one({"id": item["id"]}, {"$inc": {"storage_stock": quantity_change}})
+
+    current_lines = await db.restock_lines.find({"menu_item_id": item["id"]}, {"_id": 0}).to_list(1000)
+    weighted_units = 0
+    weighted_cost = 0.0
+    for current_line in current_lines:
+        storage_quantity = new_storage_quantity if current_line["id"] == restock_line_id else int(current_line.get("storage_quantity", 0))
+        unit_cost = new_unit_cost if current_line["id"] == restock_line_id else float(current_line["unit_cost"])
+        weighted_units += storage_quantity
+        weighted_cost += storage_quantity * unit_cost
+    if weighted_units:
+        await db.menu_items.update_one({"id": item["id"]}, {"$set": {"cost_price": round(weighted_cost / weighted_units, 4)}})
+
+    now = datetime.now(timezone.utc).isoformat()
+    await db.restock_corrections.insert_one(RestockCorrectionDB(
+        id=str(uuid.uuid4()), restock_line_id=restock_line_id, restock_run_id=line["restock_run_id"], menu_item_id=item["id"],
+        old_values=old_values, new_values=new_values, correction_type="edit", reason=correction.reason.strip(), created_at=now,
+    ).model_dump())
+    if quantity_change:
+        await db.inventory_history.insert_one(InventoryHistory(
+            menu_item_id=item["id"], menu_item_name=item["name"], action="restock_correction", quantity_change=quantity_change,
+            stock_location="storage", reason=f"Restock correction: {correction.reason.strip()}", date=now,
+        ).model_dump())
+    return {"message": "Restock correction saved. Original record and past purchases were not changed.", "correction": new_values}
+
+
+@api_router.get("/inventory/storage")
+async def get_storage():
+    lines = [line for line in await db.restock_lines.find({}, {"_id": 0}).to_list(2000) if int(line.get("storage_quantity", 0)) > 0]
+    menu_items = await db.menu_items.find({}, {"_id": 0}).to_list(2000)
+    restock_runs = await db.restock_runs.find({}, {"_id": 0}).to_list(2000)
+    item_details = {item["id"]: item for item in menu_items}
+    restock_dates = {run["id"]: run.get("restock_date") for run in restock_runs}
+    def storage_restock_date(restock_run_id: str) -> Optional[str]:
+        recorded_date = restock_dates.get(restock_run_id)
+        if recorded_date:
+            return recorded_date
+        # Older prototype records may not have persisted the explicit date,
+        # but their RB-YYYYMMDD identifier still provides an unambiguous date.
+        match = re.match(r"^RB-(\d{4})(\d{2})(\d{2})-", restock_run_id or "")
+        return f"{match.group(1)}-{match.group(2)}-{match.group(3)}" if match else None
+    return sorted([
+        {
+            **line,
+            "category": item_details.get(line["menu_item_id"], {}).get("category", "Uncategorised"),
+            "price_group": item_details.get(line["menu_item_id"], {}).get("price_group", ""),
+            "current_sale_price": item_details.get(line["menu_item_id"], {}).get("price"),
+            "pending_sale_price": item_details.get(line["menu_item_id"], {}).get("pending_sale_price"),
+            "restock_date": storage_restock_date(line["restock_run_id"]),
+        }
+        for line in lines
+    ], key=lambda line: (line["menu_item_name"].lower(), line.get("created_at", "")))
 
 @api_router.get("/inventory/history", response_model=List[InventoryHistory])
 async def get_inventory_history(menu_item_id: Optional[str] = None):
@@ -2714,6 +3089,7 @@ async def _sales_analysis(start_date: Optional[str] = None, end_date: Optional[s
             "item_id": item["id"], "item_name": item["name"], "category": item["category"],
             "total_quantity": 0, "total_revenue": 0.0, "order_count": 0, "last_sold_at": None,
             "lifetime_last_sold_at": None, "lifetime_sale_count": 0, "created_at": item.get("created_at"),
+            "active": bool(item.get("active", True)),
             "regular_price": float(item["price"]), "discount_active": bool(item.get("discount_active")),
             "discount_price": item.get("discount_price"), "cost_price": item.get("cost_price"),
             "estimated_profit": None, "discounted_quantity": 0, "discounted_revenue": 0.0,
@@ -2729,6 +3105,7 @@ async def _sales_analysis(start_date: Optional[str] = None, end_date: Optional[s
                 "item_id": item_id, "item_name": sold.get("menu_item_name", "Archived item"), "category": "Archived/unknown",
                 "total_quantity": 0, "total_revenue": 0.0, "order_count": 0, "last_sold_at": None,
                 "lifetime_last_sold_at": None, "lifetime_sale_count": 0, "created_at": None,
+                "active": False,
                 "regular_price": None, "discount_active": False, "discount_price": None, "cost_price": None,
                 "estimated_profit": None, "discounted_quantity": 0, "discounted_revenue": 0.0,
                 "discount_regular_value": 0.0,
@@ -2822,7 +3199,9 @@ async def _sales_analysis(start_date: Optional[str] = None, end_date: Optional[s
         },
         "items": items,
         "categories": sorted(category_stats.values(), key=lambda row: -row["total_revenue"]),
-        "slow_sale_items": [row for row in items if row["slow_sale_flag"]],
+        # Archived products remain in historical totals but are never shown as
+        # current 28-day/no-sale actions because they are not for sale.
+        "slow_sale_items": [row for row in items if row["active"] and row["slow_sale_flag"]],
         "zero_sale_items": [row for row in items if row["zero_sales_in_period"]],
         "trend": [{"date": day, "revenue": round(value, 2)} for day, value in sorted(daily_revenue.items())],
         "discounts": {

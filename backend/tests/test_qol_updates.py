@@ -33,6 +33,9 @@ def reset_database():
         db.beer_shouts,
         db.billing_cycles,
         db.inventory_history,
+        db.restock_corrections,
+        db.restock_lines,
+        db.restock_runs,
         db.orders,
         db.menu_items,
         db.employees,
@@ -95,6 +98,95 @@ def create_discountable_item(client, name="Discount test item", stock=2):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_restock_goes_to_storage_and_policy_two_defers_a_new_price_until_empty():
+    with setup_client() as client:
+        coke = create_menu_item(client, "Coke")
+        response = client.post(
+            "/api/inventory/restocks",
+            json={
+                "restock_date": "2026-07-30",
+                "supplier_summary": "Pak'nSave",
+                "receipts": [{"file_name": "receipt-1.jpg"}],
+                "lines": [{
+                    "menu_item_id": coke["id"], "receipt_description": "Coca-Cola 24 pack",
+                    "pack_count": 1, "units_per_pack": 24, "total_cost": 48.0,
+                    "future_sale_price": 3.5,
+                }],
+            },
+        )
+        assert response.status_code == 200, response.text
+        stored = client.get("/api/inventory/storage").json()
+        assert len(stored) == 1 and stored[0]["storage_quantity"] == 24
+        moved = client.post("/api/inventory/move-to-sale", json={
+            "menu_item_id": coke["id"], "restock_line_id": stored[0]["id"], "quantity": 5,
+        })
+        assert moved.status_code == 200, moved.text
+        assert "Policy 2" in moved.json()["message"]
+        current = client.get(f"/api/menu-items/{coke['id']}").json()
+        assert current["current_stock"] == 15
+        assert current["storage_stock"] == 19
+        assert current["price"] == 2.5
+        order = client.post("/api/orders", json={"employee_id": create_employee(client)["id"], "items": [{"menu_item_id": coke["id"], "quantity": 15}]})
+        assert order.status_code == 200, order.text
+        assert client.get(f"/api/menu-items/{coke['id']}").json()["price"] == 3.5
+
+
+def test_each_later_differently_priced_restock_requires_an_explicit_next_price_choice():
+    with setup_client() as client:
+        coke = create_menu_item(client, "Coke")
+        for restock_date, price in (("2026-07-22", 1.5), ("2026-07-24", 2.0), ("2026-07-26", 3.0)):
+            created = client.post("/api/inventory/restocks", json={
+                "restock_date": restock_date,
+                "supplier_summary": "Pak'nSave",
+                "lines": [{
+                    "menu_item_id": coke["id"], "receipt_description": f"Coke batch {restock_date}",
+                    "pack_count": 1, "units_per_pack": 24, "total_cost": price * 24,
+                    "future_sale_price": price,
+                }],
+            })
+            assert created.status_code == 200, created.text
+
+        stored = client.get("/api/inventory/storage").json()
+        first, second, third = stored
+        first_move = client.post("/api/inventory/move-to-sale", json={
+            "menu_item_id": coke["id"], "restock_line_id": first["id"], "quantity": 10,
+        })
+        assert first_move.status_code == 200, first_move.text
+
+        conflict = client.post("/api/inventory/move-to-sale", json={
+            "menu_item_id": coke["id"], "restock_line_id": second["id"], "quantity": 10,
+        })
+        assert conflict.status_code == 409, conflict.text
+        detail = conflict.json()["detail"]
+        assert detail["code"] == "mixed_price_decision_required"
+        assert detail["queued"]["restock_date"] == "2026-07-22"
+        assert detail["queued"]["received_quantity"] == 24
+        assert detail["incoming"]["restock_date"] == "2026-07-24"
+        assert detail["incoming"]["received_quantity"] == 24
+
+        chosen = client.post("/api/inventory/move-to-sale", json={
+            "menu_item_id": coke["id"], "restock_line_id": second["id"], "quantity": 10,
+            "price_conflict_choice": "use_incoming",
+        })
+        assert chosen.status_code == 200, chosen.text
+        item = run(db.menu_items.find_one({"id": coke["id"]}))
+        assert item["pending_sale_price"] == 2.0
+        assert item["pending_sale_price_context"]["restock_date"] == "2026-07-24"
+
+        later_conflict = client.post("/api/inventory/move-to-sale", json={
+            "menu_item_id": coke["id"], "restock_line_id": third["id"], "quantity": 10,
+        })
+        assert later_conflict.status_code == 409, later_conflict.text
+        assert later_conflict.json()["detail"]["queued"]["restock_date"] == "2026-07-24"
+        assert later_conflict.json()["detail"]["incoming"]["restock_date"] == "2026-07-26"
+        kept = client.post("/api/inventory/move-to-sale", json={
+            "menu_item_id": coke["id"], "restock_line_id": third["id"], "quantity": 10,
+            "price_conflict_choice": "keep_queued",
+        })
+        assert kept.status_code == 200, kept.text
+        assert run(db.menu_items.find_one({"id": coke["id"]}))["pending_sale_price"] == 2.0
 
 
 def create_alcoholic_item(client, name="Test beer", price=6.0, stock=10):
@@ -1073,3 +1165,32 @@ def test_sales_analysis_includes_zero_sale_items_and_logs_can_filter_by_employee
         assert b"/Count 3" in pdf.content
         assert b"Sales command centre" in pdf.content
         assert b"Log Finder" not in pdf.content
+
+
+def test_restock_correction_keeps_audit_record_and_can_remove_remaining_storage():
+    with setup_client() as client:
+        item = create_menu_item(client, "Correction test drink")
+        created = client.post("/api/inventory/restocks", json={
+            "restock_date": "2026-07-30", "supplier_summary": "Pak'nSave",
+            "lines": [{"menu_item_id": item["id"], "receipt_description": "Test drink 12 pack", "pack_count": 1, "units_per_pack": 12, "total_cost": 24.0, "future_sale_price": 3.0}],
+        })
+        assert created.status_code == 200, created.text
+        line = client.get("/api/inventory/storage").json()[0]
+
+        corrected = client.post(f"/api/inventory/restock-lines/{line['id']}/corrections", json={
+            "receipt_description": "Test drink 12 pack", "pack_count": 1, "units_per_pack": 12,
+            "total_cost": 18.0, "future_sale_price": 3.0, "reason": "Receipt total was entered incorrectly",
+        })
+        assert corrected.status_code == 200, corrected.text
+        corrected_line = client.get("/api/inventory/storage").json()[0]
+        assert corrected_line["total_cost"] == 18.0
+        assert corrected_line["unit_cost"] == 1.5
+
+        removed = client.post(f"/api/inventory/restock-lines/{line['id']}/corrections", json={
+            "receipt_description": "Test drink 12 pack", "pack_count": 1, "units_per_pack": 12,
+            "total_cost": 18.0, "future_sale_price": 3.0, "reason": "This item was added by mistake", "remove_entire_line": True,
+        })
+        assert removed.status_code == 200, removed.text
+        assert client.get("/api/inventory/storage").json() == []
+        run = client.get(f"/api/inventory/restocks/{created.json()['id']}").json()
+        assert len(run["lines"][0]["corrections"]) == 2

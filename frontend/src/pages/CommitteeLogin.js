@@ -42,7 +42,7 @@ const CommitteeLogin = () => {
   const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Clear', '0', 'Back'];
 
   return (
-    <div className="h-dvh overflow-hidden bg-slate-100 px-4 py-3 sm:px-6 sm:py-5">
+    <div className="h-dvh overflow-y-auto overscroll-contain bg-slate-100 px-4 py-3 touch-pan-y sm:px-6 sm:py-5" style={{ WebkitOverflowScrolling: 'touch' }}>
       <div className="mx-auto flex h-full max-w-5xl flex-col">
         <button
           data-testid="back-to-employee-select-btn"

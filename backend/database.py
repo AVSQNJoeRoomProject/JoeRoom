@@ -89,6 +89,15 @@ class MenuItemDB(SQLModel, table=True):
     discount_price: Optional[float] = None
     created_at: Optional[str] = None
     cost_price: Optional[float] = None
+    # Policy 2: a higher future price waits until the mixed fridge/shelf stock
+    # is empty. Existing orders retain their immutable price_at_time value.
+    pending_sale_price: Optional[float] = None
+    # Retains the batch details behind the queued price so a later batch can be
+    # compared clearly before physically mixing differently priced stock.
+    pending_sale_price_context: Optional[Dict[str, Any]] = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
 
 
 class OrderDB(SQLModel, table=True):
@@ -118,6 +127,53 @@ class InventoryHistoryDB(SQLModel, table=True):
     stock_location: str = "ready"
     reason: str
     date: str
+
+
+class RestockRunDB(SQLModel, table=True):
+    """One committee supermarket run; may contain several receipts."""
+    __tablename__ = "restock_runs"
+
+    id: str = Field(primary_key=True)
+    restock_date: str
+    supplier_summary: str = ""
+    receipt_files: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    notes: str = ""
+    created_at: str
+
+
+class RestockLineDB(SQLModel, table=True):
+    """Auditable supplier line mapped to one JoeRoom menu item."""
+    __tablename__ = "restock_lines"
+
+    id: str = Field(primary_key=True)
+    restock_run_id: str
+    menu_item_id: str
+    menu_item_name: str
+    receipt_description: str
+    pack_count: int
+    units_per_pack: int
+    total_units: int
+    total_cost: float
+    unit_cost: float
+    future_sale_price: float
+    storage_quantity: int
+    ready_quantity: int = 0
+    created_at: str
+
+
+class RestockCorrectionDB(SQLModel, table=True):
+    """Append-only corrections to completed restock lines."""
+    __tablename__ = "restock_corrections"
+
+    id: str = Field(primary_key=True)
+    restock_line_id: str
+    restock_run_id: str
+    menu_item_id: str
+    old_values: Dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    new_values: Dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    correction_type: str = "edit"
+    reason: str
+    created_at: str
 
 
 class ExportHistoryDB(SQLModel, table=True):
@@ -219,7 +275,7 @@ class BeerShoutUseDB(SQLModel, table=True):
 
 
 COMPATIBILITY_COLUMNS = {
-    "menu_items": {"price_group", "storage_stock", "reorder_trigger_level", "discount_active", "discount_price", "created_at", "cost_price"},
+    "menu_items": {"price_group", "storage_stock", "reorder_trigger_level", "discount_active", "discount_price", "created_at", "cost_price", "pending_sale_price", "pending_sale_price_context"},
     "export_history": {"cycle_name"},
     "settings": {"committee_notification_email", "immediate_blacklist_balance_threshold"},
     "employees": {"blacklist_exceeded_since", "temporary", "temporary_expires_at", "self_registered"},
@@ -329,6 +385,10 @@ def create_db_and_tables():
             connection.execute(text("ALTER TABLE menu_items ADD COLUMN created_at VARCHAR"))
         if "cost_price" not in menu_columns:
             connection.execute(text("ALTER TABLE menu_items ADD COLUMN cost_price FLOAT"))
+        if "pending_sale_price" not in menu_columns:
+            connection.execute(text("ALTER TABLE menu_items ADD COLUMN pending_sale_price FLOAT"))
+        if "pending_sale_price_context" not in menu_columns:
+            connection.execute(text("ALTER TABLE menu_items ADD COLUMN pending_sale_price_context JSON"))
         if "committee_notification_email" not in settings_columns:
             connection.execute(
                 text(
@@ -554,6 +614,9 @@ class SQLiteDatabase:
         self.menu_items = SQLiteCollection(MenuItemDB)
         self.orders = SQLiteCollection(OrderDB)
         self.inventory_history = SQLiteCollection(InventoryHistoryDB)
+        self.restock_runs = SQLiteCollection(RestockRunDB)
+        self.restock_lines = SQLiteCollection(RestockLineDB)
+        self.restock_corrections = SQLiteCollection(RestockCorrectionDB)
         self.export_history = SQLiteCollection(ExportHistoryDB)
         self.billing_cycles = SQLiteCollection(BillingCycleDB)
         self.beer_shouts = SQLiteCollection(BeerShoutDB)

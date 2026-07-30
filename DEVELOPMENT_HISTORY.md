@@ -14,6 +14,18 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Restock, Storage, and Policy 2 demo - 30 July 2026
+
+- Added a Surface Go 3-friendly committee demo for a guided restock workflow. A supermarket run can contain multiple receipt photos/PDFs and manually entered lines; package quantities are converted into units, then matched to an existing JoeRoom item and saved into Storage.
+- The Match items step can now create a genuinely new JoeRoom menu item without leaving the restock. It starts with no ready-to-sell stock, is attached to the selected receipt line, and receives its stock only when the restock is saved into Storage.
+- Completed restocks can be corrected from Restock History without deleting the original record. Corrections retain an append-only before/after record and reason, update remaining Storage quantities and supplier costs safely, and never rewrite past purchases or frozen billing. A mistaken line can also be removed from Storage, with an explicit option to remove its still-unsold fridge stock when safe.
+- Receipt images are now actually read before the review screen opens by a stronger free, on-device OCR model. The app shows reading progress, the recognised raw text, and clearly marked draft lines; unreadable images and PDFs show an explicit manual-entry fallback. OCR never guesses pack sizes or product mappings.
+- For a photo containing several receipts, committee members now mark each receipt area before local OCR runs. JoeRoom crops and reads the regions separately, then uses supplier-aware parsers for the Costco and Pak'nSave formats, including Costco pack rows and Pak'nSave quantity/price rows. This avoids combining unrelated receipts into one unusable draft.
+- Added a dedicated Storage and Restock History view. Storage shows current physical stock by received line, supplier unit cost, selected future sale price, and a large touch-friendly Move to fridge action. Restock History keeps the supermarket run, receipt references, supplied lines, quantities, and costs together.
+- Implemented the Treasurer-approved mixed-stock Policy 2: if differently priced but physically indistinguishable stock is added to a non-empty fridge/shelf, all mixed ready-to-sell stock retains the old sale price until it is empty. The selected future price is then applied. Every completed order remains recorded at its original immutable price, so frozen billing cycles and official Excel exports are unaffected.
+- Archived menu items now remain in historical sales totals but are excluded from the current 28-day/no-sale review queue.
+- Verified with the isolated temporary-database billing and quality suites (44 tests) and a production frontend build. This is an uncommitted local demo; it has not been packaged, installed, or released.
+
 ## Committee sales PDF dashboard - 28 July 2026
 
 - Replaced the plain-text Sales Analysis export with a landscape committee dashboard: headline sales figures, a period sales trend, category mix, top products, an attention summary, and a complete paginated item register. The same improved PDF is used when the committee emails the report.
@@ -58,6 +70,34 @@ shown in the app; developer entries remain technical history only.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.0.0",
+      "releasedOn": "2026-07-30",
+      "major": [
+        {
+          "title": "Clearer committee sales reports",
+          "bullets": [
+            "Exported Sales Analysis PDFs now open as a visual dashboard with key sales figures, category and top-item charts, and an easy-to-read committee summary.",
+            "The complete menu-item register now continues across pages, with accurate slow-sale and new-item status while keeping individual employee purchase details private."
+          ]
+        },
+        {
+          "title": "Easier restocking and Storage",
+          "bullets": [
+            "Committee members can record a supermarket run with several receipt photos or PDFs, enter and match package lines, choose future sale prices, and send all received stock to a dedicated Storage view.",
+            "Receipt photos are read into reviewable draft lines, with the recognised text shown for checking and a clear manual-entry fallback when a receipt cannot be read.",
+            "When identical new stock is put into a non-empty fridge at a different selected price, JoeRoom keeps the mixed items at the existing price until the fridge is empty, then applies the new price.",
+            "Before mixing another differently priced restock batch, the committee sees the current fridge price plus each batch's restock date, quantity, and proposed next price, then chooses the one price that will apply next.",
+            "The Inventory move screen now shows the current fridge price and the selected storage batch's planned price before stock is moved. Restock History is clearly named separately from the Storage stock control.",
+            "Receipt lines now cautiously preselect a matching active JoeRoom item when the receipt name has one clear match. Ambiguous descriptions remain unselected for committee review.",
+            "Each Storage batch now shows its received date directly, including a safe date recovered from older restock record numbers, making identical items with different costs or planned prices easy to distinguish.",
+            "Restock pricing now reliably retains a selected JoeRoom item when moving between steps, including when its matching name is already visible in the search field.",
+            "Stock already recorded in Storage before Restock History was introduced remains movable after an update and keeps its existing JoeRoom price; it is not retroactively assigned a guessed batch, date, cost, or future price."
+          ]
+        }
+      ],
+      "minor": []
+    },
     {
       "version": "1.1.1",
       "releasedOn": "2026-07-28",
@@ -190,15 +230,7 @@ shown in the app; developer entries remain technical history only.
     }
   ],
   "unreleased": {
-    "major": [
-      {
-        "title": "Clearer committee sales reports",
-        "bullets": [
-          "Exported Sales Analysis PDFs now open as a visual dashboard with key sales figures, category and top-item charts, and an easy-to-read committee summary.",
-          "The complete menu-item register now continues across pages, with accurate slow-sale and new-item status while keeping individual employee purchase details private."
-        ]
-      }
-    ],
+    "major": [],
     "minor": []
   }
 }

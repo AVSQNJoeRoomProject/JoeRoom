@@ -21,6 +21,8 @@ import SalesReports from './pages/SalesReports';
 import InventoryReports from './pages/InventoryReports';
 import Settings from './pages/Settings';
 import OrderManagement from './pages/OrderManagement';
+import RestockWizard from './pages/RestockWizard';
+import Storage from './pages/Storage';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -82,6 +84,8 @@ function App() {
                 <Route path="/menu-manager" element={<MenuManager />} />
                 <Route path="/employee-management" element={<EmployeeManagement />} />
                 <Route path="/inventory" element={<Inventory />} />
+                <Route path="/restock" element={<RestockWizard />} />
+                <Route path="/storage" element={<Storage />} />
                 <Route path="/billing-export" element={<BillingExport />} />
                 <Route path="/export-history" element={<ExportHistory />} />
                 <Route path="/sales-reports" element={<SalesReports />} />

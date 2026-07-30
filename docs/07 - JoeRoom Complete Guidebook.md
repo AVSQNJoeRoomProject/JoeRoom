@@ -41,6 +41,8 @@ Archive rather than delete a person or product with history. A removal is allowe
 
 JoeRoom distinguishes **Storage** from **Ready to sell**. Only Ready to sell stock can be ordered. Record a delivery in Storage, then use **Move from storage** after items are physically placed on the shelf or fridge. Record a clear reason for manual stock changes.
 
+For a supermarket run, use **Record a restock**. Add and, if needed, split receipt photos; review every drafted receipt line; match or create menu items; verify quantities and receipt totals; and choose a future sale price. Restock History retains the receipt, received date, supplier cost, and planned price for each stored batch. When differently priced batches are mixed into non-empty fridge stock, the existing price remains active until the fridge is empty and the committee chooses one next price. Existing Storage stock from before batch records remains movable at its current price.
+
 ### Billing
 
 JoeRoom does not replace Joe Bill Manager. Joe Bill Manager remains the authority for final totals.
