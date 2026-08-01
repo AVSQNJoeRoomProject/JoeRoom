@@ -1,12 +1,21 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from PyInstaller.utils.hooks import collect_all
+
+
+# RapidOCR keeps its ONNX models as package data. PyInstaller follows the
+# Python imports but does not automatically copy those model files into the
+# bundled backend, so collect the complete OCR and ONNX runtime packages.
+rapidocr_datas, rapidocr_binaries, rapidocr_hiddenimports = collect_all("rapidocr_onnxruntime")
+onnx_datas, onnx_binaries, onnx_hiddenimports = collect_all("onnxruntime")
+
 
 a = Analysis(
     ['run_server.py'],
     pathex=[],
-    binaries=[],
-    datas=[],
-    hiddenimports=[],
+    binaries=rapidocr_binaries + onnx_binaries,
+    datas=rapidocr_datas + onnx_datas,
+    hiddenimports=rapidocr_hiddenimports + onnx_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

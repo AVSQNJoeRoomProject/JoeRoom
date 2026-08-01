@@ -43,6 +43,10 @@ JoeRoom distinguishes **Storage** from **Ready to sell**. Only Ready to sell sto
 
 For a supermarket run, use **Record a restock**. Add and, if needed, split receipt photos; review every drafted receipt line; match or create menu items; verify quantities and receipt totals; and choose a future sale price. Restock History retains the receipt, received date, supplier cost, and planned price for each stored batch. **Keep current price** prevents a later price change; **Use batch price** follows Policy 2 when differently priced batches are mixed. Existing Storage stock from before batch records appears as Legacy stock and remains movable at its current price. Press **Esc** to close an open dialog, go back one restock step, or return to the appropriate previous screen.
 
+### Receipt-reading troubleshooting
+
+Receipt photos are read locally on the JoeRoom PC; no receipt image is sent to an online OCR service. Use a clear, cropped photo with the whole receipt visible, then review every suggested line. If a photo cannot be read, JoeRoom keeps the workflow safe and lets you enter the line manually. If every receipt suddenly falls back to manual entry after an update, restart JoeRoom and use **Settings > Software updates** to install the latest release before troubleshooting the photos themselves.
+
 ### Billing
 
 JoeRoom does not replace Joe Bill Manager. Joe Bill Manager remains the authority for final totals.

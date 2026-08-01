@@ -100,6 +100,30 @@ def create_discountable_item(client, name="Discount test item", stock=2):
     return response.json()
 
 
+def test_receipt_ocr_initialisation_failure_keeps_manual_fallback(monkeypatch):
+    """A missing packaged OCR model must not make the restock route unusable."""
+    server.LOCAL_RECEIPT_OCR = None
+
+    def fail_to_load_ocr():
+        raise RuntimeError("OCR model files are unavailable")
+
+    monkeypatch.setattr(server, "RapidOCR", fail_to_load_ocr)
+    client = TestClient(app)
+    response = client.post(
+        "/api/inventory/receipt-preview",
+        json={
+            "parts": [{
+                "file_name": "receipt.jpg",
+                "file_data": "data:image/jpeg;base64," + ("a" * 24),
+            }],
+        },
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "The local receipt reader is unavailable. Enter the receipt manually."
+    server.LOCAL_RECEIPT_OCR = None
+
+
 def test_restock_goes_to_storage_and_policy_two_defers_a_new_price_until_empty():
     with setup_client() as client:
         coke = create_menu_item(client, "Coke")

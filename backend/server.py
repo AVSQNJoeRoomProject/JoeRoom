@@ -2841,7 +2841,18 @@ async def preview_receipts_locally(request: ReceiptPreviewRequest):
     """Free on-device receipt OCR. Images never leave the local JoeRoom backend."""
     global LOCAL_RECEIPT_OCR
     if LOCAL_RECEIPT_OCR is None:
-        LOCAL_RECEIPT_OCR = RapidOCR()
+        try:
+            LOCAL_RECEIPT_OCR = RapidOCR()
+        except Exception as error:
+            # A packaged build can start normally even if an OCR model or
+            # native runtime file is missing. Keep the restock workflow usable
+            # and leave a diagnostic in the local backend log without logging
+            # receipt contents or paths.
+            logger.exception("Could not initialise the local receipt OCR engine: %s", error)
+            raise HTTPException(
+                status_code=503,
+                detail="The local receipt reader is unavailable. Enter the receipt manually.",
+            ) from error
     receipts = []
     for part in request.parts:
         try:
@@ -2856,7 +2867,8 @@ async def preview_receipts_locally(request: ReceiptPreviewRequest):
             rows = _receipt_rows(result or [])
             receipts.append({"file_name": part.file_name, "rows": rows, "elapsed_seconds": round(sum(elapsed), 1)})
         except Exception as error:
-            receipts.append({"file_name": part.file_name, "rows": [], "error": f"Could not read this receipt: {error}"})
+            logger.exception("Could not read one receipt with the local OCR engine: %s", error)
+            receipts.append({"file_name": part.file_name, "rows": [], "error": "Could not read this receipt."})
     return {"receipts": receipts}
 
 

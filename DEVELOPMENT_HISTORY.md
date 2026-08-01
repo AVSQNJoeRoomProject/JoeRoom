@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Packaged receipt OCR model fix — 2 August 2026
+
+- Fixed the Windows backend bundle so RapidOCR's ONNX models and runtime files are included in the installed application. The receipt reader was present in 2.0.1's interface, but the packaged backend could not initialise its model and always fell back to manual entry.
+- Added a safe 503/manual-entry response and a local diagnostic log when the OCR engine cannot initialise or read an individual image. Receipt contents, paths, and application data are not logged.
+- No database migration or data-file change is required. Existing restock records, inventory, balances, billing cycles, and receipt attachments remain untouched.
+- Verification: the new regression test passed with the safe backend suites (47 tests), the PyInstaller archive contains all three OCR ONNX models, the React production build passed, and the NSIS installer plus `latest.yml` and `.blockmap` passed the release-artifact check.
+
 ## Storage transfer and restock navigation fixes - 31 July 2026
 
 - Fixed Storage-to-ready transfers from both Inventory stock views. The confirmation button had been passing its browser click event as an invalid price decision, so the backend rejected an otherwise valid move.
@@ -78,6 +85,19 @@ shown in the app; developer entries remain technical history only.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.0.2",
+      "releasedOn": "2026-08-02",
+      "major": [],
+      "minor": [
+        {
+          "text": "Receipt reading now works in the installed Windows app as well as development mode, with manual entry still available when an image cannot be read.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.0.1",
       "releasedOn": "2026-08-01",
