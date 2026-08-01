@@ -79,6 +79,37 @@ shown in the app; developer entries remain technical history only.
 {
   "archive": [
     {
+      "version": "2.0.1",
+      "releasedOn": "2026-08-01",
+      "major": [],
+      "minor": [
+        {
+          "text": "Moving stock from Storage to Ready to sell now works reliably from both Inventory stock views.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "When moving stock, the committee can select legacy stock and can explicitly keep the current sale price or use the dated batch price under Policy 2.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "The Esc key now closes the current dialog or returns to the previous JoeRoom step or screen.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Restock pricing now recognises selected new JoeRoom items correctly instead of reporting them as unselected.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
+    {
       "version": "2.0.0",
       "releasedOn": "2026-07-30",
       "major": [
@@ -239,32 +270,7 @@ shown in the app; developer entries remain technical history only.
   ],
   "unreleased": {
     "major": [],
-    "minor": [
-      {
-        "text": "Moving stock from Storage to Ready to sell now works reliably from both Inventory stock views.",
-        "type": "bug",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "When moving stock, the committee can select legacy stock and can explicitly keep the current sale price or use the dated batch price under Policy 2.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "The Esc key now closes the current dialog or returns to the previous JoeRoom step or screen.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Restock pricing now recognises selected new JoeRoom items correctly instead of reporting them as unselected.",
-        "type": "bug",
-        "origin": "user",
-        "audience": "staff"
-      }
-    ]
+    "minor": []
   }
 }
 JOE_ROOM_UPDATE_END -->
