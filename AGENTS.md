@@ -48,10 +48,9 @@
 
 ## Model and subagent routing
 
-- Keep the main task on Terra with medium effort and standard speed unless the user or task requires otherwise.
-- Use Luna, when available, only for clear, repeatable, low-risk work.
-- Use Terra for ordinary investigation and focused implementation.
-- Use Sol for billing or database decisions, multi-file integration, unclear bugs, and final review.
+- For JoeRoom work, use the registered planner agent (`gpt-5.6-sol` with high effort) only for planning, architecture, and task decomposition. The planner must not edit files or implement changes.
+- Use the registered Luna agents (`gpt-5.6-luna` with max effort) for all other work, including investigation, implementation, tests, documentation, and final review. Do not route implementation or review work to Sol or Terra.
+- These routing rules depend on the local Codex agent profiles being registered as `planner`, `worker`, and `explorer`; another PC must configure those profiles separately because they are not stored in the repository.
 - Parallelize only independent read-only investigation or isolated worktrees. Never let concurrent writers touch the same files or a live database.
 
 ## Code-mode tool concurrency
