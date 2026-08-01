@@ -25,6 +25,7 @@ test("shows current Joe Room Update notes only when open", () => {
 
   expect(openContainer.querySelector('[role="dialog"]')).toBeTruthy();
   expect(openContainer.textContent).toContain("What's changed");
+  expect(openContainer.textContent).toContain("2.0.1");
   expect(openContainer.textContent).toContain("2.0.0");
   expect(openContainer.textContent).toContain("Easier restocking and Storage");
   expect(openContainer.textContent).toContain("Exported Sales Analysis PDFs now open as a visual dashboard");
