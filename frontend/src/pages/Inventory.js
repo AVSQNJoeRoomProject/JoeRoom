@@ -28,6 +28,7 @@ const Inventory = () => {
   const [moveQuantity, setMoveQuantity] = useState('1');
   const [moveLines, setMoveLines] = useState([]);
   const [moveLineId, setMoveLineId] = useState('');
+  const [movePriceAction, setMovePriceAction] = useState('');
   const [loadingMoveLines, setLoadingMoveLines] = useState(false);
   const [moveLinesLoaded, setMoveLinesLoaded] = useState(false);
   const [movingStock, setMovingStock] = useState(false);
@@ -131,13 +132,27 @@ const Inventory = () => {
     setMoveQuantity(item.storage_stock > 0 ? '1' : '');
     setMoveLines([]);
     setMoveLineId('');
+    setMovePriceAction('');
     setMoveLinesLoaded(false);
     setLoadingMoveLines(true);
     try {
       const response = await axios.get(`${API}/inventory/storage`);
-      const lines = response.data.filter((line) => line.menu_item_id === item.id);
+      const recordedLines = response.data.filter((line) => line.menu_item_id === item.id);
+      const recordedQuantity = recordedLines.reduce((total, line) => total + Number(line.storage_quantity || 0), 0);
+      const legacyQuantity = Math.max(0, Number(item.storage_stock || 0) - recordedQuantity);
+      const lines = legacyQuantity > 0
+        ? [...recordedLines, {
+            id: `legacy:${item.id}`,
+            is_legacy: true,
+            menu_item_id: item.id,
+            storage_quantity: legacyQuantity,
+            future_sale_price: item.price,
+            receipt_description: 'Legacy stock recorded before Restock History',
+          }]
+        : recordedLines;
       setMoveLines(lines);
       setMoveLineId(lines[0]?.id || '');
+      setMovePriceAction(lines[0]?.is_legacy ? 'keep_current_price' : '');
       setMoveLinesLoaded(true);
     } catch {
       toast.error('Could not load the storage price records for this item');
@@ -154,13 +169,20 @@ const Inventory = () => {
       toast.error(selectedLine ? 'Enter a quantity available in the selected storage batch' : 'Enter a quantity available in Storage');
       return;
     }
+    if (selectedLine && !selectedLine.is_legacy && !movePriceAction) {
+      toast.error('Choose whether to keep the current price or use this batch price');
+      return;
+    }
+    const conflictChoice = typeof priceConflictChoice === 'string' ? priceConflictChoice : null;
     setMovingStock(true);
     try {
       const response = await axios.post(`${API}/inventory/move-to-sale`, {
         menu_item_id: moveItem.id,
-        restock_line_id: moveLineId || undefined,
+        restock_line_id: selectedLine?.is_legacy ? undefined : (moveLineId || undefined),
+        use_legacy_stock: Boolean(selectedLine?.is_legacy),
+        price_action: selectedLine?.is_legacy ? 'keep_current_price' : movePriceAction,
         quantity,
-        ...(priceConflictChoice ? { price_conflict_choice: priceConflictChoice } : {}),
+        ...(conflictChoice ? { price_conflict_choice: conflictChoice } : {}),
       });
       toast.success(response.data.message);
       setDeltaInputs((previous) => {
@@ -170,6 +192,7 @@ const Inventory = () => {
       });
       setMoveItem(null);
       setMoveQuantity('1');
+      setMovePriceAction('');
       setPriceConflict(null);
       await loadData();
     } catch (error) {
@@ -611,6 +634,7 @@ const Inventory = () => {
             />
             <div className="flex gap-3">
               <button
+                data-escape-close
                 onClick={() => { setShowReasonModal(null); setReasonInput(''); }}
                 className="flex-1 h-14 border-2 border-slate-300 text-slate-700 font-semibold rounded-xl active:scale-95"
               >
@@ -639,16 +663,17 @@ const Inventory = () => {
               </div>
             </div>
             <div className="mt-6 grid grid-cols-2 gap-3 text-center text-sm font-semibold"><div className="rounded-2xl bg-sky-50 p-4 text-sky-800"><div className="text-xs font-medium text-sky-700">In storage now</div><div className="mt-1 text-2xl font-bold">{moveItem.storage_stock || 0}</div></div><div className="rounded-2xl bg-emerald-50 p-4 text-emerald-800"><div className="text-xs font-medium text-emerald-700">Ready to sell now</div><div className="mt-1 text-2xl font-bold">{moveItem.current_stock}</div></div></div>
-            <section className="mt-4 rounded-2xl bg-amber-50 p-4 text-amber-950"><p className="font-bold">Price outcome</p><div className="mt-3 grid grid-cols-2 gap-3 text-sm"><div><span className="block text-amber-800">Current fridge price</span><strong className="text-lg">${Number(moveItem.price).toFixed(2)}</strong></div><div><span className="block text-amber-800">Selected batch price</span><strong className="text-lg">{moveLineId ? `$${Number(moveLines.find((line) => line.id === moveLineId)?.future_sale_price).toFixed(2)}` : moveLinesLoaded ? 'Current price remains' : 'Loading…'}</strong></div></div></section>
-            {loadingMoveLines ? <p className="mt-4 text-sm text-slate-500">Loading storage price records…</p> : moveLines.length ? <label className="mt-4 block text-sm font-semibold text-slate-800">Which storage batch are you physically moving?<select value={moveLineId} onChange={(event) => { setMoveLineId(event.target.value); setMoveQuantity('1'); }} className="mt-1 h-12 w-full rounded-xl border border-slate-300 bg-white px-3 font-normal">{moveLines.map((line) => <option key={line.id} value={line.id}>{line.storage_quantity} available · planned ${Number(line.future_sale_price).toFixed(2)} · {line.receipt_description}</option>)}</select><span className="mt-2 block font-normal text-slate-600">The selected price applies immediately only if no stock is currently in the fridge. Otherwise Policy 2 keeps the current price until it sells out.</span></label> : moveLinesLoaded ? <p className="mt-4 rounded-xl bg-slate-100 p-3 text-sm text-slate-700">This stock was recorded before Restock History was introduced. It can still be moved to the fridge, and its current JoeRoom price will stay the same.</p> : <p className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">Could not load this item’s storage records. Try again before moving stock.</p>}
+            <section className="mt-4 rounded-2xl bg-amber-50 p-4 text-amber-950"><p className="font-bold">Price outcome</p><div className="mt-3 grid grid-cols-2 gap-3 text-sm"><div><span className="block text-amber-800">Current fridge price</span><strong className="text-lg">${Number(moveItem.price).toFixed(2)}</strong></div><div><span className="block text-amber-800">Selected stock price</span><strong className="text-lg">{moveLines.find((line) => line.id === moveLineId)?.is_legacy || movePriceAction === 'keep_current_price' ? 'Current price remains' : moveLineId ? `$${Number(moveLines.find((line) => line.id === moveLineId)?.future_sale_price).toFixed(2)}` : moveLinesLoaded ? 'Choose stock' : 'Loading…'}</strong></div></div></section>
+            {loadingMoveLines ? <p className="mt-4 text-sm text-slate-500">Loading storage price records…</p> : moveLines.length ? <label className="mt-4 block text-sm font-semibold text-slate-800">Which storage stock are you physically moving?<select value={moveLineId} onChange={(event) => { const nextId = event.target.value; const nextLine = moveLines.find((line) => line.id === nextId); setMoveLineId(nextId); setMovePriceAction(nextLine?.is_legacy ? 'keep_current_price' : ''); setMoveQuantity('1'); }} className="mt-1 h-12 w-full rounded-xl border border-slate-300 bg-white px-3 font-normal">{moveLines.map((line) => <option key={line.id} value={line.id}>{line.storage_quantity} available · {line.is_legacy ? `legacy stock · keep current $${Number(moveItem.price).toFixed(2)}` : `planned $${Number(line.future_sale_price).toFixed(2)} · ${line.receipt_description}`}</option>)}</select></label> : moveLinesLoaded ? <p className="mt-4 rounded-xl bg-slate-100 p-3 text-sm text-slate-700">No movable Storage stock was found for this item.</p> : <p className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">Could not load this item’s storage records. Try again before moving stock.</p>}
+            {moveLines.find((line) => line.id === moveLineId) && !moveLines.find((line) => line.id === moveLineId)?.is_legacy && <fieldset className="mt-4"><legend className="text-sm font-bold text-slate-800">What should happen to the JoeRoom sale price?</legend><div className="mt-2 grid gap-2 sm:grid-cols-2"><button type="button" onClick={() => setMovePriceAction('keep_current_price')} className={`min-h-16 rounded-xl border-2 p-3 text-left text-sm ${movePriceAction === 'keep_current_price' ? 'border-emerald-500 bg-emerald-50 text-emerald-950' : 'border-slate-200 bg-white text-slate-700'}`}><strong>Keep current ${Number(moveItem.price).toFixed(2)}</strong><span className="mt-1 block font-normal">Do not queue a later price change.</span></button><button type="button" onClick={() => setMovePriceAction('use_batch_price')} className={`min-h-16 rounded-xl border-2 p-3 text-left text-sm ${movePriceAction === 'use_batch_price' ? 'border-blue-500 bg-blue-50 text-blue-950' : 'border-slate-200 bg-white text-slate-700'}`}><strong>Use batch price ${Number(moveLines.find((line) => line.id === moveLineId)?.future_sale_price).toFixed(2)}</strong><span className="mt-1 block font-normal">Policy 2 delays it until mixed stock sells out.</span></button></div></fieldset>}
             <label className="mt-6 block text-lg font-semibold text-slate-800">How many are you putting on the shelf or in the fridge?</label>
             <TouchNumberInput data-testid="move-to-sale-quantity-input" min={1} max={moveLines.find((line) => line.id === moveLineId)?.storage_quantity || moveItem.storage_stock || 0} value={moveQuantity} onChange={setMoveQuantity} ariaLabel="Move quantity" autoFocus className="mt-2" />
             <p className="mt-3 text-sm leading-6 text-slate-500">These items will become available for employees to order immediately. Storage stock stays unavailable until moved.</p>
-            <div className="mt-6 flex gap-3"><button type="button" onClick={() => { setMoveItem(null); setMoveQuantity('1'); setMoveLines([]); setMoveLineId(''); setMoveLinesLoaded(false); }} disabled={movingStock} className="h-14 flex-1 rounded-xl border-2 border-slate-300 font-semibold text-slate-700 disabled:opacity-50">Cancel</button><button data-testid="confirm-move-to-sale-btn" type="button" onClick={moveToSale} disabled={movingStock || loadingMoveLines || !moveLinesLoaded || (moveLines.length > 0 && !moveLineId)} className="h-14 flex-1 rounded-xl bg-emerald-600 font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50">{movingStock ? 'Moving…' : 'Move to shelf/fridge'}</button></div>
+            <div className="mt-6 flex gap-3"><button data-escape-close type="button" onClick={() => { setMoveItem(null); setMoveQuantity('1'); setMoveLines([]); setMoveLineId(''); setMovePriceAction(''); setMoveLinesLoaded(false); }} disabled={movingStock} className="h-14 flex-1 rounded-xl border-2 border-slate-300 font-semibold text-slate-700 disabled:opacity-50">Cancel</button><button data-testid="confirm-move-to-sale-btn" type="button" onClick={() => moveToSale()} disabled={movingStock || loadingMoveLines || !moveLinesLoaded || (moveLines.length > 0 && !moveLineId) || Boolean(moveLines.find((line) => line.id === moveLineId) && !moveLines.find((line) => line.id === moveLineId)?.is_legacy && !movePriceAction)} className="h-14 flex-1 rounded-xl bg-emerald-600 font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50">{movingStock ? 'Moving…' : 'Move to shelf/fridge'}</button></div>
           </div>
         </div>
       )}
-      {priceConflict && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 sm:p-8"><div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl"><p className="text-sm font-bold uppercase tracking-wide text-amber-700">Price decision required</p><h2 className="mt-1 text-2xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Choose the next {priceConflict.item_name} price</h2><p className="mt-3 text-slate-600">The fridge remains at <strong>${Number(priceConflict.current_price).toFixed(2)}</strong> until it is empty. These batches will be mixed, so choose one next price.</p><div className="mt-4 grid gap-3 sm:grid-cols-2"><div className="rounded-2xl bg-sky-50 p-4"><p className="text-sm font-bold text-sky-800">Already queued</p><p className="mt-2 text-lg font-bold text-sky-950">${Number(priceConflict.queued.future_sale_price).toFixed(2)}</p><p className="text-sm text-slate-600">{priceConflict.queued.received_quantity || 'Unknown'} received on {priceConflict.queued.restock_date || 'an earlier restock'}</p></div><div className="rounded-2xl bg-amber-50 p-4"><p className="text-sm font-bold text-amber-800">Incoming batch</p><p className="mt-2 text-lg font-bold text-amber-950">${Number(priceConflict.incoming.future_sale_price).toFixed(2)}</p><p className="text-sm text-slate-600">{priceConflict.incoming.received_quantity} received on {priceConflict.incoming.restock_date}</p></div></div><div className="mt-5 grid gap-3 sm:grid-cols-2"><button onClick={() => moveToSale('keep_queued')} disabled={movingStock} className="min-h-14 rounded-xl border-2 border-sky-300 font-bold text-sky-900 disabled:opacity-60">Keep ${Number(priceConflict.queued.future_sale_price).toFixed(2)} next</button><button onClick={() => moveToSale('use_incoming')} disabled={movingStock} className="min-h-14 rounded-xl bg-emerald-600 font-bold text-white disabled:opacity-60">Use ${Number(priceConflict.incoming.future_sale_price).toFixed(2)} next</button></div><button onClick={() => setPriceConflict(null)} disabled={movingStock} className="mt-3 min-h-12 w-full rounded-xl text-sm font-semibold text-slate-600">Cancel</button></div></div>}
+      {priceConflict && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 sm:p-8"><div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl"><p className="text-sm font-bold uppercase tracking-wide text-amber-700">Price decision required</p><h2 className="mt-1 text-2xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Choose the next {priceConflict.item_name} price</h2><p className="mt-3 text-slate-600">The fridge remains at <strong>${Number(priceConflict.current_price).toFixed(2)}</strong> until it is empty. These batches will be mixed, so choose one next price.</p><div className="mt-4 grid gap-3 sm:grid-cols-2"><div className="rounded-2xl bg-sky-50 p-4"><p className="text-sm font-bold text-sky-800">Already queued</p><p className="mt-2 text-lg font-bold text-sky-950">${Number(priceConflict.queued.future_sale_price).toFixed(2)}</p><p className="text-sm text-slate-600">{priceConflict.queued.received_quantity || 'Unknown'} received on {priceConflict.queued.restock_date || 'an earlier restock'}</p></div><div className="rounded-2xl bg-amber-50 p-4"><p className="text-sm font-bold text-amber-800">Incoming batch</p><p className="mt-2 text-lg font-bold text-amber-950">${Number(priceConflict.incoming.future_sale_price).toFixed(2)}</p><p className="text-sm text-slate-600">{priceConflict.incoming.received_quantity} received on {priceConflict.incoming.restock_date}</p></div></div><div className="mt-5 grid gap-3 sm:grid-cols-2"><button onClick={() => moveToSale('keep_queued')} disabled={movingStock} className="min-h-14 rounded-xl border-2 border-sky-300 font-bold text-sky-900 disabled:opacity-60">Keep ${Number(priceConflict.queued.future_sale_price).toFixed(2)} next</button><button onClick={() => moveToSale('use_incoming')} disabled={movingStock} className="min-h-14 rounded-xl bg-emerald-600 font-bold text-white disabled:opacity-60">Use ${Number(priceConflict.incoming.future_sale_price).toFixed(2)} next</button></div><button data-escape-close onClick={() => setPriceConflict(null)} disabled={movingStock} className="mt-3 min-h-12 w-full rounded-xl text-sm font-semibold text-slate-600">Cancel</button></div></div>}
     </div>
   );
 };

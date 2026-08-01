@@ -14,6 +14,14 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Storage transfer and restock navigation fixes - 31 July 2026
+
+- Fixed Storage-to-ready transfers from both Inventory stock views. The confirmation button had been passing its browser click event as an invalid price decision, so the backend rejected an otherwise valid move.
+- Committee members can now deliberately select legacy Storage stock that predates Restock History. For a dated batch, they must choose either to keep the current JoeRoom price with no queued change, or use the batch's planned price under Policy 2.
+- Restock pricing now distinguishes a selected zero-price/new menu item from a genuinely unselected line, and exact visible item names are reconciled before pricing and saving.
+- Added Escape-key navigation: Escape closes the top open dialog first, moves back one step in the restock workflow, or returns to the appropriate previous JoeRoom screen.
+- These changes add no database migration and do not alter completed purchases, frozen billing cycles, employee balances, Excel exports, or existing menu prices. The frontend test suite (11 tests), production build, and Python syntax compilation passed. The isolated backend suite could not run on this PC because execution of the repository virtual-environment interpreter was denied; new temporary-database regression cases were added for the next available test run.
+
 ## Restock, Storage, and Policy 2 demo - 30 July 2026
 
 - Added a Surface Go 3-friendly committee demo for a guided restock workflow. A supermarket run can contain multiple receipt photos/PDFs and manually entered lines; package quantities are converted into units, then matched to an existing JoeRoom item and saved into Storage.
@@ -231,7 +239,32 @@ shown in the app; developer entries remain technical history only.
   ],
   "unreleased": {
     "major": [],
-    "minor": []
+    "minor": [
+      {
+        "text": "Moving stock from Storage to Ready to sell now works reliably from both Inventory stock views.",
+        "type": "bug",
+        "origin": "user",
+        "audience": "staff"
+      },
+      {
+        "text": "When moving stock, the committee can select legacy stock and can explicitly keep the current sale price or use the dated batch price under Policy 2.",
+        "type": "improvement",
+        "origin": "user",
+        "audience": "staff"
+      },
+      {
+        "text": "The Esc key now closes the current dialog or returns to the previous JoeRoom step or screen.",
+        "type": "improvement",
+        "origin": "user",
+        "audience": "staff"
+      },
+      {
+        "text": "Restock pricing now recognises selected new JoeRoom items correctly instead of reporting them as unselected.",
+        "type": "bug",
+        "origin": "user",
+        "audience": "staff"
+      }
+    ]
   }
 }
 JOE_ROOM_UPDATE_END -->

@@ -50,9 +50,11 @@ If a product is not sold temporarily, archive it. This hides it from ordering bu
 
 ### Stock adjustments
 
-JoeRoom separates stock on the shelf/fridge from stock in Storage. Use **Ready to sell** only for items employees can order right now. Record deliveries in **Storage**, then use **Move from storage** when items are physically put on the shelf or in the fridge. This is especially useful for drinks that need chilling first.
+JoeRoom separates stock on the shelf/fridge from stock in Storage. Use **Ready to sell** only for items employees can order right now. Record deliveries in **Storage**, then use **Move from storage** when items are physically put on the shelf or in the fridge. Select the dated batch, or select **Legacy stock** for quantities recorded before Restock History. For dated stock, choose **Keep current price** when no later price change is wanted, or **Use batch price** to apply the planned price immediately when empty or after mixed ready stock sells out under Policy 2.
 
 For a supermarket run, select **Record a restock**. Add the receipt photos, split a photo when it contains multiple receipts, and review every suggested line. A clear receipt-name match may be selected automatically, but confirm it before continuing. Match the line to the right JoeRoom item, check package quantity and receipt total, then choose its future sale price. The batch appears in **Restock history** with its receipt, received date, supplier cost, and planned sale price.
+
+Press **Esc** to close the current dialog, return to the previous restock step, or go back to the appropriate previous screen.
 
 If you move a batch into a non-empty fridge at a different price, JoeRoom keeps the existing fridge price for all mixed items until the fridge sells out. It will show each batch's date, quantity, and planned price and ask which one price should apply next.
 

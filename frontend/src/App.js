@@ -23,6 +23,7 @@ import Settings from './pages/Settings';
 import OrderManagement from './pages/OrderManagement';
 import RestockWizard from './pages/RestockWizard';
 import Storage from './pages/Storage';
+import EscapeNavigation from './components/EscapeNavigation';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -61,6 +62,7 @@ function App() {
     <div className="App">
       <SessionProvider>
         <HashRouter>
+          <EscapeNavigation />
           <Routes>
             {!setupCompleted ? (
               <>

@@ -133,6 +133,72 @@ def test_restock_goes_to_storage_and_policy_two_defers_a_new_price_until_empty()
         assert client.get(f"/api/menu-items/{coke['id']}").json()["price"] == 3.5
 
 
+def test_legacy_storage_can_be_selected_without_consuming_a_dated_batch():
+    with setup_client() as client:
+        coke = create_menu_item(client, "Legacy Coke")
+        created = client.post("/api/inventory/restocks", json={
+            "restock_date": "2026-07-30",
+            "supplier_summary": "Pak'nSave",
+            "lines": [{
+                "menu_item_id": coke["id"], "receipt_description": "Coke 24 pack",
+                "pack_count": 1, "units_per_pack": 24, "total_cost": 48.0,
+                "future_sale_price": 3.5,
+            }],
+        })
+        assert created.status_code == 200, created.text
+        run(db.menu_items.update_one({"id": coke["id"]}, {"$inc": {"storage_stock": 5}}))
+        dated_line = client.get("/api/inventory/storage").json()[0]
+
+        moved = client.post("/api/inventory/move-to-sale", json={
+            "menu_item_id": coke["id"], "quantity": 3,
+            "use_legacy_stock": True, "price_action": "keep_current_price",
+        })
+        assert moved.status_code == 200, moved.text
+        assert "remains $2.50" in moved.json()["message"]
+        assert run(db.restock_lines.find_one({"id": dated_line["id"]}))["storage_quantity"] == 24
+        item = client.get(f"/api/menu-items/{coke['id']}").json()
+        assert item["storage_stock"] == 26
+        assert item["current_stock"] == 13
+
+        too_many = client.post("/api/inventory/move-to-sale", json={
+            "menu_item_id": coke["id"], "quantity": 3,
+            "use_legacy_stock": True, "price_action": "keep_current_price",
+        })
+        assert too_many.status_code == 400
+        assert "Only 2" in too_many.json()["detail"]
+
+
+def test_committee_can_move_a_batch_and_keep_the_current_sale_price():
+    with setup_client() as client:
+        coke = create_menu_item(client, "Keep-price Coke")
+        created = client.post("/api/inventory/restocks", json={
+            "restock_date": "2026-07-30",
+            "supplier_summary": "Costco",
+            "lines": [{
+                "menu_item_id": coke["id"], "receipt_description": "Coke 24 pack",
+                "pack_count": 1, "units_per_pack": 24, "total_cost": 48.0,
+                "future_sale_price": 3.5,
+            }],
+        })
+        assert created.status_code == 200, created.text
+        line = client.get("/api/inventory/storage").json()[0]
+        run(db.menu_items.update_one({"id": coke["id"]}, {"$set": {
+            "pending_sale_price": 4.0,
+            "pending_sale_price_context": {"restock_date": "2026-07-01"},
+        }}))
+
+        moved = client.post("/api/inventory/move-to-sale", json={
+            "menu_item_id": coke["id"], "restock_line_id": line["id"], "quantity": 5,
+            "price_action": "keep_current_price",
+        })
+        assert moved.status_code == 200, moved.text
+        item = run(db.menu_items.find_one({"id": coke["id"]}))
+        assert item["price"] == 2.5
+        assert item["pending_sale_price"] is None
+        assert item["pending_sale_price_context"] is None
+        assert run(db.restock_lines.find_one({"id": line["id"]}))["storage_quantity"] == 19
+
+
 def test_each_later_differently_priced_restock_requires_an_explicit_next_price_choice():
     with setup_client() as client:
         coke = create_menu_item(client, "Coke")

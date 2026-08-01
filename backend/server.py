@@ -808,6 +808,8 @@ class InventoryMoveToSale(BaseModel):
     quantity: int = Field(gt=0)
     reason: Optional[str] = ""
     restock_line_id: Optional[str] = None
+    use_legacy_stock: bool = False
+    price_action: Literal["use_batch_price", "keep_current_price"] = "use_batch_price"
     price_conflict_choice: Optional[Literal["keep_queued", "use_incoming"]] = None
 
 
@@ -2641,14 +2643,29 @@ async def move_inventory_to_sale(move: InventoryMoveToSale):
             detail=f"Only {storage_stock} {menu_item['name']} available in storage.",
         )
 
-    storage_lines = [
+    all_storage_lines = [
         line for line in await db.restock_lines.find({"menu_item_id": move.menu_item_id}, {"_id": 0}).to_list(1000)
         if int(line.get("storage_quantity", 0)) > 0
     ]
+    recorded_storage = sum(int(line.get("storage_quantity", 0)) for line in all_storage_lines)
+    legacy_storage = max(0, storage_stock - recorded_storage)
+    if move.use_legacy_stock and move.restock_line_id:
+        raise HTTPException(status_code=400, detail="Choose either legacy stock or a dated storage batch, not both.")
+
+    storage_lines = all_storage_lines
     if move.restock_line_id:
         storage_lines = [line for line in storage_lines if line["id"] == move.restock_line_id]
         if not storage_lines:
             raise HTTPException(status_code=400, detail="That storage record no longer has stock available.")
+    elif move.use_legacy_stock or not all_storage_lines:
+        if legacy_storage < move.quantity:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Only {legacy_storage} {menu_item['name']} are available as legacy stock.",
+            )
+        storage_lines = []
+    else:
+        raise HTTPException(status_code=400, detail="Choose the storage batch you are physically moving.")
     storage_lines.sort(key=lambda line: line.get("created_at", ""))
 
     # The Storage screen always sends a single restock-line id. Keep the
@@ -2675,7 +2692,8 @@ async def move_inventory_to_sale(move: InventoryMoveToSale):
     current_stock = int(menu_item["current_stock"])
     current_price = float(menu_item["price"])
     queued_price = menu_item.get("pending_sale_price")
-    has_different_incoming_price = incoming_price is not None and abs(incoming_price - current_price) > 0.0001
+    use_batch_price = move.price_action == "use_batch_price"
+    has_different_incoming_price = use_batch_price and incoming_price is not None and abs(incoming_price - current_price) > 0.0001
     has_conflicting_queued_price = (
         current_stock > 0
         and has_different_incoming_price
@@ -2684,6 +2702,8 @@ async def move_inventory_to_sale(move: InventoryMoveToSale):
     )
     if has_conflicting_queued_price and move.price_conflict_choice is None:
         queued_context = menu_item.get("pending_sale_price_context") or {}
+        if not isinstance(queued_context, dict):
+            queued_context = {}
         raise HTTPException(
             status_code=409,
             detail={
@@ -2700,22 +2720,17 @@ async def move_inventory_to_sale(move: InventoryMoveToSale):
             },
         )
 
-    remaining_to_move = move.quantity
-    moved_lines = []
-    for line in storage_lines:
-        taken = min(remaining_to_move, int(line["storage_quantity"]))
-        if not taken:
-            continue
-        moved_lines.append((line, taken))
-        remaining_to_move -= taken
+    if selected_line:
         await db.restock_lines.update_one(
-            {"id": line["id"]},
-            {"$inc": {"storage_quantity": -taken, "ready_quantity": taken}},
+            {"id": selected_line["id"]},
+            {"$inc": {"storage_quantity": -move.quantity, "ready_quantity": move.quantity}},
         )
-        if remaining_to_move == 0:
-            break
     updates: Dict[str, Any] = {}
-    if incoming_price is not None:
+    if move.price_action == "keep_current_price":
+        # This is an explicit committee decision to keep the live JoeRoom
+        # price after the fridge empties as well as while stock is mixed.
+        updates.update({"pending_sale_price": None, "pending_sale_price_context": None})
+    elif incoming_price is not None:
         if current_stock > 0 and has_different_incoming_price:
             # Policy 2: the fridge remains at its active price. The first
             # different batch queues a price; every later different batch must
@@ -2755,6 +2770,8 @@ async def move_inventory_to_sale(move: InventoryMoveToSale):
         reason=reason,
         date=now,
     ).model_dump())
+    if move.price_action == "keep_current_price":
+        return {"message": f"{move.quantity} {menu_item['name']} moved to shelf/fridge. The JoeRoom sale price remains ${current_price:.2f}."}
     if current_stock > 0 and has_different_incoming_price:
         next_price = float(updates.get("pending_sale_price", queued_price or incoming_price))
         return {"message": f"{move.quantity} {menu_item['name']} moved to shelf/fridge. Policy 2 keeps all mixed stock at ${current_price:.2f} until it is empty; ${next_price:.2f} will apply next."}

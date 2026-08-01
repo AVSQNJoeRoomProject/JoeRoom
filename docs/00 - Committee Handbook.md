@@ -122,13 +122,15 @@ Use **Menu Management** to add or edit a product name, category, price, **Ready 
 
 ### Inventory
 
-JoeRoom keeps two stock counts: **Ready to sell** (physically on the shelf or in the fridge) and **Storage** (kept away and not yet available to order). Use **Inventory** to receive or correct a delivery in Storage, then select **Move from storage** once the items are physically put on the shelf or in the fridge. Only Ready to sell stock can be ordered. Use the search box to find an item by name or category; **Has storage** and **Needs moving** are useful filters for drinks.
+JoeRoom keeps two stock counts: **Ready to sell** (physically on the shelf or in the fridge) and **Storage** (kept away and not yet available to order). Use **Inventory** to receive or correct a delivery in Storage, then select **Move from storage** once the items are physically put on the shelf or in the fridge. Choose the dated batch being moved, or choose **Legacy stock** when the quantity was recorded before Restock History. For a dated batch, explicitly choose **Keep current price** or **Use batch price** before confirming. Only Ready to sell stock can be ordered. Use the search box to find an item by name or category; **Has storage** and **Needs moving** are useful filters for drinks.
 
 ### Record a supermarket restock
 
 Use **Record a restock** for a supermarket run. Add one or more receipt photos, split a photo if it contains several receipts, then check each draft line before saving. JoeRoom may preselect one clear matching menu item, but the committee must check it. Match or create the item, confirm the package quantity and receipt total, then choose the future sale price. The batch is saved to **Restock history** and Storage with its received date, supplier cost, and planned price.
 
-When moving a batch to the fridge, check the current fridge price and the selected batch price. If differently priced stock would be mixed, JoeRoom keeps the current price until the fridge is empty and asks the committee to choose the one next price. Older Storage stock without a batch record can still be moved and keeps its existing price.
+When moving a batch to the fridge, check the current fridge price and the selected batch price. **Keep current price** leaves that price in place now and after the fridge empties, clearing any queued next price. **Use batch price** applies immediately when the fridge is empty; if differently priced stock is mixed, JoeRoom keeps the current price until the fridge empties and then applies the selected next price. Older Storage stock without a batch record can still be selected as **Legacy stock** and always keeps the existing price.
+
+Press **Esc** to close the top open dialog. If no dialog is open, Esc returns to the previous restock step or the appropriate previous JoeRoom screen.
 
 For each product, set a **Low-stock trigger** and a **Restock target**. The trigger tells JoeRoom when to put the item on the low-stock/shopping list; the target tells it what quantity to buy back up to. For example, “flag at 3, target 10” shows the item when three remain and suggests buying seven. Enter a clear reason for every adjustment. Use the low-stock view and shopping list before restocking.
 
