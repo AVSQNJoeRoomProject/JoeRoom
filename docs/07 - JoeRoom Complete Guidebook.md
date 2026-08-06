@@ -53,7 +53,7 @@ JoeRoom does not replace Joe Bill Manager. Joe Bill Manager remains the authorit
 
 1. In Settings, select **Download data backup**.
 2. Open **Billing Cycles**, check the displayed period, then freeze the waiting orders.
-3. Use the downloaded tick-transfer workbook in the normal Joe Bill Manager process.
+3. Use the downloaded tick-transfer workbook in the normal Joe Bill Manager process. When Gmail is connected, the committee receives one email with that workbook and the aggregate Sales Analysis PDF for the selected period.
 4. Save the completed Master workbook.
 5. Upload it to the same JoeRoom cycle, read the preview, and fix every unknown, duplicate, ambiguous, or invalid match before applying.
 6. Apply the final totals only when the preview is correct.
@@ -97,7 +97,7 @@ JoeRoom makes a dated safety copy first. Do not turn off the PC during a restore
 
 ### Gmail alerts
 
-Gmail alerts are optional. They notify the committee about new cards, feedback, and billing exports.
+Gmail alerts are optional. They notify the committee about new cards, feedback, and billing exports. A freeze email contains both the tick-transfer workbook and the aggregate Sales Analysis PDF; the PDF has no individual employee names, cards, or purchase records.
 
 Use Settings to save the committee address, upload the Google client JSON, choose **Connect Gmail**, complete the Google sign-in, and send a test email. Keep the Google client file and Gmail token private. Never email, commit, or upload them to GitHub.
 

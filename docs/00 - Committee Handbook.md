@@ -38,6 +38,7 @@ JoeRoom is a local-first app, not a completely offline app. Employee purchases, 
 - New people can add a temporary card for that day or an ongoing card. The committee can review these later in **Employee Management**.
 - Anyone can use **Share feedback** to send a suggestion, improvement idea, or problem report to the committee.
 - If the top ordering controls are needed, use **Browse**, **Cart**, search, and sort; the menu list scrolls underneath them.
+- When one or more active menu items are discounted, the employee-selection screen shows a prominent **Discounts active** banner so staff know to check the reduced prices after choosing a card.
 - Do not let people order using someone else’s card.
 
 ### Finish
@@ -152,7 +153,7 @@ Use a billing cycle so the transferred orders do not change while the Joe Bill M
 1. Open **Settings** and select **Download data backup**.
 2. Open **Billing Cycles**.
 3. Check the billing period. JoeRoom defaults it from the last freeze date to today; edit either date if the committee needs a different label for this cycle.
-4. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and emails the same file to the committee address when Gmail is connected.
+4. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and, when Gmail is connected, emails that workbook together with the aggregate Sales Analysis PDF for the selected period to the committee address.
 5. Copy the tick columns into the current Joe Bill Manager cycle workbook and complete the usual billing process.
 6. Save the completed Master workbook.
 7. Return to the same cycle in JoeRoom and upload that completed workbook.

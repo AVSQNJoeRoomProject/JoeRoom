@@ -2,7 +2,7 @@ import EmployeeCard from "../components/ui/EmployeeCard";
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send, Newspaper, Beer, Info } from "lucide-react";
+import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send, Newspaper, Beer, Info, Tag } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "../contexts/SessionContext";
 import AppHeader from "../components/layout/AppHeader";
@@ -36,6 +36,7 @@ const EmployeeSelect = () => {
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeShouts, setActiveShouts] = useState([]);
+  const [activeDiscountCount, setActiveDiscountCount] = useState(0);
   const [showBeerShoutDetails, setShowBeerShoutDetails] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -66,6 +67,7 @@ const EmployeeSelect = () => {
   useEffect(() => {
     loadEmployees();
     loadActiveShouts();
+    loadActiveDiscounts();
   }, []);
 
   const loadActiveShouts = async () => {
@@ -86,6 +88,20 @@ const EmployeeSelect = () => {
       console.error("Failed to load employees", error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadActiveDiscounts = async () => {
+    try {
+      const response = await axios.get(`${API}/menu-items?active_only=true`);
+      const discountedItems = Array.isArray(response.data)
+        ? response.data.filter((item) => item?.discount_active)
+        : [];
+      setActiveDiscountCount(discountedItems.length);
+    } catch (error) {
+      // Discount awareness is helpful but must never block card selection.
+      console.error("Failed to load active menu discounts", error);
+      setActiveDiscountCount(0);
     }
   };
 
@@ -325,6 +341,22 @@ const EmployeeSelect = () => {
             </button>
           </div>
         </div>
+
+        {activeDiscountCount > 0 && (
+          <div
+            data-testid="active-discounts-banner"
+            role="status"
+            aria-live="polite"
+            className="mb-5 flex items-center gap-3 rounded-2xl border border-violet-300 bg-violet-50 px-4 py-3 text-violet-950 shadow-sm sm:mb-6"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-200 text-violet-800">
+              <Tag className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <p className="text-base font-bold sm:text-lg">
+              Discounts active — {activeDiscountCount} menu item{activeDiscountCount === 1 ? "" : "s"} have reduced prices. Choose your card to see them.
+            </p>
+          </div>
+        )}
 
         {activeShouts.length > 0 && (
           <button

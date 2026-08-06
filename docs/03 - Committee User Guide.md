@@ -79,7 +79,7 @@ The employee screen has a **Share feedback** button. Users can select a suggesti
 1. Make a data backup in **Settings**.
 2. Open **Billing Cycles**.
 3. Check the billing period. It defaults from the previous freeze date to today, but both dates can be edited for this cycle.
-4. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and, when Gmail is connected, emails the same file to the committee address.
+4. Freeze the waiting orders. JoeRoom downloads the tick-transfer workbook and, when Gmail is connected, emails that workbook together with the aggregate Sales Analysis PDF for the selected period to the committee address.
 5. Complete the normal Joe Bill Manager process outside JoeRoom.
 6. Upload the completed Master workbook into the same JoeRoom cycle.
 7. Review the total/name preview and resolve any unknown, duplicate, ambiguous, or invalid entries. A person deliberately removed from the Master `Print BILLS` sheet is shown separately as **Cards removed from Print BILLS**; check the list because applying it archives that JoeRoom card but retains its balance and history.
@@ -101,7 +101,7 @@ Set the warning amount/days first, then the higher blacklist amount/days. JoeRoo
 
 ### Email alerts
 
-Use **Committee email alerts** to set one or more committee recipient addresses. These settings cover new cards, employee feedback, and billing exports. To connect Gmail, follow the Google setup in the [Committee Handbook](00%20-%20Committee%20Handbook.md#gmail-alerts-optional), then use **Send test email**.
+Use **Committee email alerts** to set one or more committee recipient addresses. These settings cover new cards, employee feedback, and billing exports (the tick-transfer workbook and aggregate Sales Analysis PDF). To connect Gmail, follow the Google setup in the [Committee Handbook](00%20-%20Committee%20Handbook.md#gmail-alerts-optional), then use **Send test email**.
 
 ### Data safety
 

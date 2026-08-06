@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Billing email bundle and employee discount notice — 6 August 2026
+
+- **Purpose:** Make a successful billing freeze deliver the unchanged tick-transfer workbook and the existing aggregate Sales Analysis PDF in one committee email, while warning employees at card selection when discounted menu items are active.
+- **Affected area:** Billing freeze email delivery, reconciliation notifications, employee card selection, and committee billing guidance.
+- **Safety impact:** The immutable cycle snapshot, price-based tick calculations, browser workbook download, and post-freeze open orders remain unchanged. Email delivery failures are reported as not sent without rolling back a committed freeze; if PDF preparation fails, the prior workbook-only email fallback remains available and marks the Sales Analysis attachment unavailable. Reconciliation no longer sends a duplicate automatic sales report; the manual sales-report email route remains available. Menu lookup is independent, so a menu request failure cannot block employee loading or card selection. The aggregate PDF remains free of individual employee names, cards, and purchase records.
+- **Verification:** The frontend suite passed (14 tests), the production build passed, and `git diff --check` passed. The required safe backend script was attempted but could not start because this PC denied execution of `backend\\venv\\Scripts\\python.exe`; backend results therefore remain an environment limitation for this worktree.
+
 ## Packaged receipt OCR model fix — 2 August 2026
 
 - Fixed the Windows backend bundle so RapidOCR's ONNX models and runtime files are included in the installed application. The receipt reader was present in 2.0.1's interface, but the packaged backend could not initialise its model and always fell back to manual entry.
@@ -85,6 +92,25 @@ shown in the app; developer entries remain technical history only.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.0.3",
+      "releasedOn": "2026-08-06",
+      "major": [],
+      "minor": [
+        {
+          "text": "Billing freezes now email the tick-transfer workbook and the aggregate Sales Analysis PDF together, while keeping the workbook download and permanent snapshot available if delivery fails.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "The employee card screen now clearly shows when one or more menu items have active discounts, without blocking card selection if menu details cannot load.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.0.2",
       "releasedOn": "2026-08-02",

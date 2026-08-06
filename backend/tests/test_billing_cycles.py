@@ -16,6 +16,7 @@ os.environ["JOE_ROOM_DB_PATH"] = str(TEST_DB_PATH)
 
 from fastapi.testclient import TestClient  # noqa: E402
 from database import create_db_and_tables, db  # noqa: E402
+import server  # noqa: E402
 from server import app  # noqa: E402
 
 
@@ -228,8 +229,15 @@ def test_data_backup_transfer_kit_and_restore_keep_a_safety_copy():
             assert {"JoeRoom.db", "manifest.json", "README.txt"}.issubset(archive.namelist())
 
 
-def test_reconcile_keeps_after_freeze_purchases_and_maps_tim_tams():
+def test_reconcile_keeps_after_freeze_purchases_and_maps_tim_tams(monkeypatch):
     reset_database()
+    sent = []
+
+    async def fake_send_committee_email(subject, body, attachment=None):
+        sent.append((subject, body, attachment))
+        return {"sent": True, "delivery_method": "gmail_api"}
+
+    monkeypatch.setattr(server, "_send_committee_email", fake_send_committee_email)
     with TestClient(app) as client:
         assert client.post("/api/setup", json={"committee_pin": "1234"}).status_code == 200
         employee, snack, five_dollar_item = create_employee_and_menu(client)
@@ -253,6 +261,8 @@ def test_reconcile_keeps_after_freeze_purchases_and_maps_tim_tams():
 
         response = client.post("/api/billing/cycles/freeze", json={"cycle_name": "July cycle"})
         assert response.status_code == 200, response.text
+        assert len(sent) == 1
+        assert len(sent[0][2]) == 2
         cycle_id = response.headers["x-billing-cycle-id"]
         workbook = load_workbook(io.BytesIO(response.content), data_only=True)
         tick_sheet = workbook["Tick Transfer"]
@@ -303,6 +313,7 @@ def test_reconcile_keeps_after_freeze_purchases_and_maps_tim_tams():
 
         reconcile = client.post(f"/api/billing/cycles/{cycle_id}/reconcile", files=files)
         assert reconcile.status_code == 200, reconcile.text
+        assert len(sent) == 1, "reconciliation must not send a duplicate automatic sales report"
         updated_employee = client.get(f"/api/employees/{employee['id']}").json()
         assert updated_employee["balance"] == 1.25
 

@@ -30,7 +30,7 @@ from email.message import EmailMessage
 from email.utils import getaddresses
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 import uuid
 from datetime import date, datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
@@ -301,27 +301,41 @@ def _complete_gmail_oauth_sync(code: str) -> str:
 
 def _add_email_attachment(
     message: EmailMessage,
-    attachment: Optional[Tuple[str, bytes, str]],
+    attachment: Optional[Union[Tuple[str, bytes, str], Sequence[Tuple[str, bytes, str]]]],
 ) -> None:
-    """Attach a generated file while keeping ordinary alerts plain and small."""
+    """Attach one or more generated files while keeping ordinary alerts plain and small.
+
+    Existing callers pass a single ``(filename, bytes, media type)`` tuple.  The
+    sequence form is used when one notification needs to carry a related set of
+    files, such as the billing workbook and aggregate sales PDF.
+    """
     if not attachment:
         return
 
-    filename, content, media_type = attachment
-    maintype, subtype = media_type.split("/", 1)
-    message.add_attachment(
-        content,
-        maintype=maintype,
-        subtype=subtype,
-        filename=filename,
-    )
+    if (
+        isinstance(attachment, tuple)
+        and len(attachment) == 3
+        and isinstance(attachment[0], str)
+    ):
+        attachments = [attachment]
+    else:
+        attachments = list(attachment)
+
+    for filename, content, media_type in attachments:
+        maintype, subtype = media_type.split("/", 1)
+        message.add_attachment(
+            content,
+            maintype=maintype,
+            subtype=subtype,
+            filename=filename,
+        )
 
 
 def _send_gmail_api_email_sync(
     recipients: List[str],
     subject: str,
     body: str,
-    attachment: Optional[Tuple[str, bytes, str]] = None,
+    attachment: Optional[Union[Tuple[str, bytes, str], Sequence[Tuple[str, bytes, str]]]] = None,
 ) -> None:
     """Send a committee alert through Gmail's HTTPS API instead of blocked SMTP."""
     token = _refresh_gmail_access_token_sync()
@@ -360,7 +374,7 @@ def _send_email_sync(
     recipients: List[str],
     subject: str,
     body: str,
-    attachment: Optional[Tuple[str, bytes, str]] = None,
+    attachment: Optional[Union[Tuple[str, bytes, str], Sequence[Tuple[str, bytes, str]]]] = None,
 ) -> None:
     """Send a small plain-text email through the committee's configured SMTP service."""
     host = os.environ["JOEROOM_SMTP_HOST"]
@@ -417,7 +431,7 @@ def _email_failure_reason(error: Exception) -> str:
 async def _send_committee_email(
     subject: str,
     body: str,
-    attachment: Optional[Tuple[str, bytes, str]] = None,
+    attachment: Optional[Union[Tuple[str, bytes, str], Sequence[Tuple[str, bytes, str]]]] = None,
 ) -> Dict[str, Any]:
     settings = await db.settings.find_one({}, {"_id": 0}) or {}
     recipients = _committee_recipients(settings.get("committee_notification_email", ""))
@@ -3445,6 +3459,104 @@ async def _send_sales_summary_email(start_date: Optional[str], end_date: Optiona
     )
 
 
+async def _send_billing_cycle_email(
+    cycle_name: str,
+    start_date: str,
+    end_date: str,
+    transfer_filename: str,
+    transfer_snapshot: bytes,
+    order_count: int,
+    total_amount: Decimal,
+    beer_shout_settlement_snapshot: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Best-effort delivery of the frozen workbook and aggregate sales PDF.
+
+    The billing transaction is committed before this helper runs.  Report
+    generation and mail delivery therefore remain outside the financial
+    boundary: a broken report renderer or unavailable mail connection must
+    leave the frozen cycle and local workbook usable.
+    """
+    settlement_total = sum(
+        (_to_money(row["settlement_amount"]) for row in beer_shout_settlement_snapshot),
+        Decimal("0.00"),
+    )
+    pdf_filename = f"JoeRoom Sales Analysis - {start_date} to {end_date}.pdf"
+
+    body_prefix = (
+        "A JoeRoom billing cycle has been frozen and is ready for transfer.\n\n"
+        f"Cycle: {cycle_name}\n"
+        f"Period: {start_date} to {end_date}\n"
+        f"Orders: {order_count}\n"
+        f"Order value: ${total_amount:.2f}\n"
+        f"Beer Shout settlements: {len(beer_shout_settlement_snapshot)} (${settlement_total:.2f})\n\n"
+    )
+
+    try:
+        report = await _sales_analysis(start_date, end_date)
+        sales_report_pdf = _sales_report_pdf(report)
+    except Exception:
+        logger.exception("Could not prepare the billing-cycle Sales Analysis PDF")
+        try:
+            delivery = await _send_committee_email(
+                f"JoeRoom tick-transfer export + Sales Analysis: {cycle_name}",
+                body_prefix
+                + "The aggregate Sales Analysis PDF could not be prepared, so only the tick-transfer workbook is attached. "
+                + "Manually add the Beer Shouts sheet charges to Master, then transfer the normal ticks. "
+                + "JoeRoom also keeps a permanent workbook copy and downloads it to this device as a backup.",
+                (
+                    transfer_filename,
+                    transfer_snapshot,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ),
+            )
+        except Exception:
+            logger.exception("Could not send the billing-cycle workbook after PDF preparation failed")
+            return {
+                "sent": False,
+                "sales_analysis": "unavailable",
+                "reason": "The aggregate Sales Analysis PDF could not be prepared and the workbook email could not be sent.",
+            }
+        delivery = dict(delivery or {})
+        delivery["sales_analysis"] = "unavailable"
+        if delivery.get("sent"):
+            delivery["reason"] = (
+                "The aggregate Sales Analysis PDF could not be prepared; the tick-transfer workbook was emailed."
+            )
+        else:
+            delivery["reason"] = (
+                "The aggregate Sales Analysis PDF could not be prepared and the workbook email could not be sent."
+            )
+        return delivery
+
+    try:
+        delivery = await _send_committee_email(
+            f"JoeRoom tick-transfer export + Sales Analysis: {cycle_name}",
+            body_prefix
+            + "The two attached files are the tick-transfer workbook and an aggregate Sales Analysis PDF for this period. "
+            "The PDF contains no individual employee names, cards, or purchase records. "
+            "Manually add the Beer Shouts sheet charges to Master, then transfer the normal ticks. "
+            "JoeRoom also keeps a permanent workbook copy and downloads it to this device as a backup.",
+            [
+                (
+                    transfer_filename,
+                    transfer_snapshot,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ),
+                (pdf_filename, sales_report_pdf, "application/pdf"),
+            ],
+        )
+    except Exception:
+        logger.exception("Could not send the billing-cycle committee email")
+        return {
+            "sent": False,
+            "sales_analysis": "unavailable",
+            "reason": "The committee email could not be sent. The frozen workbook is still available to download.",
+        }
+    delivery = dict(delivery or {})
+    delivery["sales_analysis"] = "attached" if delivery.get("sent") else "unavailable"
+    return delivery
+
+
 @api_router.get("/reports/sales/analysis")
 async def get_sales_analysis(start_date: Optional[str] = None, end_date: Optional[str] = None):
     return await _sales_analysis(start_date, end_date)
@@ -4329,27 +4441,27 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
 
     await db.settings.update_one({}, {"$set": {"last_billing_export_date": frozen_at}})
 
-    settlement_total = sum(
-        (_to_money(row["settlement_amount"]) for row in beer_shout_settlement_snapshot),
-        Decimal("0.00"),
+    email_delivery = await _send_billing_cycle_email(
+        cycle_name,
+        start_date,
+        end_date,
+        transfer_filename,
+        transfer_snapshot,
+        len(orders),
+        total_amount,
+        beer_shout_settlement_snapshot,
     )
-    email_delivery = await _send_committee_email(
-        f"JoeRoom tick-transfer export: {cycle_name}",
-        "A JoeRoom billing cycle has been frozen and is ready for transfer.\n\n"
-        f"Cycle: {cycle_name}\n"
-        f"Period: {start_date} to {end_date}\n"
-        f"Orders: {len(orders)}\n"
-        f"Order value: ${total_amount:.2f}\n"
-        f"Beer Shout settlements: {len(beer_shout_settlement_snapshot)} (${settlement_total:.2f})\n\n"
-        "The workbook is attached. Manually add the Beer Shouts sheet charges to Master, then "
-        "transfer the normal ticks. JoeRoom also keeps a permanent copy and "
-        "downloads one to this device as a backup.",
-        (
-            transfer_filename,
-            transfer_snapshot,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        ),
+    email_delivery = email_delivery or {
+        "sent": False,
+        "reason": "The committee email did not return a delivery status.",
+    }
+    delivery_sent = bool(email_delivery.get("sent"))
+    sales_analysis_status = (
+        "attached"
+        if delivery_sent and email_delivery.get("sales_analysis") == "attached"
+        else "unavailable"
     )
+    delivery_reason = str(email_delivery.get("reason", "")).replace("\r", " ").replace("\n", " ")[:240]
 
     return StreamingResponse(
         io.BytesIO(transfer_snapshot),
@@ -4357,7 +4469,9 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
         headers={
             "Content-Disposition": f'attachment; filename="{transfer_filename}"',
             "X-Billing-Cycle-ID": cycle_id,
-            "X-Committee-Email-Delivery": "sent" if email_delivery["sent"] else "not-sent",
+            "X-Committee-Email-Delivery": "sent" if delivery_sent else "not-sent",
+            "X-Committee-Sales-Analysis": sales_analysis_status,
+            "X-Committee-Email-Delivery-Reason": delivery_reason,
         },
     )
 
@@ -4446,12 +4560,6 @@ async def reconcile_billing_cycle(cycle_id: str, file: UploadFile = File(...)):
             f"{' was' if len(archived_removed_employees) == 1 else 's were'} archived because "
             f"{'it was' if len(archived_removed_employees) == 1 else 'they were'} removed from Print BILLS."
         )
-    # This is deliberately best-effort: official billing reconciliation must not
-    # be blocked by an unavailable mail connection. The immutable cycle and its
-    # Excel snapshots have already been committed above.
-    sales_report_delivery = await _send_sales_summary_email(
-        cycle["start_date"], cycle["end_date"], cycle["cycle_name"],
-    )
     return {
         "message": (
             "Final Print BILLS totals imported. New purchases were retained in each balance."
@@ -4461,7 +4569,6 @@ async def reconcile_billing_cycle(cycle_id: str, file: UploadFile = File(...)):
         "reconciled_at": reconciled_at,
         "updated_employees": len(validation["matched_rows"]),
         "archived_removed_employees": archived_removed_employees,
-        "sales_report_email": sales_report_delivery,
     }
 
 
@@ -4504,7 +4611,12 @@ app.add_middleware(
     allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Billing-Cycle-ID", "X-Committee-Email-Delivery"],
+    expose_headers=[
+        "X-Billing-Cycle-ID",
+        "X-Committee-Email-Delivery",
+        "X-Committee-Sales-Analysis",
+        "X-Committee-Email-Delivery-Reason",
+    ],
 )
 
 # Configure logging

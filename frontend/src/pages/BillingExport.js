@@ -116,10 +116,19 @@ const BillingExport = () => {
       );
       saveDownload(response, 'Joe Cabinet Tick Transfer.xlsx');
       setCycleName('');
-      if (response.headers?.['x-committee-email-delivery'] === 'sent') {
-        toast.success('Cycle frozen, downloaded, and emailed to the committee');
+      const emailDelivery = response.headers?.['x-committee-email-delivery'];
+      const salesAnalysisDelivery = response.headers?.['x-committee-sales-analysis'];
+      const reason = response.headers?.['x-committee-email-delivery-reason'];
+      if (emailDelivery === 'sent' && salesAnalysisDelivery === 'attached') {
+        toast.success('Cycle frozen. The tick-transfer workbook and aggregate Sales Analysis PDF were emailed together.');
+      } else if (emailDelivery === 'sent' && salesAnalysisDelivery === 'unavailable') {
+        toast.warning(reason
+          ? `Cycle frozen and workbook emailed, but the aggregate Sales Analysis PDF was unavailable: ${reason}`
+          : 'Cycle frozen and workbook emailed, but the aggregate Sales Analysis PDF was unavailable');
       } else {
-        toast.warning('Cycle frozen and downloaded, but the committee email could not be sent');
+        toast.warning(reason
+          ? `Cycle frozen and workbook downloaded, but the workbook + aggregate PDF email was not sent: ${reason}`
+          : 'Cycle frozen and workbook downloaded, but the workbook + aggregate PDF email could not be sent');
       }
       await loadBillingData();
     } catch (error) {
@@ -228,7 +237,7 @@ const BillingExport = () => {
               Billing Cycles
             </h1>
             <p className="mt-1 text-slate-600">
-              Freeze purchases when the committee is ready, email the tick-transfer sheet, then import the official Print BILLS totals.
+              Freeze purchases when the committee is ready, email the tick-transfer workbook and aggregate Sales Analysis PDF together, then import the official Print BILLS totals.
             </p>
           </div>
           <button
@@ -242,7 +251,7 @@ const BillingExport = () => {
         <section className="mb-6 rounded-2xl border border-slate-200 bg-slate-100 p-4 sm:p-5">
           <h2 className="text-lg font-bold text-slate-900">How to complete a billing cycle</h2>
           <ol className="mt-3 grid gap-3 text-sm text-slate-700 md:grid-cols-3">
-            <li className="rounded-xl bg-white p-3"><strong>1. Freeze & download ticks.</strong><br />Every active person is listed alphabetically, including zero-tick rows. Copy the $0.50–$4.50 columns into the matching Joe Bill Manager tick columns in one paste.</li>
+            <li className="rounded-xl bg-white p-3"><strong>1. Freeze & download ticks.</strong><br />The committee email contains the same tick-transfer workbook plus an aggregate Sales Analysis PDF. Every active person is listed alphabetically, including zero-tick rows. Copy the $0.50–$4.50 columns into the matching Joe Bill Manager tick columns in one paste.</li>
             <li className="rounded-xl bg-white p-3"><strong>2. Run Joe Bill Manager’s Print Bill Cycle.</strong><br />Email the single bills spreadsheet as usual, then save the completed Joe Bill Manager workbook.</li>
             <li className="rounded-xl bg-white p-3"><strong>3. Upload the saved Joe Bill Manager workbook.</strong><br />Preview the final totals, then apply them. JoeRoom keeps later purchases for the next cycle.</li>
           </ol>
@@ -254,7 +263,7 @@ const BillingExport = () => {
             <div>
               <h2 className="text-xl font-bold text-slate-900">1. Freeze and email the waiting orders</h2>
               <p className="mt-1 text-sm text-slate-600">
-                The download lists every active person alphabetically, including zero-tick rows. Copy only the $0.50–$4.50 columns into the matching Joe Bill Manager tick columns; every $5 item is already two $2.50 ticks.
+                JoeRoom downloads the tick-transfer workbook and emails it together with an aggregate Sales Analysis PDF when committee email is connected. The workbook lists every active person alphabetically, including zero-tick rows. Copy only the $0.50–$4.50 columns into the matching Joe Bill Manager tick columns; every $5 item is already two $2.50 ticks.
               </p>
             </div>
           </div>

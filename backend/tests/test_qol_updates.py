@@ -1190,15 +1190,107 @@ def test_frozen_billing_sheet_is_emailed_to_the_committee(monkeypatch):
 
         response = client.post("/api/billing/cycles/freeze", json={"cycle_name": "Email test"})
 
-    assert response.status_code == 200, response.text
-    assert response.headers["x-committee-email-delivery"] == "sent"
-    assert sent["subject"] == "JoeRoom tick-transfer export: Email test"
-    assert "Billing test" not in sent["body"]
-    assert sent["attachment"] is not None
-    filename, contents, media_type = sent["attachment"]
-    assert filename.endswith(".xlsx")
-    assert contents.startswith(b"PK")
-    assert media_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        assert response.status_code == 200, response.text
+        assert response.headers["x-committee-email-delivery"] == "sent"
+        assert sent["subject"] == "JoeRoom tick-transfer export + Sales Analysis: Email test"
+        assert "Billing test" not in sent["body"]
+        assert response.headers["x-committee-sales-analysis"] == "attached"
+        attachments = sent["attachment"]
+        assert isinstance(attachments, list)
+        assert len(attachments) == 2
+        workbook_attachment, pdf_attachment = attachments
+        workbook_filename, workbook_contents, workbook_media_type = workbook_attachment
+        assert workbook_filename.endswith(".xlsx")
+        assert workbook_contents.startswith(b"PK")
+        assert workbook_media_type == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        pdf_filename, pdf_contents, pdf_media_type = pdf_attachment
+        assert pdf_filename.endswith(".pdf")
+        assert pdf_contents.startswith(b"%PDF-")
+        assert pdf_media_type == "application/pdf"
+        # The existing Sales Analysis PDF is aggregate-only; it must not expose
+        # the employee record used to create this order.
+        assert b"Taylor" not in pdf_contents
+        assert b"Tester" not in pdf_contents
+
+        cycle_id = response.headers["x-billing-cycle-id"]
+        transfer_download = client.get(f"/api/billing/cycles/{cycle_id}/transfer")
+        assert transfer_download.status_code == 200
+        assert transfer_download.content == response.content == workbook_contents
+        assert client.get("/api/orders").json()[0]["exported"] is True
+
+        # Purchases made after the freeze remain open for the next cycle and do
+        # not alter the immutable transfer snapshot/download.
+        later_order = client.post(
+            "/api/orders",
+            json={"employee_id": employee["id"], "items": [{"menu_item_id": menu_item["id"], "quantity": 1}]},
+        )
+        assert later_order.status_code == 200, later_order.text
+        orders = client.get("/api/orders").json()
+        assert sum(order["exported"] is True for order in orders) == 1
+        assert sum(order["exported"] is False for order in orders) == 1
+        assert client.get(f"/api/billing/cycles/{cycle_id}/transfer").content == workbook_contents
+
+
+def test_freeze_survives_sales_pdf_failure_without_rolling_back(monkeypatch):
+    sent = {}
+
+    def fail_sales_pdf(_report):
+        raise RuntimeError("PDF renderer unavailable")
+
+    async def fake_send_committee_email(subject, body, attachment=None):
+        sent["subject"] = subject
+        sent["body"] = body
+        sent["attachment"] = attachment
+        return {"sent": True, "delivery_method": "gmail_api"}
+
+    monkeypatch.setattr(server, "_sales_report_pdf", fail_sales_pdf)
+    monkeypatch.setattr(server, "_send_committee_email", fake_send_committee_email)
+    with setup_client() as client:
+        employee = create_employee(client)
+        menu_item = create_menu_item(client, "PDF failure item")
+        order = client.post(
+            "/api/orders",
+            json={"employee_id": employee["id"], "items": [{"menu_item_id": menu_item["id"], "quantity": 1}]},
+        )
+        assert order.status_code == 200, order.text
+
+        response = client.post("/api/billing/cycles/freeze", json={"cycle_name": "PDF failure"})
+
+        assert response.status_code == 200, response.text
+        assert response.headers["x-committee-email-delivery"] == "sent"
+        assert response.headers["x-committee-sales-analysis"] == "unavailable"
+        assert "only the tick-transfer workbook is attached" in sent["body"]
+        assert sent["attachment"][0].endswith(".xlsx")
+        assert sent["attachment"][1].startswith(b"PK")
+        cycle_id = response.headers["x-billing-cycle-id"]
+        assert client.get(f"/api/billing/cycles/{cycle_id}/transfer").content == response.content
+        assert client.get("/api/orders").json()[0]["exported"] is True
+        assert client.get("/api/billing/cycles").json()[0]["status"] == "frozen"
+
+
+def test_freeze_survives_committee_email_failure_without_rolling_back(monkeypatch):
+    async def fail_email(*_args, **_kwargs):
+        raise RuntimeError("mail service unavailable")
+
+    monkeypatch.setattr(server, "_send_committee_email", fail_email)
+    with setup_client() as client:
+        employee = create_employee(client)
+        menu_item = create_menu_item(client, "Email failure item")
+        order = client.post(
+            "/api/orders",
+            json={"employee_id": employee["id"], "items": [{"menu_item_id": menu_item["id"], "quantity": 1}]},
+        )
+        assert order.status_code == 200, order.text
+
+        response = client.post("/api/billing/cycles/freeze", json={"cycle_name": "Email failure"})
+
+        assert response.status_code == 200, response.text
+        assert response.headers["x-committee-email-delivery"] == "not-sent"
+        assert response.headers["x-committee-sales-analysis"] == "unavailable"
+        cycle_id = response.headers["x-billing-cycle-id"]
+        assert client.get(f"/api/billing/cycles/{cycle_id}/transfer").content == response.content
+        assert client.get("/api/orders").json()[0]["exported"] is True
+        assert client.get("/api/billing/cycles").json()[0]["status"] == "frozen"
 
 
 def test_discount_records_the_sale_price_and_ends_when_ready_stock_sells_out():
