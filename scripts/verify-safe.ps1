@@ -12,7 +12,7 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
 
 Push-Location (Join-Path $repoRoot 'backend')
 try {
-    & $python -m pytest tests\test_billing_cycles.py tests\test_qol_updates.py -n 0
+    & $python -m pytest tests\test_billing_cycles.py tests\test_qol_updates.py tests\test_pie_day.py -n 0
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }

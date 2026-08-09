@@ -70,6 +70,10 @@ class EmployeeDB(SQLModel, table=True):
     temporary_expires_at: Optional[str] = None
     self_registered: bool = False
     photo: Optional[str] = None
+    # Pie Day orders are reserved while the event is active.  The reservation
+    # is included in the displayed balance, then released (without changing
+    # the balance) when the immutable Pie Day charge is finalized.
+    pie_day_reserved: float = 0.0
 
 
 class MenuItemDB(SQLModel, table=True):
@@ -217,6 +221,14 @@ class BillingCycleDB(SQLModel, table=True):
         default_factory=list,
         sa_column=Column(JSON, nullable=False),
     )
+    pie_day_ledger_entry_ids: List[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    pie_day_billing_snapshot: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
     transfer_snapshot: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
     transfer_filename: str
     final_bills_snapshot: Optional[bytes] = Field(
@@ -274,13 +286,138 @@ class BeerShoutUseDB(SQLModel, table=True):
     used_at: str
 
 
+class PieDayEventDB(SQLModel, table=True):
+    """A manually started Pie Day event and its immutable lifecycle snapshots."""
+
+    __tablename__ = "pie_day_events"
+
+    id: str = Field(primary_key=True)
+    event_date: str
+    status: str = "not_started"
+    bakery_id: Optional[str] = None
+    bakery_name: str = ""
+    bakery_phone: str = ""
+    bakery_address: str = ""
+    menu_version: int = 0
+    started_at: Optional[str] = None
+    review_generated_at: Optional[str] = None
+    finalized_at: Optional[str] = None
+    restarted_from_event_id: Optional[str] = None
+    menu_snapshot: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    order_snapshot: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    item_totals_snapshot: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    employee_totals_snapshot: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    final_workbook: Optional[bytes] = Field(default=None, sa_column=Column(LargeBinary, nullable=True))
+    final_workbook_filename: Optional[str] = None
+    created_at: str
+
+
+class PieDayBakeryDB(SQLModel, table=True):
+    """Committee-managed bakery/location catalogue and its reusable menu."""
+
+    __tablename__ = "pie_day_bakeries"
+
+    id: str = Field(primary_key=True)
+    name: str
+    phone: str = ""
+    address: str = ""
+    active: bool = True
+    menu_items: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    created_at: str
+    updated_at: str
+
+
+class PieDayMenuItemDB(SQLModel, table=True):
+    """Versioned catalogue item; rows are never reused across event versions."""
+
+    __tablename__ = "pie_day_menu_items"
+
+    id: str = Field(primary_key=True)
+    event_id: str
+    version: int = 1
+    name: str
+    description: str = ""
+    price: float
+    available: bool = True
+    created_at: str
+    updated_at: str
+
+
+class PieDayOrderDB(SQLModel, table=True):
+    """One replaceable employee order per Pie Day event."""
+
+    __tablename__ = "pie_day_orders"
+
+    id: str = Field(primary_key=True)
+    event_id: str
+    employee_id: str
+    employee_name: str
+    items: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    total_amount: float = 0.0
+    menu_version: int = 1
+    status: str = "submitted"
+    submitted_at: str
+    updated_at: str
+    finalized_at: Optional[str] = None
+
+
+class PieDayLedgerEntryDB(SQLModel, table=True):
+    """Append-only Pie Day charge/refund ledger exported separately from ticks."""
+
+    __tablename__ = "pie_day_ledger_entries"
+
+    id: str = Field(primary_key=True)
+    event_id: str
+    order_id: Optional[str] = None
+    employee_id: str
+    employee_name: str
+    entry_type: str = "charge"
+    amount: float
+    lines: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    original_entry_id: Optional[str] = None
+    reason: Optional[str] = None
+    created_at: str
+    exported: bool = False
+    exported_cycle_id: Optional[str] = None
+
+
+class PieDayRefundDB(SQLModel, table=True):
+    """Committee-entered refund request; the linked negative ledger entry is immutable."""
+
+    __tablename__ = "pie_day_refunds"
+
+    id: str = Field(primary_key=True)
+    event_id: str
+    original_ledger_entry_id: str
+    ledger_entry_id: str
+    employee_id: str
+    employee_name: str
+    amount: float
+    reason: str
+    created_at: str
+
+
+class PieDayAuditDB(SQLModel, table=True):
+    """Append-only audit trail for menu, ordering, review, and finalization actions."""
+
+    __tablename__ = "pie_day_audit"
+
+    id: str = Field(primary_key=True)
+    event_id: str
+    action: str
+    actor: str = "committee"
+    details: Dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON, nullable=False))
+    created_at: str
+
+
 COMPATIBILITY_COLUMNS = {
     "menu_items": {"price_group", "storage_stock", "reorder_trigger_level", "discount_active", "discount_price", "created_at", "cost_price", "pending_sale_price", "pending_sale_price_context"},
     "export_history": {"cycle_name"},
     "settings": {"committee_notification_email", "immediate_blacklist_balance_threshold"},
-    "employees": {"blacklist_exceeded_since", "temporary", "temporary_expires_at", "self_registered"},
+    "employees": {"blacklist_exceeded_since", "temporary", "temporary_expires_at", "self_registered", "pie_day_reserved"},
     "inventory_history": {"stock_location"},
-    "billing_cycles": {"removed_from_print_bills", "beer_shout_settlement_ids", "beer_shout_settlement_snapshot"},
+    "billing_cycles": {"removed_from_print_bills", "beer_shout_settlement_ids", "beer_shout_settlement_snapshot", "pie_day_ledger_entry_ids", "pie_day_billing_snapshot"},
+    "pie_day_events": {"bakery_id"},
     "beer_shouts": {"settlement_amount", "settlement_finalized_at"},
 }
 
@@ -341,6 +478,9 @@ def create_db_and_tables():
     }
     beer_shout_columns = {
         column["name"] for column in inspect(engine).get_columns("beer_shouts")
+    }
+    pie_day_event_columns = {
+        column["name"] for column in inspect(engine).get_columns("pie_day_events")
     }
     reorder_trigger_added = "reorder_trigger_level" not in menu_columns
     with engine.begin() as connection:
@@ -434,6 +574,20 @@ def create_db_and_tables():
                     "ADD COLUMN beer_shout_settlement_snapshot JSON NOT NULL DEFAULT '[]'"
                 )
             )
+        if "pie_day_ledger_entry_ids" not in billing_cycle_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE billing_cycles "
+                    "ADD COLUMN pie_day_ledger_entry_ids JSON NOT NULL DEFAULT '[]'"
+                )
+            )
+        if "pie_day_billing_snapshot" not in billing_cycle_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE billing_cycles "
+                    "ADD COLUMN pie_day_billing_snapshot JSON NOT NULL DEFAULT '[]'"
+                )
+            )
         if "settlement_amount" not in beer_shout_columns:
             # A pre-settlement development database has no finalized charge.
             # NULL preserves that state without inventing an amount.
@@ -461,6 +615,12 @@ def create_db_and_tables():
             connection.execute(
                 text("ALTER TABLE employees ADD COLUMN self_registered BOOLEAN NOT NULL DEFAULT 0")
             )
+        if "pie_day_reserved" not in employee_columns:
+            connection.execute(
+                text("ALTER TABLE employees ADD COLUMN pie_day_reserved FLOAT NOT NULL DEFAULT 0")
+            )
+        if "bakery_id" not in pie_day_event_columns:
+            connection.execute(text("ALTER TABLE pie_day_events ADD COLUMN bakery_id VARCHAR"))
         if blacklist_timer_added:
             # Existing databases only recorded the warning timer. Preserve the
             # established grace period once during this upgrade; new balances
@@ -621,6 +781,13 @@ class SQLiteDatabase:
         self.billing_cycles = SQLiteCollection(BillingCycleDB)
         self.beer_shouts = SQLiteCollection(BeerShoutDB)
         self.beer_shout_uses = SQLiteCollection(BeerShoutUseDB)
+        self.pie_day_events = SQLiteCollection(PieDayEventDB)
+        self.pie_day_bakeries = SQLiteCollection(PieDayBakeryDB)
+        self.pie_day_menu_items = SQLiteCollection(PieDayMenuItemDB)
+        self.pie_day_orders = SQLiteCollection(PieDayOrderDB)
+        self.pie_day_ledger_entries = SQLiteCollection(PieDayLedgerEntryDB)
+        self.pie_day_refunds = SQLiteCollection(PieDayRefundDB)
+        self.pie_day_audit = SQLiteCollection(PieDayAuditDB)
 
 
 db = SQLiteDatabase()

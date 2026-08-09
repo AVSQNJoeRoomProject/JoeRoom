@@ -344,7 +344,7 @@ const EmployeeManagement = () => {
   }, [employees, rosterFilter, rosterQuery]);
 
   return (
-    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
+    <div className="h-dvh overflow-y-auto overscroll-contain bg-slate-50 p-4 sm:p-8 [touch-action:pan-y]">
       <div className="max-w-7xl mx-auto">
         <button
           onClick={() => navigate("/committee-dashboard")}
@@ -385,7 +385,7 @@ const EmployeeManagement = () => {
 
         <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="relative min-w-0 flex-1 lg:max-w-xl"><Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" /><input value={rosterQuery} onChange={(event) => setRosterQuery(event.target.value)} placeholder="Search name, rank, or service number" className="h-12 w-full rounded-xl border border-slate-300 bg-white pl-11 pr-4 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100" /></div>
+            <div className="relative min-w-0 flex-1 lg:max-w-xl"><Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" /><input value={rosterQuery} onChange={(event) => setRosterQuery(event.target.value)} placeholder="Search name, rank, or service number" className="h-12 w-full rounded-xl border border-slate-300 bg-white pl-11 pr-12 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100" />{rosterQuery && <button type="button" aria-label="Clear employee search" onClick={() => setRosterQuery("")} className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"><X className="h-5 w-5" /></button>}</div>
             <div className="flex flex-wrap gap-2">
               {[['all', `All ${rosterCounts.all}`], ['active', `Active ${rosterCounts.active}`], ['inactive', `Inactive ${rosterCounts.inactive}`], ['blacklisted', `Blacklisted ${rosterCounts.blacklisted}`]].map(([filter, label]) => <button key={filter} type="button" onClick={() => setRosterFilter(filter)} className={`rounded-full px-3 py-2 text-sm font-semibold transition ${rosterFilter === filter ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{label}</button>)}
             </div>

@@ -25,6 +25,10 @@ export const SessionProvider = ({ children }) => {
     setLastActivity(Date.now());
   }, []);
 
+  const updateCurrentEmployee = useCallback((employee) => {
+    setCurrentEmployee((current) => current ? { ...current, ...employee } : current);
+  }, []);
+
   const addToCart = useCallback((item) => {
     setCart(prev => {
       const existing = prev.find(i => i.id === item.id);
@@ -77,6 +81,7 @@ export const SessionProvider = ({ children }) => {
     currentEmployee,
     cart,
     selectEmployee,
+    updateCurrentEmployee,
     resetSession,
     updateActivity,
     addToCart,

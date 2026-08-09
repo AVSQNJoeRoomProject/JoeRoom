@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 const BACK_TARGETS = {
   '/ordering': '/employee-select',
   '/order-confirmation': '/employee-select',
+  '/pie-day': '/employee-select',
   '/committee-login': '/employee-select',
   '/committee-dashboard': '/employee-select',
   '/menu-manager': '/committee-dashboard',
@@ -17,6 +18,8 @@ const BACK_TARGETS = {
   '/inventory-reports': '/committee-dashboard',
   '/settings': '/committee-dashboard',
   '/order-management': '/committee-dashboard',
+  '/pie-day-admin': '/committee-dashboard',
+  '/pie-day-review': '/committee-dashboard',
 };
 
 export default function EscapeNavigation() {

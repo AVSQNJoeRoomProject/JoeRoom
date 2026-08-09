@@ -17,6 +17,22 @@ From the employee-selection screen, choose **Committee Login** and enter the com
 | Inventory Reports | Current stock, low stock, and stock movement history. |
 | Settings | PIN, email alerts, rules, backups, restore, and PC transfer. |
 
+## Pie Day bakery workflow
+
+Pie Day runs on Tuesday from the one shared JoeRoom laptop. It starts when the committee saves the bakery, not at a fixed clock time.
+
+1. Open **Pie Day bakery** from the committee dashboard. Select a saved bakery profile or add one with its phone number, address, and menu. Saving the bakery opens the event and publishes **Pie Day** below **Freezer Items**.
+   If the catalogue is still in the old workbook, use **Import bakery menu from Excel** first. Review the bakery/item preview, then confirm the import. Saved profiles are updated for future selections; an active event is not changed.
+   To clean up old data, archive a bakery or menu item first, then use **Remove** and confirm twice for permanent removal. JoeRoom blocks removal when an item appears in an order. Removing a saved bakery detaches only its reusable-profile link while preserving the event's copied bakery details and history. Archived bakeries show **Restore to use** before they can be selected again.
+2. The employee screen shows **Pie Day is on**. Each person opens **View or edit my order**, selects their own card, chooses quantities, reviews the exact charge, and confirms. Repeat quantities are allowed but receive a warning. The exact amount is added to that card's balance immediately as a pending Pie Day charge.
+   A person can reopen their current order to replace it, or cancel it while ordering is still open; JoeRoom releases the pending Pie Day amount from the card balance immediately.
+3. Select **Generate Pie Day sheet** when ready to phone the bakery. The app pauses new Pie Day edits and shows item totals, prices, employee totals, affected orders, and a downloadable draft sheet.
+4. If the menu or prices need changing, cancel the review, edit the menu, and generate the sheet again. Affected people must reconfirm. If the bakery is closed or unsuitable, use **Cancel and choose a different bakery**; this releases the old event's pending charges and creates a replacement event.
+5. Select **Finalize order & end Pie Day** only after the phone order is confirmed. The final screen and workbook are retained. Pie Day history and rare refunds are committee-only; refunds are separate negative ledger records and do not rewrite the original charge.
+   After finalization, the next Tuesday can be started as a new event; the previous event remains available in Pie Day history.
+
+The next billing freeze keeps Pie Day separate in the Tick Transfer workbook under **Pie Day Bills**. It is a dollar column, not ticks, and may be copied separately into Joe Bill Manager. Normal billing-cycle snapshots and Excel exports remain unchanged.
+
 ## Employees
 
 ### Add or correct a card

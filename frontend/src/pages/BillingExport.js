@@ -211,6 +211,8 @@ const BillingExport = () => {
     ['Ambiguous app names', issues.ambiguous_names],
     ['Rows with invalid TOTAL values', issues.invalid_rows],
   ].filter(([, values]) => values?.length) : [];
+  const pieDayRows = importPreview?.matched_rows || [];
+  const hasPieDayColumn = pieDayRows.some((row) => row.pie_day_total != null || row.pie_day_amount != null || row.pie_day != null);
 
   if (loading) {
     return (
@@ -255,6 +257,7 @@ const BillingExport = () => {
             <li className="rounded-xl bg-white p-3"><strong>2. Run Joe Bill Manager’s Print Bill Cycle.</strong><br />Email the single bills spreadsheet as usual, then save the completed Joe Bill Manager workbook.</li>
             <li className="rounded-xl bg-white p-3"><strong>3. Upload the saved Joe Bill Manager workbook.</strong><br />Preview the final totals, then apply them. JoeRoom keeps later purchases for the next cycle.</li>
           </ol>
+          <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><strong>Pie Day:</strong> Pie Day bakery charges are shown in a separate column and included in each employee total. They are not converted into regular menu ticks.</p>
         </section>
 
         <section className="mb-6 rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm sm:p-6">
@@ -426,6 +429,7 @@ const BillingExport = () => {
                           <th className="px-4 py-3 font-bold">Employee</th>
                           <th className="px-4 py-3 text-right font-bold">Official TOTAL</th>
                           <th className="px-4 py-3 text-right font-bold">After-freeze purchases</th>
+                          {hasPieDayColumn && <th className="px-4 py-3 text-right font-bold">Pie Day</th>}
                           <th className="px-4 py-3 text-right font-bold">New app balance</th>
                         </tr>
                       </thead>
@@ -435,6 +439,7 @@ const BillingExport = () => {
                             <td className="px-4 py-3 font-medium text-slate-900">{row.employee_name}</td>
                             <td className="px-4 py-3 text-right"><Currency value={row.official_total} /></td>
                             <td className="px-4 py-3 text-right"><Currency value={row.post_export_amount} /></td>
+                            {hasPieDayColumn && <td className="px-4 py-3 text-right"><Currency value={row.pie_day_total ?? row.pie_day_amount ?? row.pie_day} /></td>}
                             <td className="px-4 py-3 text-right font-bold text-emerald-700"><Currency value={row.resulting_balance} /></td>
                           </tr>
                         ))}

@@ -15,6 +15,7 @@ import {
   UserRoundCog,
   UserX,
   Users,
+  Utensils,
 } from "lucide-react";
 import { format } from "date-fns";
 
@@ -236,6 +237,7 @@ const CommitteeDashboard = () => {
             <ActionCard icon={ClipboardList} title="Order Management" description="Review or correct an order" testId="order-management-btn" onClick={() => navigate("/order-management")} tone="emerald" />
             <ActionCard icon={UserRoundCog} title="Employee Management" description="Cards, balances, imports, and blacklist actions" testId="employee-management-btn" onClick={() => navigate("/employee-management")} tone="blue" />
             <ActionCard icon={ShoppingBag} title="Menu Manager" description="Products, prices, stock, and availability" testId="menu-manager-btn" onClick={() => navigate("/menu-manager")} tone="slate" />
+            <ActionCard icon={Utensils} title="Pie Day bakery" description="Bakery menu, shared orders, review, and finalization" testId="pie-day-admin-btn" onClick={() => navigate("/pie-day-admin")} tone="amber" />
           </div>
         </section>
 

@@ -7,6 +7,13 @@ from database import (
     InventoryHistoryDB,
     MenuItemDB,
     OrderDB,
+    PieDayAuditDB,
+    PieDayBakeryDB,
+    PieDayEventDB,
+    PieDayLedgerEntryDB,
+    PieDayMenuItemDB,
+    PieDayOrderDB,
+    PieDayRefundDB,
     RestockCorrectionDB,
     RestockLineDB,
     RestockRunDB,
@@ -653,6 +660,7 @@ class Employee(BaseModel):
     temporary_expires_at: Optional[str] = None
     self_registered: bool = False
     photo: Optional[str] = None
+    pie_day_reserved: float = 0.0
 
 class EmployeeCreate(BaseModel):
     service_number: Optional[str] = ""
@@ -917,6 +925,74 @@ class BillingCycleFreezeRequest(BaseModel):
     cycle_name: Optional[str] = Field(default=None, max_length=100)
     start_date: Optional[str] = None
     end_date: Optional[str] = None
+
+
+class PieDayMenuItemInput(BaseModel):
+    id: Optional[str] = None
+    name: str = Field(min_length=1, max_length=180)
+    description: str = Field(default="", max_length=500)
+    price: float = Field(ge=0)
+    available: bool = True
+
+
+class PieDayStartRequest(BaseModel):
+    event_date: Optional[str] = None
+    bakery_id: Optional[str] = None
+    bakery_name: str = Field(default="", max_length=180)
+    bakery_phone: str = Field(default="", max_length=80)
+    bakery_address: str = Field(default="", max_length=240)
+    menu_items: List[PieDayMenuItemInput] = Field(default_factory=list)
+
+
+class PieDayCreateEventRequest(BaseModel):
+    event_date: Optional[str] = None
+    bakery_id: Optional[str] = None
+    bakery_name: str = Field(default="", max_length=180)
+    bakery_phone: str = Field(default="", max_length=80)
+    bakery_address: str = Field(default="", max_length=240)
+    menu_items: List[PieDayMenuItemInput] = Field(default_factory=list)
+
+
+class PieDayMenuUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=180)
+    description: Optional[str] = Field(default=None, max_length=500)
+    price: Optional[float] = Field(default=None, ge=0)
+    available: Optional[bool] = None
+    reason: str = Field(default="", max_length=500)
+
+
+class PieDayOrderItemInput(BaseModel):
+    menu_item_id: str
+    quantity: int = Field(gt=0)
+
+
+class PieDayOrderRequest(BaseModel):
+    employee_id: str
+    items: List[PieDayOrderItemInput] = Field(min_length=1)
+
+
+class PieDayRefundRequest(BaseModel):
+    employee_id: str
+    amount: float = Field(gt=0)
+    reason: str = Field(min_length=3, max_length=500)
+    original_ledger_entry_id: Optional[str] = None
+    order_id: Optional[str] = None
+
+
+class PieDayBakeryCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=180)
+    phone: str = Field(default="", max_length=80)
+    address: str = Field(default="", max_length=240)
+    active: bool = True
+    menu_items: List[PieDayMenuItemInput] = Field(default_factory=list)
+
+
+class PieDayBakeryUpdateRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=180)
+    phone: Optional[str] = Field(default=None, max_length=80)
+    address: Optional[str] = Field(default=None, max_length=240)
+    active: Optional[bool] = None
+    menu_items: Optional[List[PieDayMenuItemInput]] = None
 
 
 def _normalise_name(value: Any) -> str:
@@ -1554,6 +1630,13 @@ async def update_employee(employee_id: str, update: EmployeeUpdate):
 
     # Handle balance changes with new blacklist logic
     if "balance" in update_dict:
+        reserved = _money(employee.get("pie_day_reserved", 0))
+        requested_balance = _money(update_dict["balance"])
+        if reserved > Decimal("0.00") and requested_balance < reserved:
+            raise HTTPException(
+                status_code=409,
+                detail=f"The balance cannot be reduced below the pending Pie Day reservation of ${reserved:.2f}.",
+            )
         await db.employees.update_one({"id": employee_id}, {"$set": update_dict})
         await check_and_update_blacklist(employee_id)
     else:
@@ -1586,11 +1669,26 @@ async def permanently_delete_employee(employee_id: str):
             status_code=409,
             detail="This employee has a balance, so their card must stay archived to protect the account record.",
         )
+    if abs(float(employee.get("pie_day_reserved", 0))) > 0.0001:
+        raise HTTPException(
+            status_code=409,
+            detail="This employee has a pending Pie Day reservation, so their card must stay archived until Pie Day is settled.",
+        )
     if await db.orders.find_one({"employee_id": employee_id}, {"_id": 0}):
         raise HTTPException(
             status_code=409,
             detail="This employee has order history, so their card must stay archived to protect billing history.",
         )
+    for collection, label in (
+        (db.pie_day_orders, "Pie Day order history"),
+        (db.pie_day_ledger_entries, "Pie Day billing history"),
+        (db.pie_day_refunds, "Pie Day refund history"),
+    ):
+        if await collection.find_one({"employee_id": employee_id}, {"_id": 0}):
+            raise HTTPException(
+                status_code=409,
+                detail=f"This employee has {label}, so their card must stay archived to protect the account record.",
+            )
 
     shouts = await db.beer_shouts.find(
         {"shouter_employee_id": employee_id}, {"_id": 0}
@@ -2704,7 +2802,12 @@ async def move_inventory_to_sale(move: InventoryMoveToSale):
         }
 
     current_stock = int(menu_item["current_stock"])
+    # The stored ``price`` remains the regular price so Policy 2 can compare
+    # incoming batches consistently.  Staff-facing success messages and
+    # storage previews should reflect the effective sale price, including an
+    # active committee discount.
     current_price = float(menu_item["price"])
+    current_sale_price = _sale_price(menu_item)
     queued_price = menu_item.get("pending_sale_price")
     use_batch_price = move.price_action == "use_batch_price"
     has_different_incoming_price = use_batch_price and incoming_price is not None and abs(incoming_price - current_price) > 0.0001
@@ -2724,6 +2827,7 @@ async def move_inventory_to_sale(move: InventoryMoveToSale):
                 "code": "mixed_price_decision_required",
                 "item_name": menu_item["name"],
                 "current_price": current_price,
+                "current_sale_price": current_sale_price,
                 "queued": {
                     "restock_date": queued_context.get("restock_date"),
                     "received_quantity": queued_context.get("received_quantity"),
@@ -2785,10 +2889,10 @@ async def move_inventory_to_sale(move: InventoryMoveToSale):
         date=now,
     ).model_dump())
     if move.price_action == "keep_current_price":
-        return {"message": f"{move.quantity} {menu_item['name']} moved to shelf/fridge. The JoeRoom sale price remains ${current_price:.2f}."}
+        return {"message": f"{move.quantity} {menu_item['name']} moved to shelf/fridge. The JoeRoom sale price remains ${current_sale_price:.2f}."}
     if current_stock > 0 and has_different_incoming_price:
         next_price = float(updates.get("pending_sale_price", queued_price or incoming_price))
-        return {"message": f"{move.quantity} {menu_item['name']} moved to shelf/fridge. Policy 2 keeps all mixed stock at ${current_price:.2f} until it is empty; ${next_price:.2f} will apply next."}
+        return {"message": f"{move.quantity} {menu_item['name']} moved to shelf/fridge. Policy 2 keeps all mixed stock at ${current_sale_price:.2f} until it is empty; ${next_price:.2f} will apply next."}
     return {"message": f"{move.quantity} {menu_item['name']} moved to shelf/fridge and ready for sale."}
 
 
@@ -3003,7 +3107,8 @@ async def get_storage():
             **line,
             "category": item_details.get(line["menu_item_id"], {}).get("category", "Uncategorised"),
             "price_group": item_details.get(line["menu_item_id"], {}).get("price_group", ""),
-            "current_sale_price": item_details.get(line["menu_item_id"], {}).get("price"),
+            "current_sale_price": _sale_price(item_details.get(line["menu_item_id"], {})) if item_details.get(line["menu_item_id"]) else None,
+            "regular_price": item_details.get(line["menu_item_id"], {}).get("price"),
             "pending_sale_price": item_details.get(line["menu_item_id"], {}).get("pending_sale_price"),
             "restock_date": storage_restock_date(line["restock_run_id"]),
         }
@@ -3468,6 +3573,7 @@ async def _send_billing_cycle_email(
     order_count: int,
     total_amount: Decimal,
     beer_shout_settlement_snapshot: List[Dict[str, Any]],
+    pie_day_billing_snapshot: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Best-effort delivery of the frozen workbook and aggregate sales PDF.
 
@@ -3480,6 +3586,10 @@ async def _send_billing_cycle_email(
         (_to_money(row["settlement_amount"]) for row in beer_shout_settlement_snapshot),
         Decimal("0.00"),
     )
+    pie_day_total = sum(
+        (_money(row.get("amount", 0)) for row in (pie_day_billing_snapshot or [])),
+        Decimal("0.00"),
+    )
     pdf_filename = f"JoeRoom Sales Analysis - {start_date} to {end_date}.pdf"
 
     body_prefix = (
@@ -3489,6 +3599,7 @@ async def _send_billing_cycle_email(
         f"Orders: {order_count}\n"
         f"Order value: ${total_amount:.2f}\n"
         f"Beer Shout settlements: {len(beer_shout_settlement_snapshot)} (${settlement_total:.2f})\n\n"
+        f"Pie Day ledger entries: {len(pie_day_billing_snapshot or [])} (${pie_day_total:.2f})\n\n"
     )
 
     try:
@@ -3501,7 +3612,7 @@ async def _send_billing_cycle_email(
                 f"JoeRoom tick-transfer export + Sales Analysis: {cycle_name}",
                 body_prefix
                 + "The aggregate Sales Analysis PDF could not be prepared, so only the tick-transfer workbook is attached. "
-                + "Manually add the Beer Shouts sheet charges to Master, then transfer the normal ticks. "
+                + "Manually add the Beer Shouts and Pie Day Bills amounts to Master, then transfer the normal ticks. "
                 + "JoeRoom also keeps a permanent workbook copy and downloads it to this device as a backup.",
                 (
                     transfer_filename,
@@ -3534,7 +3645,7 @@ async def _send_billing_cycle_email(
             body_prefix
             + "The two attached files are the tick-transfer workbook and an aggregate Sales Analysis PDF for this period. "
             "The PDF contains no individual employee names, cards, or purchase records. "
-            "Manually add the Beer Shouts sheet charges to Master, then transfer the normal ticks. "
+            "Manually add the Beer Shouts and Pie Day Bills amounts to Master, then transfer the normal ticks. "
             "JoeRoom also keeps a permanent workbook copy and downloads it to this device as a backup.",
             [
                 (
@@ -3701,6 +3812,1304 @@ async def get_sales_by_category(start_date: Optional[str] = None, end_date: Opti
     
     return list(category_sales.values())
 
+
+# =====================
+# PIE DAY
+# =====================
+
+PIE_DAY_STATUSES = {"not_started", "active", "final_review", "finalized", "cancelled"}
+PIE_DAY_START_LOCK = asyncio.Lock()
+
+
+def _pie_day_date(value: Optional[str]) -> str:
+    if value:
+        try:
+            return date.fromisoformat(str(value)).isoformat()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Enter a valid Pie Day date.") from exc
+    return datetime.now().astimezone().date().isoformat()
+
+
+async def _latest_pie_day_event(include_cancelled: bool = False) -> Optional[Dict[str, Any]]:
+    events = await db.pie_day_events.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    if not include_cancelled:
+        events = [event for event in events if event.get("status") != "cancelled"]
+    return events[0] if events else None
+
+
+async def _get_pie_day_event(event_id: str) -> Dict[str, Any]:
+    event = await db.pie_day_events.find_one({"id": event_id}, {"_id": 0})
+    if not event:
+        raise HTTPException(status_code=404, detail="Pie Day event not found.")
+    return event
+
+
+async def _pie_day_menu(event_id: str) -> List[Dict[str, Any]]:
+    return await db.pie_day_menu_items.find({"event_id": event_id}, {"_id": 0}).sort("name", 1).to_list(1000)
+
+
+async def _pie_day_orders(event_id: str) -> List[Dict[str, Any]]:
+    return await db.pie_day_orders.find({"event_id": event_id}, {"_id": 0}).sort("employee_name", 1).to_list(10000)
+
+
+async def _pie_day_payload(event: Dict[str, Any]) -> Dict[str, Any]:
+    menu = await _pie_day_menu(event["id"])
+    orders = [order for order in await _pie_day_orders(event["id"]) if order.get("status") != "cancelled"]
+    payload = dict(event)
+    payload["menu_items"] = menu
+    payload["orders"] = orders
+    if event.get("status") == "final_review":
+        item_totals, employee_totals, gross = _pie_day_review_data(event, orders)
+        payload["review"] = {
+            "bakery": event.get("bakery_name", ""),
+            "orders": orders,
+            "item_totals": item_totals,
+            "employee_totals": employee_totals,
+            "gross_total": float(gross),
+        }
+    payload.pop("final_workbook", None)
+    return payload
+
+
+def _bakery_menu_documents(items: List[PieDayMenuItemInput]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "id": item.id or str(uuid.uuid4()),
+            "name": item.name.strip(),
+            "description": item.description.strip(),
+            "price": float(_money(item.price)),
+            "available": bool(item.available),
+        }
+        for item in items
+    ]
+
+
+def _bakery_payload(record: Dict[str, Any]) -> Dict[str, Any]:
+    return dict(record)
+
+
+async def _get_pie_day_bakery(bakery_id: str) -> Dict[str, Any]:
+    bakery = await db.pie_day_bakeries.find_one({"id": bakery_id}, {"_id": 0})
+    if not bakery or not bakery.get("active", True):
+        raise HTTPException(status_code=404, detail="Pie Day bakery profile not found.")
+    return bakery
+
+
+@api_router.get("/pie-day/bakeries")
+async def list_pie_day_bakeries(include_inactive: bool = False):
+    query = {} if include_inactive else {"active": True}
+    bakeries = await db.pie_day_bakeries.find(query, {"_id": 0}).sort("name", 1).to_list(1000)
+    return [_bakery_payload(bakery) for bakery in bakeries]
+
+
+@api_router.post("/pie-day/bakeries")
+async def create_pie_day_bakery(request: PieDayBakeryCreateRequest):
+    name = request.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Enter a bakery name.")
+    _validate_pie_day_menu_items(request.menu_items, require_available=False)
+    duplicate = await db.pie_day_bakeries.find_one({"name": name}, {"_id": 0})
+    if duplicate or any(_normalise_name(profile.get("name")) == _normalise_name(name) for profile in await db.pie_day_bakeries.find({}, {"_id": 0}).to_list(1000)):
+        raise HTTPException(status_code=409, detail="A bakery with this name already exists. Edit the saved profile instead.")
+    now = datetime.now(timezone.utc).isoformat()
+    payload = {
+        "id": str(uuid.uuid4()),
+        "name": name,
+        "phone": request.phone.strip(),
+        "address": request.address.strip(),
+        "active": bool(request.active),
+        "menu_items": _bakery_menu_documents(request.menu_items),
+        "created_at": now,
+        "updated_at": now,
+    }
+    await db.pie_day_bakeries.insert_one(payload)
+    return payload
+
+
+def _is_catalogue_placeholder(value: Any) -> bool:
+    return _normalise_name(value) in {"", "0", "0.0", "-", "none", "n/a"}
+
+
+def _parse_pie_day_bool(value: Any, default: bool = True) -> bool:
+    """Interpret common spreadsheet booleans instead of Python truthiness."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return value
+    normalised = _normalise_name(value)
+    if normalised in {"false", "no", "n", "0", "off", "inactive", "archived"}:
+        return False
+    if normalised in {"true", "yes", "y", "1", "on", "active", "available"}:
+        return True
+    return default
+
+
+def _pie_day_catalogue_sheet(workbook):
+    """Prefer the workbook's Database tab, with a generic-sheet fallback."""
+    return next(
+        (
+            candidate
+            for candidate in workbook.worksheets
+            if _normalise_name(candidate.title).replace(" ", "") == "database"
+        ),
+        workbook.active,
+    )
+
+
+def _parse_pie_day_bakery_catalogue_workbook(contents: bytes, filename: str) -> Dict[str, Any]:
+    """Read the legacy Pie Day Database sheet into reusable bakery profiles.
+
+    The legacy workbook stores one bakery per adjacent item/price column pair:
+    the bakery name is the item-column heading and the next heading contains
+    "Price". A regular Name/Price sheet is also accepted as one bakery named
+    after the worksheet, which keeps the importer useful for simpler files.
+    """
+    if not filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=422, detail="Upload a Pie Day bakery workbook as .xlsx or .xlsm.")
+    try:
+        workbook = load_workbook(io.BytesIO(contents), read_only=True, data_only=True, keep_vba=True)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="The Pie Day bakery workbook is not readable.") from exc
+
+    sheet = _pie_day_catalogue_sheet(workbook)
+    warnings: List[str] = []
+    rows = list(sheet.iter_rows(values_only=True))
+    if not rows:
+        workbook.close()
+        raise HTTPException(status_code=422, detail="The Pie Day bakery workbook is empty.")
+
+    header_row_index: Optional[int] = None
+    pairs: List[Tuple[int, int, str]] = []
+    database_layout = False
+    for row_index, row in enumerate(rows[:40]):
+        if any(_normalise_name(value) == "shops" for value in row):
+            database_layout = True
+        for column_index in range(max(0, len(row) - 1)):
+            header = row[column_index]
+            next_header = row[column_index + 1]
+            if _is_catalogue_placeholder(header) or _is_catalogue_placeholder(next_header):
+                continue
+            header_text = str(header).strip()
+            next_text = _normalise_name(next_header)
+            if header_text and "price" in next_text and _normalise_name(header_text) != "shops":
+                pairs.append((column_index, column_index + 1, header_text))
+        if pairs:
+            header_row_index = row_index
+            break
+
+    bakeries: List[Dict[str, Any]] = []
+    seen_bakeries: set[str] = set()
+    if header_row_index is not None and (database_layout or len(pairs) > 1):
+        for item_column, price_column, bakery_name in pairs:
+            bakery_key = _normalise_name(bakery_name)
+            if bakery_key in seen_bakeries:
+                warnings.append(f"Skipped duplicate bakery column: {bakery_name}.")
+                continue
+            seen_bakeries.add(bakery_key)
+            items: List[Dict[str, Any]] = []
+            seen_items: set[str] = set()
+            for source_row, row in enumerate(rows[header_row_index + 1 :], header_row_index + 2):
+                raw_name = row[item_column] if item_column < len(row) else None
+                if _is_catalogue_placeholder(raw_name):
+                    continue
+                item_name = str(raw_name).strip()
+                item_key = _normalise_name(item_name)
+                raw_price = row[price_column] if price_column < len(row) else None
+                try:
+                    price = float(_parse_total_cell(raw_price))
+                    if price < 0:
+                        raise ValueError("negative price")
+                except (ValueError, TypeError):
+                    warnings.append(f"{bakery_name}: skipped {item_name!r} on row {source_row} because its price is blank or invalid.")
+                    continue
+                if item_key in seen_items:
+                    warnings.append(f"{bakery_name}: skipped duplicate item {item_name!r} on row {source_row}.")
+                    continue
+                seen_items.add(item_key)
+                items.append({"name": item_name, "description": "", "price": round(price, 2), "available": True})
+            if items:
+                bakeries.append({"name": bakery_name, "phone": "", "address": "", "menu_items": items})
+            else:
+                warnings.append(f"{bakery_name}: no valid priced items were found.")
+
+    if not bakeries:
+        # Simpler workbook format: a single worksheet with Name/Price columns.
+        workbook.close()
+        items = _parse_pie_day_menu_workbook(contents, filename)
+        return {
+            "sheet": sheet.title,
+            "bakeries": [{"name": sheet.title, "phone": "", "address": "", "menu_items": [item.model_dump() for item in items]}],
+            "warnings": warnings,
+        }
+
+    workbook.close()
+    return {"sheet": sheet.title, "bakeries": bakeries, "warnings": warnings}
+
+
+async def _upsert_pie_day_bakery_catalogue(catalogue: Dict[str, Any]) -> Dict[str, Any]:
+    existing = await db.pie_day_bakeries.find({}, {"_id": 0}).to_list(1000)
+    existing_by_name: Dict[str, Dict[str, Any]] = {}
+    for profile in existing:
+        key = _normalise_name(profile.get("name"))
+        if key in existing_by_name:
+            raise HTTPException(status_code=409, detail=f"Duplicate saved bakery name: {profile.get('name', '')}.")
+        existing_by_name[key] = profile
+    source_names: set[str] = set()
+    for source in catalogue.get("bakeries", []):
+        key = _normalise_name(source.get("name"))
+        if not key:
+            continue
+        if key in source_names:
+            raise HTTPException(status_code=422, detail=f"The workbook contains duplicate bakery name: {source.get('name', '')}.")
+        source_names.add(key)
+    created = 0
+    updated = 0
+    imported: List[Dict[str, Any]] = []
+    now = datetime.now(timezone.utc).isoformat()
+    for source in catalogue["bakeries"]:
+        name = str(source.get("name") or "").strip()
+        if not name:
+            continue
+        source_items = [PieDayMenuItemInput(**item) for item in source.get("menu_items", [])]
+        _validate_pie_day_menu_items(source_items, require_available=False)
+        old = existing_by_name.get(_normalise_name(name))
+        old_items = {_normalise_name(item.get("name")): item for item in (old or {}).get("menu_items", [])}
+        menu_items = []
+        for item in source_items:
+            item_name = item.name.strip()
+            if not item_name:
+                continue
+            previous = old_items.get(_normalise_name(item_name))
+            menu_items.append({
+                "id": previous.get("id") if previous else str(uuid.uuid4()),
+                "name": item_name,
+                "description": item.description.strip(),
+                "price": float(_money(item.price)),
+                "available": bool(item.available),
+            })
+        payload = {
+            "id": old.get("id") if old else str(uuid.uuid4()),
+            "name": name,
+            "phone": str(source.get("phone") or (old or {}).get("phone") or "").strip(),
+            "address": str(source.get("address") or (old or {}).get("address") or "").strip(),
+            "active": bool(old.get("active", True)) if old else True,
+            "menu_items": menu_items,
+            "created_at": (old or {}).get("created_at") or now,
+            "updated_at": now,
+        }
+        if old:
+            await db.pie_day_bakeries.update_one({"id": old["id"]}, {"$set": payload})
+            updated += 1
+        else:
+            await db.pie_day_bakeries.insert_one(payload)
+            created += 1
+        imported.append(payload)
+    return {"sheet": catalogue["sheet"], "created_count": created, "updated_count": updated, "bakeries": imported, "warnings": catalogue.get("warnings", [])}
+
+
+@api_router.post("/pie-day/bakeries/import-preview")
+async def preview_pie_day_bakery_catalogue(file: UploadFile = File(...)):
+    filename = file.filename or "Pie Day bakeries.xlsx"
+    catalogue = _parse_pie_day_bakery_catalogue_workbook(await file.read(), filename)
+    return {"filename": filename, **catalogue}
+
+
+@api_router.post("/pie-day/bakeries/import")
+async def import_pie_day_bakery_catalogue(file: UploadFile = File(...)):
+    filename = file.filename or "Pie Day bakeries.xlsx"
+    catalogue = _parse_pie_day_bakery_catalogue_workbook(await file.read(), filename)
+    return {"filename": filename, **await _upsert_pie_day_bakery_catalogue(catalogue)}
+
+
+@api_router.put("/pie-day/bakeries/{bakery_id}")
+async def update_pie_day_bakery(bakery_id: str, request: PieDayBakeryUpdateRequest):
+    bakery = await db.pie_day_bakeries.find_one({"id": bakery_id}, {"_id": 0})
+    if not bakery:
+        raise HTTPException(status_code=404, detail="Pie Day bakery profile not found.")
+    updates = request.model_dump(exclude_none=True)
+    if "name" in updates:
+        updates["name"] = updates["name"].strip()
+        if not updates["name"]:
+            raise HTTPException(status_code=422, detail="Enter a bakery name.")
+        for profile in await db.pie_day_bakeries.find({}, {"_id": 0}).to_list(1000):
+            if profile.get("id") != bakery_id and _normalise_name(profile.get("name")) == _normalise_name(updates["name"]):
+                raise HTTPException(status_code=409, detail="A bakery with this name already exists. Edit the saved profile instead.")
+    if "phone" in updates:
+        updates["phone"] = updates["phone"].strip()
+    if "address" in updates:
+        updates["address"] = updates["address"].strip()
+    if "menu_items" in updates:
+        _validate_pie_day_menu_items(request.menu_items or [], require_available=False)
+        updates["menu_items"] = _bakery_menu_documents([PieDayMenuItemInput(**item) if isinstance(item, dict) else item for item in request.menu_items or []])
+    updates["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.pie_day_bakeries.update_one({"id": bakery_id}, {"$set": updates})
+    return await db.pie_day_bakeries.find_one({"id": bakery_id}, {"_id": 0})
+
+
+@api_router.delete("/pie-day/bakeries/{bakery_id}")
+async def archive_pie_day_bakery(bakery_id: str):
+    bakery = await db.pie_day_bakeries.find_one({"id": bakery_id}, {"_id": 0})
+    if not bakery:
+        raise HTTPException(status_code=404, detail="Pie Day bakery profile not found.")
+    await db.pie_day_bakeries.update_one({"id": bakery_id}, {"$set": {"active": False, "updated_at": datetime.now(timezone.utc).isoformat()}})
+    return {"message": "Pie Day bakery archived."}
+
+
+@api_router.delete("/pie-day/bakeries/{bakery_id}/permanent")
+async def permanently_delete_pie_day_bakery(bakery_id: str):
+    """Permanently remove an archived reusable profile without changing event snapshots."""
+    bakery = await db.pie_day_bakeries.find_one({"id": bakery_id}, {"_id": 0})
+    if not bakery:
+        raise HTTPException(status_code=404, detail="Pie Day bakery profile not found.")
+    if bakery.get("active", True):
+        raise HTTPException(status_code=409, detail="Archive the bakery before permanently removing it.")
+    events = await db.pie_day_events.find({"bakery_id": bakery_id}, {"_id": 0, "id": 1}).to_list(1000)
+    for event in events:
+        # Events copy the bakery details and menu at selection time, so the
+        # reusable profile can be removed without changing active or historical
+        # event records. Detach only the catalogue link.
+        await db.pie_day_events.update_one({"id": event["id"]}, {"$set": {"bakery_id": None}})
+        await _pie_day_audit(event["id"], "bakery_profile_removed", {"bakery_id": bakery_id, "bakery_name": bakery.get("name", "")})
+    await db.pie_day_bakeries.delete_many({"id": bakery_id})
+    return {"message": "Pie Day bakery permanently removed.", "bakery_id": bakery_id, "detached_event_count": len(events)}
+
+
+async def _pie_day_audit(event_id: str, action: str, details: Optional[Dict[str, Any]] = None, actor: str = "committee") -> None:
+    await db.pie_day_audit.insert_one({
+        "id": str(uuid.uuid4()),
+        "event_id": event_id,
+        "action": action,
+        "actor": actor,
+        "details": details or {},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+def _pie_day_item_payload(item: PieDayMenuItemInput, event_id: str, version: int, now: str, force_new_id: bool = False) -> Dict[str, Any]:
+    return {
+        "id": str(uuid.uuid4()) if force_new_id or not item.id else item.id,
+        "event_id": event_id,
+        "version": version,
+        "name": item.name.strip(),
+        "description": item.description.strip(),
+        "price": float(_money(item.price)),
+        "available": bool(item.available),
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def _validate_pie_day_menu_items(items: List[PieDayMenuItemInput], *, require_available: bool = True) -> None:
+    """Reject ambiguous event menus before they can be shown to employees."""
+    seen_names: set[str] = set()
+    for item in items:
+        key = _normalise_name(item.name)
+        if not key:
+            raise HTTPException(status_code=422, detail="Every Pie Day menu item needs a name.")
+        if key in seen_names:
+            raise HTTPException(status_code=422, detail=f"The Pie Day menu contains duplicate item: {item.name}.")
+        seen_names.add(key)
+    if require_available and not any(item.available for item in items):
+        raise HTTPException(status_code=422, detail="Add at least one available bakery menu item before opening Pie Day.")
+
+
+async def _ensure_no_open_pie_day_event() -> None:
+    current = await _latest_pie_day_event()
+    if current and current.get("status") in {"not_started", "active", "final_review"}:
+        raise HTTPException(status_code=409, detail="A Pie Day event is already open. Finish or restart it first.")
+
+
+async def _create_pie_day_event(request: PieDayCreateEventRequest, status: str = "not_started") -> Dict[str, Any]:
+    await _ensure_no_open_pie_day_event()
+    selected_bakery = await _get_pie_day_bakery(request.bakery_id) if request.bakery_id else None
+    request_menu_items = request.menu_items
+    if selected_bakery and not request_menu_items:
+        request_menu_items = [PieDayMenuItemInput(**item) for item in selected_bakery.get("menu_items", [])]
+    if request_menu_items:
+        _validate_pie_day_menu_items(request_menu_items, require_available=status == "active")
+    if status == "active":
+        bakery_name = (selected_bakery["name"] if selected_bakery else request.bakery_name).strip()
+        if not bakery_name:
+            raise HTTPException(status_code=422, detail="Choose or enter a bakery before opening Pie Day.")
+        if not request_menu_items:
+            raise HTTPException(status_code=422, detail="Add at least one available bakery menu item before opening Pie Day.")
+    event_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    items = request_menu_items
+    menu_version = 1 if items else 0
+    event = {
+        "id": event_id,
+        "event_date": _pie_day_date(request.event_date),
+        "status": status,
+        "bakery_id": request.bakery_id,
+        "bakery_name": (selected_bakery["name"] if selected_bakery else request.bakery_name).strip(),
+        "bakery_phone": (selected_bakery["phone"] if selected_bakery else request.bakery_phone).strip(),
+        "bakery_address": (selected_bakery["address"] if selected_bakery else request.bakery_address).strip(),
+        "menu_version": menu_version,
+        "started_at": now if status == "active" else None,
+        "review_generated_at": None,
+        "finalized_at": None,
+        "restarted_from_event_id": None,
+        "menu_snapshot": [],
+        "order_snapshot": [],
+        "item_totals_snapshot": [],
+        "employee_totals_snapshot": [],
+        "final_workbook": None,
+        "final_workbook_filename": None,
+        "created_at": now,
+    }
+    await db.pie_day_events.insert_one(event)
+    for item in items:
+        await db.pie_day_menu_items.insert_one(_pie_day_item_payload(item, event_id, menu_version, now, force_new_id=True))
+    await _pie_day_audit(event_id, "created", {"status": status, "bakery_name": event["bakery_name"]})
+    return event
+
+
+@api_router.get("/pie-day/current")
+async def get_current_pie_day():
+    event = await _latest_pie_day_event()
+    if not event:
+        return {"status": "not_started", "event": None, "event_date": _pie_day_date(None)}
+    return await _pie_day_payload(event)
+
+
+@api_router.get("/pie-day/events")
+async def list_pie_day_events():
+    events = await db.pie_day_events.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return [await _pie_day_payload(event) for event in events]
+
+
+@api_router.get("/pie-day/history")
+async def pie_day_history():
+    events = await db.pie_day_events.find({"status": "finalized"}, {"_id": 0}).sort("finalized_at", -1).to_list(1000)
+    result = []
+    for event in events:
+        entries = await db.pie_day_ledger_entries.find({"event_id": event["id"]}, {"_id": 0}).sort("created_at", 1).to_list(10000)
+        refunds = await db.pie_day_refunds.find({"event_id": event["id"]}, {"_id": 0}).sort("created_at", 1).to_list(10000)
+        result.append({
+            **{key: event.get(key) for key in ("id", "event_date", "status", "bakery_name", "bakery_phone", "bakery_address", "finalized_at")},
+            "gross_sales": float(sum((_money(entry["amount"]) for entry in entries if entry.get("entry_type") == "charge"), Decimal("0.00"))),
+            "refunds": float(sum((-_money(entry["amount"]) for entry in entries if entry.get("entry_type") == "refund"), Decimal("0.00"))),
+            "net_sales": float(sum((_money(entry["amount"]) for entry in entries), Decimal("0.00"))),
+            "ledger": entries,
+            "refund_records": refunds,
+            "employee_totals": event.get("employee_totals_snapshot", []),
+            "final_workbook_filename": event.get("final_workbook_filename"),
+        })
+    return result
+
+
+@api_router.post("/pie-day/events")
+async def create_pie_day_event(request: PieDayCreateEventRequest):
+    # Keep direct event creation serialized with the normal start/restart
+    # actions so two shared-laptop clicks cannot create competing open events.
+    async with PIE_DAY_START_LOCK:
+        return await _pie_day_payload(await _create_pie_day_event(request, "not_started"))
+
+
+async def _start_pie_day_event(event: Dict[str, Any], request: Optional[PieDayStartRequest] = None) -> Dict[str, Any]:
+    if event.get("status") != "not_started":
+        raise HTTPException(status_code=409, detail=f"Pie Day event is {event.get('status')}, not not_started.")
+    now = datetime.now(timezone.utc).isoformat()
+    updates: Dict[str, Any] = {"status": "active", "started_at": now}
+    if request:
+        selected_bakery = await _get_pie_day_bakery(request.bakery_id) if request.bakery_id else None
+        if selected_bakery:
+            updates["bakery_id"] = selected_bakery["id"]
+            updates["bakery_name"] = selected_bakery["name"]
+            updates["bakery_phone"] = selected_bakery["phone"]
+            updates["bakery_address"] = selected_bakery["address"]
+        elif request.bakery_name.strip():
+            updates["bakery_name"] = request.bakery_name.strip()
+            updates["bakery_phone"] = request.bakery_phone.strip()
+            updates["bakery_address"] = request.bakery_address.strip()
+        profile_items = [PieDayMenuItemInput(**item) for item in selected_bakery.get("menu_items", [])] if selected_bakery else []
+        menu_items = request.menu_items or profile_items
+        if not updates.get("bakery_name", event.get("bakery_name", "")).strip():
+            raise HTTPException(status_code=422, detail="Choose or enter a bakery before opening Pie Day.")
+        if not menu_items:
+            raise HTTPException(status_code=422, detail="Add at least one available bakery menu item before opening Pie Day.")
+        _validate_pie_day_menu_items(menu_items)
+        updates["menu_version"] = max(1, int(event.get("menu_version", 0)) + 1)
+        await db.pie_day_menu_items.delete_many({"event_id": event["id"]})
+        for item in menu_items:
+            await db.pie_day_menu_items.insert_one(_pie_day_item_payload(item, event["id"], updates["menu_version"], now, force_new_id=True))
+    else:
+        existing_menu = [PieDayMenuItemInput(**item) for item in await _pie_day_menu(event["id"])]
+        if not event.get("bakery_name", "").strip():
+            raise HTTPException(status_code=422, detail="Choose a bakery before opening Pie Day.")
+        _validate_pie_day_menu_items(existing_menu)
+    await db.pie_day_events.update_one({"id": event["id"]}, {"$set": updates})
+    await _pie_day_audit(event["id"], "started", {"menu_version": updates.get("menu_version", event.get("menu_version"))})
+    return await _get_pie_day_event(event["id"])
+
+
+@api_router.post("/pie-day/start")
+async def start_pie_day(request: PieDayStartRequest):
+    async with PIE_DAY_START_LOCK:
+        event = await _latest_pie_day_event()
+        # A finalized event is historical.  It must not block the next Tuesday's
+        # event; only an unfinished event can be resumed.
+        if event and event.get("status") != "finalized":
+            if event.get("status") != "not_started":
+                raise HTTPException(status_code=409, detail="A Pie Day event is already open or finalized.")
+            started = await _start_pie_day_event(event, request)
+            return await _pie_day_payload(started)
+        created = await _create_pie_day_event(
+            PieDayCreateEventRequest(**request.model_dump()),
+            "active",
+        )
+        return await _pie_day_payload(created)
+
+
+@api_router.post("/pie-day/{event_id}/start")
+async def start_existing_pie_day(event_id: str, request: Optional[PieDayStartRequest] = None):
+    async with PIE_DAY_START_LOCK:
+        event = await _get_pie_day_event(event_id)
+        return await _pie_day_payload(await _start_pie_day_event(event, request))
+
+
+async def _current_pie_day_or_409() -> Dict[str, Any]:
+    event = await _latest_pie_day_event()
+    if not event:
+        raise HTTPException(status_code=404, detail="No Pie Day event has been configured.")
+    return event
+
+
+@api_router.get("/pie-day/status")
+async def get_pie_day_status_alias():
+    return await get_current_pie_day()
+
+
+@api_router.get("/pie-day/menu")
+async def get_current_pie_day_menu_alias():
+    event = await _current_pie_day_or_409()
+    return await _pie_day_menu(event["id"])
+
+
+@api_router.get("/pie-day/orders/current")
+async def get_current_pie_day_order_alias(employee_id: str):
+    event = await _current_pie_day_or_409()
+    order = await db.pie_day_orders.find_one({"event_id": event["id"], "employee_id": employee_id}, {"_id": 0})
+    return None if order and order.get("status") == "cancelled" else order
+
+
+@api_router.get("/pie-day/config")
+async def get_pie_day_config_alias():
+    event = await _current_pie_day_or_409()
+    return {key: event.get(key) for key in ("id", "event_date", "status", "bakery_id", "bakery_name", "bakery_phone", "bakery_address", "menu_version")}
+
+
+@api_router.put("/pie-day/config")
+async def update_pie_day_config_alias(request: PieDayCreateEventRequest):
+    event = await _current_pie_day_or_409()
+    if event.get("status") == "final_review":
+        raise HTTPException(status_code=409, detail="Cancel the current Pie Day review before changing the bakery or menu.")
+    if event.get("status") not in {"not_started", "active"}:
+        raise HTTPException(status_code=409, detail="The Pie Day configuration is closed.")
+    selected_bakery = await _get_pie_day_bakery(request.bakery_id) if request.bakery_id else None
+    existing_orders = await _pie_day_orders(event["id"])
+    requested_bakery_id = request.bakery_id or None
+    current_bakery_id = event.get("bakery_id") or None
+    requested_name = (selected_bakery["name"] if selected_bakery else request.bakery_name).strip()
+    current_name = str(event.get("bakery_name") or "").strip()
+    if not requested_name:
+        raise HTTPException(status_code=422, detail="Choose or enter a bakery before saving Pie Day settings.")
+    if existing_orders and any(order.get("status") not in {"cancelled", "finalized"} for order in existing_orders):
+        if requested_bakery_id != current_bakery_id or requested_name != current_name:
+            raise HTTPException(status_code=409, detail="The bakery cannot be changed after orders are entered. Use Restart Pie Day to cancel this event and open a replacement event.")
+    updates = {
+        "event_date": _pie_day_date(request.event_date),
+        "bakery_id": requested_bakery_id,
+        "bakery_name": requested_name,
+        "bakery_phone": (selected_bakery["phone"] if selected_bakery else request.bakery_phone).strip(),
+        "bakery_address": (selected_bakery["address"] if selected_bakery else request.bakery_address).strip(),
+    }
+    if request.menu_items:
+        _validate_pie_day_menu_items(request.menu_items)
+    await db.pie_day_events.update_one({"id": event["id"]}, {"$set": updates})
+    if request.menu_items:
+        now = datetime.now(timezone.utc).isoformat()
+        version = max(1, int(event.get("menu_version", 0)) + 1)
+        old_items = await _pie_day_menu(event["id"])
+        old_by_id = {item["id"]: item for item in old_items}
+        new_ids: set[str] = set()
+        await db.pie_day_menu_items.delete_many({"event_id": event["id"]})
+        for item in request.menu_items:
+            event_item = PieDayMenuItemInput(**{**item.model_dump(), "id": item.id if item.id in old_by_id else None})
+            payload = _pie_day_item_payload(event_item, event["id"], version, now)
+            await db.pie_day_menu_items.insert_one(payload)
+            new_ids.add(payload["id"])
+            if payload["id"] in old_by_id:
+                await _apply_pie_day_menu_impact(event["id"], payload["id"], old_by_id[payload["id"]], payload)
+        for old_id, old_item in old_by_id.items():
+            if old_id not in new_ids:
+                await _apply_pie_day_menu_impact(
+                    event["id"],
+                    old_id,
+                    old_item,
+                    {**old_item, "available": False},
+                    removed=True,
+                )
+        updates.update({"menu_version": version, "status": "active"})
+        await db.pie_day_events.update_one({"id": event["id"]}, {"$set": {"menu_version": version, "status": "active"}})
+        await _pie_day_audit(event["id"], "menu_replaced", {"item_count": len(request.menu_items), "version": version})
+    return await get_pie_day_config_alias()
+
+
+@api_router.post("/pie-day/review")
+async def generate_current_pie_day_review_alias():
+    event = await _current_pie_day_or_409()
+    return await generate_pie_day_review(event["id"])
+
+
+@api_router.post("/pie-day/finalize")
+async def finalize_current_pie_day_alias():
+    event = await _current_pie_day_or_409()
+    return await finalize_pie_day(event["id"])
+
+
+@api_router.post("/pie-day/restart")
+async def restart_current_pie_day_alias():
+    event = await _current_pie_day_or_409()
+    return await restart_pie_day(event["id"])
+
+
+@api_router.get("/pie-day/{event_id}")
+async def get_pie_day(event_id: str):
+    return await _pie_day_payload(await _get_pie_day_event(event_id))
+
+
+@api_router.get("/pie-day/{event_id}/menu")
+async def get_pie_day_menu(event_id: str):
+    await _get_pie_day_event(event_id)
+    return await _pie_day_menu(event_id)
+
+
+@api_router.post("/pie-day/{event_id}/menu")
+async def add_pie_day_menu_item(event_id: str, item: PieDayMenuItemInput):
+    event = await _get_pie_day_event(event_id)
+    if event.get("status") == "final_review":
+        raise HTTPException(status_code=409, detail="Cancel the current Pie Day review before changing the menu.")
+    if event.get("status") not in {"not_started", "active"}:
+        raise HTTPException(status_code=409, detail="The Pie Day menu is closed.")
+    if not str(event.get("bakery_name") or "").strip():
+        raise HTTPException(status_code=422, detail="Choose a bakery before adding Pie Day menu items.")
+    if any(_normalise_name(existing.get("name")) == _normalise_name(item.name) for existing in await _pie_day_menu(event_id)):
+        raise HTTPException(status_code=409, detail=f"A Pie Day item named {item.name} already exists.")
+    now = datetime.now(timezone.utc).isoformat()
+    version = max(1, int(event.get("menu_version", 0)) + 1)
+    # A newly added event item always receives a fresh id.  Reusing a caller
+    # supplied id could collide with an existing menu row or another event.
+    payload = _pie_day_item_payload(item, event_id, version, now, force_new_id=True)
+    await db.pie_day_menu_items.insert_one(payload)
+    await db.pie_day_events.update_one({"id": event_id}, {"$set": {"menu_version": version, "status": "active"}})
+    await _pie_day_audit(event_id, "menu_item_added", {"item_id": payload["id"], "version": version})
+    return payload
+
+
+async def _apply_pie_day_menu_impact(
+    event_id: str,
+    item_id: str,
+    old: Dict[str, Any],
+    new: Dict[str, Any],
+    removed: bool = False,
+) -> None:
+    if not removed and _money(old.get("price", 0)) == _money(new.get("price", 0)) and old.get("available", True) == new.get("available", True) and old.get("name") == new.get("name") and old.get("description", "") == new.get("description", ""):
+        return
+    orders = await _pie_day_orders(event_id)
+    for order in orders:
+        matching = [line for line in order.get("items", []) if line.get("menu_item_id") == item_id]
+        if not matching or order.get("status") in {"cancelled", "finalized"}:
+            continue
+        status = order.get("status", "submitted")
+        # Never downgrade an already unresolved order.  Removed/unavailable
+        # items require a replacement or cancellation; price-only changes need
+        # an employee reconfirmation.
+        if status == "needs_update" or removed or not new.get("available", True):
+            status = "needs_update"
+        elif (
+            _money(old.get("price", 0)) != _money(new.get("price", 0))
+            or old.get("name") != new.get("name")
+        ):
+            status = "needs_reconfirmation"
+        await db.pie_day_orders.update_one({"id": order["id"]}, {"$set": {"status": status, "updated_at": datetime.now(timezone.utc).isoformat()}})
+
+
+@api_router.put("/pie-day/{event_id}/menu/{item_id}")
+async def update_pie_day_menu_item(event_id: str, item_id: str, update: PieDayMenuUpdateRequest):
+    event = await _get_pie_day_event(event_id)
+    if event.get("status") == "final_review":
+        raise HTTPException(status_code=409, detail="Cancel the current Pie Day review before changing the menu.")
+    if event.get("status") not in {"not_started", "active"}:
+        raise HTTPException(status_code=409, detail="The Pie Day menu is closed.")
+    if not str(event.get("bakery_name") or "").strip():
+        raise HTTPException(status_code=422, detail="Choose a bakery before changing Pie Day menu items.")
+    item = await db.pie_day_menu_items.find_one({"id": item_id, "event_id": event_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Pie Day menu item not found.")
+    version = max(1, int(event.get("menu_version", 0)) + 1)
+    updates = {key: value for key, value in update.model_dump(exclude_none=True).items() if key != "reason"}
+    if "name" in updates:
+        updates["name"] = updates["name"].strip()
+        if any(existing.get("id") != item_id and _normalise_name(existing.get("name")) == _normalise_name(updates["name"]) for existing in await _pie_day_menu(event_id)):
+            raise HTTPException(status_code=409, detail=f"A Pie Day item named {updates['name']} already exists.")
+    if "description" in updates:
+        updates["description"] = updates["description"].strip()
+    if "price" in updates:
+        updates["price"] = float(_money(updates["price"]))
+    updates.update({"version": version, "updated_at": datetime.now(timezone.utc).isoformat()})
+    new_item = {**item, **updates}
+    await db.pie_day_menu_items.update_one({"id": item_id}, {"$set": updates})
+    await db.pie_day_events.update_one({"id": event_id}, {"$set": {"menu_version": version, "status": "active"}})
+    await _apply_pie_day_menu_impact(event_id, item_id, item, new_item)
+    await _pie_day_audit(event_id, "menu_item_updated", {"item_id": item_id, "old": item, "new": new_item, "reason": update.reason})
+    return new_item
+
+
+@api_router.delete("/pie-day/{event_id}/menu/{item_id}/permanent")
+async def permanently_delete_pie_day_menu_item(event_id: str, item_id: str):
+    """Permanently remove an unused archived item from the active Pie Day event."""
+    event = await _get_pie_day_event(event_id)
+    if event.get("status") == "final_review":
+        raise HTTPException(status_code=409, detail="Cancel the current Pie Day review before removing menu items.")
+    if event.get("status") not in {"not_started", "active"}:
+        raise HTTPException(status_code=409, detail="The Pie Day menu is closed.")
+    item = await db.pie_day_menu_items.find_one({"id": item_id, "event_id": event_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Pie Day menu item not found.")
+    if item.get("available", True):
+        raise HTTPException(status_code=409, detail="Archive the Pie Day item before permanently removing it.")
+    orders = await db.pie_day_orders.find({"event_id": event_id}, {"_id": 0, "id": 1, "items": 1}).to_list(1000)
+    if any(
+        any(line.get("menu_item_id") == item_id for line in order.get("items", []))
+        for order in orders
+    ):
+        raise HTTPException(status_code=409, detail="This item appears in a Pie Day order and must stay archived to protect order history.")
+    version = max(1, int(event.get("menu_version", 0)) + 1)
+    await db.pie_day_menu_items.delete_many({"id": item_id, "event_id": event_id})
+    await db.pie_day_events.update_one({"id": event_id}, {"$set": {"menu_version": version, "status": "active"}})
+    await _pie_day_audit(event_id, "menu_item_permanently_removed", {"item_id": item_id, "item": item, "version": version})
+    return {"message": "Pie Day item permanently removed.", "event_id": event_id, "item_id": item_id, "menu_version": version}
+
+
+async def _parse_pie_day_menu_workbook(contents: bytes, filename: str) -> List[PieDayMenuItemInput]:
+    if not filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=422, detail="Upload a Pie Day menu workbook as .xlsx or .xlsm.")
+    try:
+        workbook = load_workbook(io.BytesIO(contents), read_only=True, data_only=True)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="The Pie Day menu workbook is not readable.") from exc
+    sheet = workbook.active
+    headers: Dict[str, int] = {}
+    header_row = None
+    for row_number, row in enumerate(sheet.iter_rows(min_row=1, max_row=min(sheet.max_row, 30), values_only=True), 1):
+        row_headers = {_normalise_name(value): index for index, value in enumerate(row) if value not in (None, "")}
+        if any(key in row_headers for key in ("name", "item", "product")) and any(key in row_headers for key in ("price", "amount")):
+            header_row, headers = row_number, row_headers
+            break
+    if header_row is None:
+        workbook.close()
+        raise HTTPException(status_code=422, detail="The Pie Day menu needs Name and Price columns.")
+    name_col = next(headers[key] for key in ("name", "item", "product") if key in headers)
+    price_col = next(headers[key] for key in ("price", "amount") if key in headers)
+    description_col = next((headers[key] for key in ("description", "details") if key in headers), None)
+    available_col = next((headers[key] for key in ("available", "in stock", "active") if key in headers), None)
+    items = []
+    for row in sheet.iter_rows(min_row=header_row + 1, values_only=True):
+        name = str(row[name_col] or "").strip() if name_col < len(row) else ""
+        if not name:
+            continue
+        raw_price = row[price_col] if price_col < len(row) else None
+        try:
+            price = float(_parse_total_cell(raw_price))
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=422, detail=f"Menu item {name!r} has an invalid price.")
+        description = str(row[description_col] or "").strip() if description_col is not None and description_col < len(row) else ""
+        available = _parse_pie_day_bool(row[available_col]) if available_col is not None and available_col < len(row) else True
+        items.append(PieDayMenuItemInput(name=name, description=description, price=price, available=available))
+    workbook.close()
+    if not items:
+        raise HTTPException(status_code=422, detail="The Pie Day menu workbook did not contain any items.")
+    return items
+
+
+@api_router.post("/pie-day/menu/preview")
+async def preview_pie_day_menu(file: UploadFile = File(...)):
+    filename = file.filename or "Pie Day menu.xlsx"
+    items = await _parse_pie_day_menu_workbook(await file.read(), filename)
+    return {"filename": filename, "items": [item.model_dump() for item in items]}
+
+
+@api_router.post("/pie-day/{event_id}/menu/import")
+async def import_pie_day_menu(event_id: str, file: UploadFile = File(...)):
+    event = await _get_pie_day_event(event_id)
+    if event.get("status") == "final_review":
+        raise HTTPException(status_code=409, detail="Cancel the current Pie Day review before changing the menu.")
+    if event.get("status") not in {"not_started", "active"}:
+        raise HTTPException(status_code=409, detail="The Pie Day menu is closed.")
+    if not str(event.get("bakery_name") or "").strip():
+        raise HTTPException(status_code=422, detail="Choose a bakery before importing the Pie Day menu.")
+    items = await _parse_pie_day_menu_workbook(await file.read(), file.filename or "Pie Day menu.xlsx")
+    seen_names: set[str] = set()
+    for item in items:
+        key = _normalise_name(item.name)
+        if key in seen_names:
+            raise HTTPException(status_code=422, detail=f"The workbook contains duplicate menu item: {item.name}.")
+        seen_names.add(key)
+    version = max(1, int(event.get("menu_version", 0)) + 1)
+    now = datetime.now(timezone.utc).isoformat()
+    old_items = await _pie_day_menu(event_id)
+    old_by_name = {_normalise_name(item.get("name")): item for item in old_items}
+    new_ids: set[str] = set()
+    await db.pie_day_menu_items.delete_many({"event_id": event_id})
+    for item in items:
+        previous = old_by_name.get(_normalise_name(item.name))
+        event_item = PieDayMenuItemInput(**{**item.model_dump(), "id": previous.get("id") if previous else None})
+        payload = _pie_day_item_payload(event_item, event_id, version, now, force_new_id=previous is None)
+        await db.pie_day_menu_items.insert_one(payload)
+        new_ids.add(payload["id"])
+        if previous:
+            await _apply_pie_day_menu_impact(event_id, payload["id"], previous, payload)
+    for old_id, old_item in {item["id"]: item for item in old_items}.items():
+        if old_id not in new_ids:
+            await _apply_pie_day_menu_impact(event_id, old_id, old_item, {**old_item, "available": False}, removed=True)
+    await db.pie_day_events.update_one({"id": event_id}, {"$set": {"menu_version": version, "status": "active"}})
+    await _pie_day_audit(event_id, "menu_imported", {"item_count": len(items), "version": version})
+    return {"event_id": event_id, "menu_version": version, "items": await _pie_day_menu(event_id)}
+
+
+async def _adjust_pie_day_reservation(employee_id: str, balance_delta: Decimal, reservation_delta: Decimal) -> None:
+    employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+    await db.employees.update_one(
+        {"id": employee_id},
+        {"$inc": {"balance": float(balance_delta), "pie_day_reserved": float(reservation_delta)}},
+    )
+    # Keep the established balance warning/blacklist rules in sync with the
+    # immediately visible Pie Day charge or refund.
+    await check_and_update_blacklist(employee_id)
+
+
+def _pie_day_order_lines(items: List[Dict[str, Any]], menu_by_id: Dict[str, Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], Decimal]:
+    lines: List[Dict[str, Any]] = []
+    total = Decimal("0.00")
+    quantities: Dict[str, int] = {}
+    for item in items:
+        quantities[item["menu_item_id"]] = quantities.get(item["menu_item_id"], 0) + int(item["quantity"])
+    for item_id, quantity in quantities.items():
+        menu_item = menu_by_id.get(item_id)
+        if not menu_item or not menu_item.get("available", True):
+            raise HTTPException(status_code=409, detail=f"Pie Day item {item_id} is unavailable.")
+        price = _money(menu_item["price"])
+        line_total = price * quantity
+        total += line_total
+        lines.append({"menu_item_id": item_id, "menu_item_name": menu_item["name"], "description": menu_item.get("description", ""), "quantity": quantity, "price_at_time": float(price), "line_total": float(line_total)})
+    return lines, total
+
+
+@api_router.get("/pie-day/{event_id}/orders")
+async def get_pie_day_orders(event_id: str):
+    await _get_pie_day_event(event_id)
+    return await _pie_day_orders(event_id)
+
+
+@api_router.get("/pie-day/{event_id}/orders/{employee_id}")
+async def get_pie_day_employee_order(event_id: str, employee_id: str):
+    await _get_pie_day_event(event_id)
+    order = await db.pie_day_orders.find_one({"event_id": event_id, "employee_id": employee_id}, {"_id": 0})
+    return None if order and order.get("status") == "cancelled" else order
+
+
+@api_router.post("/pie-day/{event_id}/orders")
+async def submit_pie_day_order(event_id: str, request: PieDayOrderRequest):
+    event = await _get_pie_day_event(event_id)
+    if event.get("status") != "active":
+        raise HTTPException(status_code=409, detail="Pie Day ordering is not open.")
+    # Match the normal ordering access checks at the point of submission so a
+    # cached card cannot place a Pie Day order after its access has changed.
+    await _archive_expired_temporary_employees()
+    await check_and_update_blacklist(request.employee_id)
+    now = datetime.now(timezone.utc).isoformat()
+    with Session(engine) as session:
+        _begin_immediate(session)
+        event_record = session.get(PieDayEventDB, event_id)
+        if event_record is None:
+            raise HTTPException(status_code=404, detail="Pie Day event not found.")
+        if event_record.status != "active":
+            raise HTTPException(status_code=409, detail="Pie Day ordering is not open.")
+        event = event_record.model_dump()
+        employee_record = session.get(EmployeeDB, request.employee_id)
+        if employee_record is None:
+            raise HTTPException(status_code=404, detail="Employee not found.")
+        if not employee_record.active:
+            raise HTTPException(status_code=403, detail="This employee card is archived.")
+        if employee_record.blacklisted:
+            raise HTTPException(status_code=403, detail="This employee card is blacklisted.")
+
+        menu_records = session.exec(
+            select(PieDayMenuItemDB).where(PieDayMenuItemDB.event_id == event_id)
+        ).all()
+        menu_by_id = {item.id: item.model_dump() for item in menu_records}
+        lines, total = _pie_day_order_lines([item.model_dump() for item in request.items], menu_by_id)
+        existing_record = session.exec(
+            select(PieDayOrderDB).where(
+                PieDayOrderDB.event_id == event_id,
+                PieDayOrderDB.employee_id == request.employee_id,
+            )
+        ).first()
+        if existing_record and existing_record.status == "finalized":
+            raise HTTPException(status_code=409, detail="This Pie Day order is already finalized.")
+        old_total = (
+            _money(existing_record.total_amount)
+            if existing_record and existing_record.status != "cancelled"
+            else Decimal("0.00")
+        )
+        order_id = existing_record.id if existing_record else str(uuid.uuid4())
+        order = {
+            "id": order_id,
+            "event_id": event_id,
+            "employee_id": request.employee_id,
+            "employee_name": employee_record.display_name,
+            "items": lines,
+            "total_amount": float(total),
+            "menu_version": int(event.get("menu_version", 0)),
+            "status": "submitted",
+            "submitted_at": (
+                existing_record.submitted_at
+                if existing_record and existing_record.status != "cancelled"
+                else now
+            ),
+            "updated_at": now,
+            "finalized_at": None,
+        }
+        if existing_record:
+            for key, value in order.items():
+                setattr(existing_record, key, value)
+            session.add(existing_record)
+        else:
+            session.add(PieDayOrderDB(**order))
+        delta = total - old_total
+        if delta:
+            employee_record.balance = float(_money(employee_record.balance) + delta)
+            employee_record.pie_day_reserved = float(_money(employee_record.pie_day_reserved) + delta)
+            session.add(employee_record)
+        session.commit()
+    await check_and_update_blacklist(request.employee_id)
+    await _pie_day_audit(event_id, "order_submitted", {"order_id": order["id"], "employee_id": request.employee_id, "total": float(total)}, actor=request.employee_id)
+    return order
+
+
+@api_router.put("/pie-day/{event_id}/orders/{order_id}")
+async def edit_pie_day_order(event_id: str, order_id: str, request: PieDayOrderRequest):
+    order = await db.pie_day_orders.find_one({"id": order_id, "event_id": event_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Pie Day order not found.")
+    if request.employee_id != order["employee_id"]:
+        raise HTTPException(status_code=409, detail="An order cannot be moved to another employee.")
+    return await submit_pie_day_order(event_id, request)
+
+
+@api_router.delete("/pie-day/{event_id}/orders/{order_id}")
+async def cancel_pie_day_order(event_id: str, order_id: str):
+    now = datetime.now(timezone.utc).isoformat()
+    with Session(engine) as session:
+        _begin_immediate(session)
+        event_record = session.get(PieDayEventDB, event_id)
+        if event_record is None:
+            raise HTTPException(status_code=404, detail="Pie Day event not found.")
+        if event_record.status != "active":
+            raise HTTPException(status_code=409, detail="Pie Day ordering is closed.")
+        order_record = session.get(PieDayOrderDB, order_id)
+        if order_record is None or order_record.event_id != event_id:
+            raise HTTPException(status_code=404, detail="Pie Day order not found.")
+        if order_record.status == "cancelled":
+            return order_record.model_dump()
+        employee = session.get(EmployeeDB, order_record.employee_id)
+        if employee is None:
+            raise HTTPException(status_code=404, detail="Employee not found.")
+        amount = _money(order_record.total_amount)
+        employee.balance = float(_money(employee.balance) - amount)
+        employee.pie_day_reserved = max(0.0, float(_money(employee.pie_day_reserved) - amount))
+        order_record.status = "cancelled"
+        order_record.updated_at = now
+        session.add(employee)
+        session.add(order_record)
+        session.add(PieDayAuditDB(id=str(uuid.uuid4()), event_id=event_id, action="order_cancelled", actor=order_record.employee_id, details={"order_id": order_id, "amount": float(amount)}, created_at=now))
+        session.commit()
+        result = order_record.model_dump()
+        cancelled_employee_id = order_record.employee_id
+    await check_and_update_blacklist(cancelled_employee_id)
+    return result
+
+
+def _create_pie_day_workbook(event: Dict[str, Any], orders: List[Dict[str, Any]], item_totals: List[Dict[str, Any]], employee_totals: List[Dict[str, Any]], draft: bool = False) -> bytes:
+    workbook = Workbook()
+    order_sheet = workbook.active
+    order_sheet.title = "Pie Day Orders"
+    order_sheet.sheet_view.showGridLines = False
+    title = ("DRAFT – Pie Day Review" if draft else "Final Pie Day Order")
+    order_sheet.append([title])
+    order_sheet.append(["Bakery", event.get("bakery_name", "")])
+    order_sheet.append(["Event date", event.get("event_date", "")])
+    order_sheet.append([])
+    order_sheet.append(["Employee", "Item", "Quantity", "Unit Price", "Line Total", "Status"])
+    for cell in order_sheet[5]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="0F766E")
+    for order in orders:
+        for line in order.get("items", []):
+            order_sheet.append([order.get("employee_name", ""), line.get("menu_item_name", ""), line.get("quantity", 0), line.get("price_at_time", 0), line.get("line_total", 0), order.get("status", "submitted")])
+    totals_sheet = workbook.create_sheet("Pie Day Totals")
+    totals_sheet.append(["Item", "Quantity", "Total"])
+    for cell in totals_sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="334155")
+    for row in item_totals:
+        totals_sheet.append([row["item_name"], row["quantity"], row["total"]])
+    totals_sheet.append([])
+    totals_sheet.append(["Employee", "Total"])
+    for row in employee_totals:
+        totals_sheet.append([row["employee_name"], row["total"]])
+    for sheet in workbook.worksheets:
+        for column in range(1, sheet.max_column + 1):
+            sheet.column_dimensions[get_column_letter(column)].width = 22
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.column in (4, 5) or (sheet.title == "Pie Day Totals" and cell.column == 3):
+                    cell.number_format = '$#,##0.00'
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def _pie_day_review_data(event: Dict[str, Any], orders: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Decimal]:
+    item_rows: Dict[str, Dict[str, Any]] = {}
+    employee_rows: Dict[str, Dict[str, Any]] = {}
+    gross = Decimal("0.00")
+    for order in orders:
+        if order.get("status") == "cancelled":
+            continue
+        employee_rows.setdefault(order["employee_id"], {"employee_id": order["employee_id"], "employee_name": order["employee_name"], "total": 0.0})
+        employee_rows[order["employee_id"]]["total"] = float(_money(employee_rows[order["employee_id"]]["total"]) + _money(order.get("total_amount", 0)))
+        gross += _money(order.get("total_amount", 0))
+        for line in order.get("items", []):
+            row = item_rows.setdefault(line["menu_item_id"], {"menu_item_id": line["menu_item_id"], "item_name": line["menu_item_name"], "quantity": 0, "total": 0.0})
+            row["quantity"] += int(line.get("quantity", 0))
+            row["total"] = float(_money(row["total"]) + _money(line.get("line_total", 0)))
+    return sorted(item_rows.values(), key=lambda row: row["item_name"].casefold()), sorted(employee_rows.values(), key=lambda row: row["employee_name"].casefold()), gross
+
+
+@api_router.post("/pie-day/{event_id}/review/generate")
+async def generate_pie_day_review(event_id: str):
+    now = datetime.now(timezone.utc).isoformat()
+    with Session(engine) as session:
+        _begin_immediate(session)
+        event_record = session.get(PieDayEventDB, event_id)
+        if event_record is None:
+            raise HTTPException(status_code=404, detail="Pie Day event not found.")
+        if event_record.status not in {"active", "final_review"}:
+            raise HTTPException(status_code=409, detail="Pie Day review is unavailable in this state.")
+        event = event_record.model_dump()
+        orders = [order.model_dump() for order in session.exec(select(PieDayOrderDB).where(PieDayOrderDB.event_id == event_id)).all()]
+        active_orders = [order for order in orders if order.get("status") != "cancelled"]
+        item_totals, employee_totals, gross = _pie_day_review_data(event, active_orders)
+        event_record.review_generated_at = now
+        event_record.status = "final_review"
+        session.add(event_record)
+        session.add(PieDayAuditDB(id=str(uuid.uuid4()), event_id=event_id, action="review_generated", actor="committee", details={"gross_total": float(gross), "order_count": len(active_orders)}, created_at=now))
+        session.commit()
+    workbook = _create_pie_day_workbook(event, active_orders, item_totals, employee_totals, draft=True)
+    return {
+        "event_id": event_id,
+        "status": "final_review",
+        "draft": True,
+        "filename": f"DRAFT - Pie Day Review - {event.get('event_date')}.xlsx",
+        "review": {"bakery": event.get("bakery_name", ""), "orders": active_orders, "item_totals": item_totals, "employee_totals": employee_totals, "gross_total": float(gross)},
+        "workbook_base64": base64.b64encode(workbook).decode("ascii"),
+    }
+
+
+@api_router.post("/pie-day/{event_id}/review/cancel")
+async def cancel_pie_day_review(event_id: str):
+    with Session(engine) as session:
+        _begin_immediate(session)
+        event_record = session.get(PieDayEventDB, event_id)
+        if event_record is None:
+            raise HTTPException(status_code=404, detail="Pie Day event not found.")
+        if event_record.status != "final_review":
+            raise HTTPException(status_code=409, detail="Only an open Pie Day review can be cancelled.")
+        event_record.status = "active"
+        session.add(event_record)
+        session.add(PieDayAuditDB(id=str(uuid.uuid4()), event_id=event_id, action="review_cancelled", actor="committee", details={}, created_at=datetime.now(timezone.utc).isoformat()))
+        session.commit()
+    return await _pie_day_payload(await _get_pie_day_event(event_id))
+
+
+@api_router.post("/pie-day/{event_id}/finalize")
+async def finalize_pie_day(event_id: str):
+    now = datetime.now(timezone.utc).isoformat()
+    with Session(engine) as session:
+        _begin_immediate(session)
+        event_record = session.get(PieDayEventDB, event_id)
+        if event_record is None:
+            raise HTTPException(status_code=404, detail="Pie Day event not found.")
+        if event_record.status != "final_review":
+            raise HTTPException(status_code=409, detail="Generate the Pie Day sheet before finalizing the event.")
+        menu_records = session.exec(select(PieDayMenuItemDB).where(PieDayMenuItemDB.event_id == event_id)).all()
+        orders = [order.model_dump() for order in session.exec(select(PieDayOrderDB).where(PieDayOrderDB.event_id == event_id)).all()]
+        unresolved = [order for order in orders if order.get("status") not in {"submitted", "cancelled"}]
+        if unresolved:
+            names = ", ".join(sorted({order.get("employee_name", "") for order in unresolved}))
+            raise HTTPException(status_code=409, detail=f"Update or reconfirm these Pie Day orders before finalizing: {names}.")
+        employee_records = {employee.id: employee for employee in session.exec(select(EmployeeDB)).all()}
+        for order in orders:
+            if order.get("status") == "cancelled":
+                continue
+            if order.get("employee_id") not in employee_records:
+                raise HTTPException(status_code=409, detail=f"Employee {order.get('employee_name', '')} no longer exists.")
+        item_totals, employee_totals, gross = _pie_day_review_data(event_record.model_dump(), orders)
+        order_snapshot = []
+        for order in orders:
+            if order.get("status") == "cancelled":
+                continue
+            snapshot = dict(order)
+            snapshot["status"] = "finalized"
+            snapshot["finalized_at"] = now
+            order_snapshot.append(snapshot)
+        workbook = _create_pie_day_workbook(event_record.model_dump(), order_snapshot, item_totals, employee_totals)
+        for order in orders:
+            if order.get("status") == "cancelled":
+                continue
+            order_record = session.get(PieDayOrderDB, order["id"])
+            order_record.status = "finalized"
+            order_record.finalized_at = now
+            order_record.updated_at = now
+            session.add(order_record)
+            employee = employee_records[order["employee_id"]]
+            employee.pie_day_reserved = max(0.0, float(_money(employee.pie_day_reserved) - _money(order.get("total_amount", 0))))
+            session.add(employee)
+            if _money(order.get("total_amount", 0)) > 0:
+                session.add(PieDayLedgerEntryDB(
+                    id=str(uuid.uuid4()), event_id=event_id, order_id=order["id"], employee_id=order["employee_id"], employee_name=order["employee_name"], entry_type="charge", amount=float(_money(order["total_amount"])), lines=order.get("items", []), created_at=now,
+                ))
+        event_record.status = "finalized"
+        event_record.finalized_at = now
+        event_record.menu_snapshot = [item.model_dump() for item in menu_records]
+        event_record.order_snapshot = order_snapshot
+        event_record.item_totals_snapshot = item_totals
+        event_record.employee_totals_snapshot = employee_totals
+        event_record.final_workbook = workbook
+        event_record.final_workbook_filename = f"Pie Day Order - {event_record.event_date}.xlsx"
+        session.add(event_record)
+        session.add(PieDayAuditDB(id=str(uuid.uuid4()), event_id=event_id, action="finalized", actor="committee", details={"gross_total": float(gross), "order_count": len(order_snapshot)}, created_at=now))
+        session.commit()
+    return await _pie_day_payload(await _get_pie_day_event(event_id))
+
+
+@api_router.get("/pie-day/{event_id}/final")
+async def download_pie_day_final(event_id: str):
+    event = await _get_pie_day_event(event_id)
+    if event.get("status") != "finalized" or not event.get("final_workbook"):
+        raise HTTPException(status_code=404, detail="This Pie Day event has no final workbook yet.")
+    return StreamingResponse(io.BytesIO(event["final_workbook"]), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{event["final_workbook_filename"]}"'})
+
+
+@api_router.post("/pie-day/{event_id}/refunds")
+async def create_pie_day_refund(event_id: str, request: PieDayRefundRequest):
+    amount = _money(request.amount)
+    if amount <= Decimal("0.00"):
+        raise HTTPException(status_code=422, detail="Refund must be at least $0.01.")
+    reason = request.reason.strip()
+    now = datetime.now(timezone.utc).isoformat()
+    with Session(engine) as session:
+        _begin_immediate(session)
+        event_record = session.get(PieDayEventDB, event_id)
+        if event_record is None:
+            raise HTTPException(status_code=404, detail="Pie Day event not found.")
+        if event_record.status != "finalized":
+            raise HTTPException(status_code=409, detail="Refunds can only be recorded after Pie Day is finalized.")
+        entries = session.exec(select(PieDayLedgerEntryDB).where(PieDayLedgerEntryDB.event_id == event_id, PieDayLedgerEntryDB.entry_type == "charge")).all()
+        candidates = [entry for entry in entries if entry.employee_id == request.employee_id and (not request.original_ledger_entry_id or entry.id == request.original_ledger_entry_id) and (not request.order_id or entry.order_id == request.order_id)]
+        if not candidates:
+            raise HTTPException(status_code=404, detail="No matching Pie Day charge was found.")
+        if len(candidates) > 1 and not request.original_ledger_entry_id and not request.order_id:
+            raise HTTPException(status_code=409, detail="More than one Pie Day charge matches this employee. Select the original order or ledger entry.")
+        original = candidates[0]
+        previous_refunds = session.exec(select(PieDayLedgerEntryDB).where(PieDayLedgerEntryDB.original_entry_id == original.id, PieDayLedgerEntryDB.entry_type == "refund")).all()
+        refunded = sum((_money(entry.amount) for entry in previous_refunds), Decimal("0.00"))
+        remaining = _money(original.amount) + refunded
+        if amount > remaining:
+            raise HTTPException(status_code=422, detail=f"Refund exceeds the remaining refundable amount of ${remaining:.2f}.")
+        employee = session.get(EmployeeDB, original.employee_id)
+        if employee is None:
+            raise HTTPException(status_code=404, detail="Employee not found.")
+        ledger_id = str(uuid.uuid4())
+        refund_id = str(uuid.uuid4())
+        refund_record = PieDayRefundDB(id=refund_id, event_id=event_id, original_ledger_entry_id=original.id, ledger_entry_id=ledger_id, employee_id=original.employee_id, employee_name=original.employee_name, amount=float(amount), reason=reason, created_at=now)
+        entry_record = PieDayLedgerEntryDB(id=ledger_id, event_id=event_id, order_id=original.order_id, employee_id=original.employee_id, employee_name=original.employee_name, entry_type="refund", amount=float(-amount), lines=[], original_entry_id=original.id, reason=reason, created_at=now, exported=False, exported_cycle_id=None)
+        employee.balance = float(_money(employee.balance) - amount)
+        session.add(employee)
+        session.add(entry_record)
+        session.add(refund_record)
+        session.add(PieDayAuditDB(id=str(uuid.uuid4()), event_id=event_id, action="refund_created", actor="committee", details={"ledger_entry_id": ledger_id, "amount": float(amount), "reason": reason}, created_at=now))
+        session.commit()
+        refund = refund_record.model_dump()
+        entry = entry_record.model_dump()
+    # The refund ledger and employee balance are committed above. Blacklist
+    # reconciliation is ancillary; a transient failure here must not turn a
+    # successful refund into an HTTP failure or make staff submit it twice.
+    try:
+        await check_and_update_blacklist(entry["employee_id"])
+    except Exception:  # pragma: no cover - exercised by integration failures
+        logging.getLogger(__name__).exception("Pie Day refund blacklist reconciliation failed")
+    return {"refund": refund, "ledger_entry": entry, "remaining_refundable": float(remaining - amount)}
+
+
+async def _restart_pie_day(event_id: str, request: Optional[PieDayCreateEventRequest] = None):
+    event = await _get_pie_day_event(event_id)
+    if event.get("status") == "cancelled":
+        raise HTTPException(status_code=409, detail="This Pie Day event is already cancelled.")
+    if event.get("status") == "finalized":
+        raise HTTPException(status_code=409, detail="A finalized Pie Day event is historical and cannot be restarted.")
+    if event.get("status") in {"not_started", "active", "final_review"}:
+        orders = await _pie_day_orders(event_id)
+        for order in orders:
+            if order.get("status") not in {"cancelled", "finalized"} and _money(order.get("total_amount", 0)):
+                await _adjust_pie_day_reservation(order["employee_id"], -_money(order["total_amount"]), -_money(order["total_amount"]))
+        await db.pie_day_events.update_one({"id": event_id}, {"$set": {"status": "cancelled"}})
+        for order in orders:
+            if order.get("status") not in {"cancelled", "finalized"}:
+                await db.pie_day_orders.update_one(
+                    {"id": order["id"]},
+                    {"$set": {"status": "cancelled", "updated_at": datetime.now(timezone.utc).isoformat()}},
+                )
+    source_items = await _pie_day_menu(event_id)
+    has_restart_values = bool(request and (
+        request.event_date or request.bakery_id or request.bakery_name.strip() or
+        request.bakery_phone.strip() or request.bakery_address.strip() or request.menu_items
+    ))
+    create_request = request if has_restart_values else PieDayCreateEventRequest(
+        event_date=event.get("event_date"), bakery_id=event.get("bakery_id"),
+        bakery_name=event.get("bakery_name", ""), bakery_phone=event.get("bakery_phone", ""),
+        bakery_address=event.get("bakery_address", ""),
+        menu_items=[PieDayMenuItemInput(id=item["id"], name=item["name"], description=item.get("description", ""), price=item["price"], available=item.get("available", True)) for item in source_items],
+    )
+    replacement = await _create_pie_day_event(create_request, "not_started")
+    await db.pie_day_events.update_one({"id": replacement["id"]}, {"$set": {"restarted_from_event_id": event_id}})
+    await _pie_day_audit(event_id, "restarted", {"replacement_event_id": replacement["id"]})
+    return await _pie_day_payload(await _get_pie_day_event(replacement["id"]))
+
+
+@api_router.post("/pie-day/{event_id}/restart")
+async def restart_pie_day(event_id: str, request: Optional[PieDayCreateEventRequest] = None):
+    # Restart releases reservations and creates the replacement event.  Keep it
+    # serialized with event start so two committee clicks cannot both replace
+    # the same event or leave two open events behind.
+    async with PIE_DAY_START_LOCK:
+        return await _restart_pie_day(event_id, request)
+
 # =====================
 # BILLING CYCLES
 # =====================
@@ -3760,6 +5169,11 @@ def _serialize_cycle(cycle: Dict[str, Any]) -> Dict[str, Any]:
         "beer_shout_settlement_count": len(cycle.get("beer_shout_settlement_ids", [])),
         "beer_shout_settlement_amount": float(sum(
             (_to_money(row.get("settlement_amount", 0)) for row in cycle.get("beer_shout_settlement_snapshot", [])),
+            Decimal("0.00"),
+        )),
+        "pie_day_ledger_entry_count": len(cycle.get("pie_day_ledger_entry_ids", [])),
+        "pie_day_billing_amount": float(sum(
+            (_money(row.get("amount", 0)) for row in cycle.get("pie_day_billing_snapshot", [])),
             Decimal("0.00"),
         )),
         "employee_count": len(cycle.get("employee_snapshot", [])),
@@ -3822,6 +5236,7 @@ def _build_tick_transfer_data(
     orders: List[Dict[str, Any]],
     employees: List[Dict[str, Any]],
     shout_order_ids: set[str],
+    pie_day_entries: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
     """Build a full, alphabetised Joe Cabinet tick block and immutable order audit."""
     employee_billing: Dict[str, Dict[str, Any]] = {}
@@ -3839,6 +5254,7 @@ def _build_tick_transfer_data(
                 "employee_name": employee["display_name"],
                 "order_total": Decimal("0.00"),
                 "ticks": {price: 0 for price in TICK_PRICES},
+                "pie_day_total": Decimal("0.00"),
             }
         return employee_billing[employee_id]
 
@@ -3893,6 +5309,18 @@ def _build_tick_transfer_data(
                 "line_total": float(price * quantity),
             })
 
+    # Pie Day is a currency ledger, not a tick conversion. Keep it in a
+    # dedicated workbook column and include employees who have only a charge
+    # or refund in the frozen cycle.
+    for entry in pie_day_entries or []:
+        employee_id = entry["employee_id"]
+        employee = employees_by_id.get(employee_id)
+        if not employee:
+            missing_employees.append(entry.get("employee_name", employee_id))
+            continue
+        billing_row = add_employee_row(employee)
+        billing_row["pie_day_total"] += _money(entry.get("amount", 0))
+
     if missing_employees:
         names = ", ".join(sorted(set(missing_employees)))
         raise HTTPException(
@@ -3934,6 +5362,7 @@ def _create_tick_transfer_workbook(
     start_date: str,
     end_date: str,
     beer_shout_settlement_snapshot: List[Dict[str, Any]],
+    pie_day_billing_snapshot: Optional[List[Dict[str, Any]]] = None,
 ) -> bytes:
     """Create a paste-ready tick sheet without modifying the Master workbook."""
     workbook = Workbook()
@@ -3974,7 +5403,7 @@ def _create_tick_transfer_workbook(
     ticks_sheet.freeze_panes = "A2"
     ticks_sheet.sheet_view.showGridLines = False
 
-    headers = ["Service Number", "Employee Name"] + TICK_HEADERS
+    headers = ["Service Number", "Employee Name"] + TICK_HEADERS + ["Pie Day Bills"]
     ticks_sheet.append(headers)
     for cell in ticks_sheet[1]:
         cell.font = Font(bold=True, color="FFFFFF")
@@ -3987,6 +5416,7 @@ def _create_tick_transfer_workbook(
             billing_row["service_number"],
             billing_row["employee_name"],
             *[billing_row["ticks"][price] for price in TICK_PRICES],
+            float(billing_row.get("pie_day_total", Decimal("0.00"))),
         ])
 
     ticks_sheet.column_dimensions["A"].width = 18
@@ -4005,13 +5435,19 @@ def _create_tick_transfer_workbook(
     audit_sheet.append(["Cycle", cycle_name])
     audit_sheet.append(["Orders included", len(order_snapshot)])
     audit_sheet.append(["Period", f"{start_date} to {end_date}"])
+    pie_day_total = sum((_money(row.get("amount", 0)) for row in (pie_day_billing_snapshot or [])), Decimal("0.00"))
+    joe_cabinet_total = sum((_money(row.get("line_total", 0)) for row in order_snapshot), Decimal("0.00"))
+    audit_sheet.append(["Joe Cabinet total", float(joe_cabinet_total)])
+    audit_sheet.append(["Pie Day total", float(pie_day_total)])
+    audit_sheet.append(["Combined total", float(joe_cabinet_total + pie_day_total)])
     audit_sheet.append([])
     audit_headers = [
         "Order Date", "Service Number", "Employee Name", "Item", "Unit Price",
         "Quantity", "Tick Price", "Tick Quantity", "Line Total",
     ]
     audit_sheet.append(audit_headers)
-    for cell in audit_sheet[6]:
+    audit_header_row = 9
+    for cell in audit_sheet[audit_header_row]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="334155")
         cell.alignment = Alignment(horizontal="center")
@@ -4020,14 +5456,33 @@ def _create_tick_transfer_workbook(
             row["order_date"], row["service_number"], row["employee_name"], row["item_name"],
             row["unit_price"], row["quantity"], row["tick_price"], row["tick_quantity"], row["line_total"],
         ])
-    audit_sheet.freeze_panes = "A7"
-    audit_sheet.auto_filter.ref = f"A6:I{len(order_snapshot) + 6}"
+    audit_sheet.freeze_panes = f"A{audit_header_row + 1}"
+    audit_sheet.auto_filter.ref = f"A{audit_header_row}:I{len(order_snapshot) + audit_header_row}"
     for column, width in {"A": 27, "B": 18, "C": 28, "D": 28, "E": 13, "F": 10, "G": 13, "H": 14, "I": 13}.items():
         audit_sheet.column_dimensions[column].width = width
-    for row in range(7, len(order_snapshot) + 7):
+    for row in range(audit_header_row + 1, len(order_snapshot) + audit_header_row + 1):
         audit_sheet.cell(row=row, column=5).number_format = '$#,##0.00'
         audit_sheet.cell(row=row, column=7).number_format = '$#,##0.00'
         audit_sheet.cell(row=row, column=9).number_format = '$#,##0.00'
+
+    if pie_day_billing_snapshot:
+        pie_start = len(order_snapshot) + audit_header_row + 3
+        audit_sheet.cell(row=pie_start, column=1, value="Pie Day ledger")
+        audit_sheet.cell(row=pie_start, column=1).font = Font(bold=True, color="FFFFFF")
+        audit_sheet.cell(row=pie_start, column=1).fill = PatternFill("solid", fgColor="B45309")
+        pie_headers = ["Entry ID", "Date", "Employee", "Type", "Amount", "Reason"]
+        for column, value in enumerate(pie_headers, 1):
+            cell = audit_sheet.cell(row=pie_start + 1, column=column, value=value)
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="B45309")
+        for offset, entry in enumerate(pie_day_billing_snapshot, pie_start + 2):
+            audit_sheet.cell(offset, 1, entry.get("id", ""))
+            audit_sheet.cell(offset, 2, entry.get("created_at", ""))
+            audit_sheet.cell(offset, 3, entry.get("employee_name", ""))
+            audit_sheet.cell(offset, 4, entry.get("entry_type", ""))
+            audit_sheet.cell(offset, 5, entry.get("amount", 0))
+            audit_sheet.cell(offset, 6, entry.get("reason", ""))
+            audit_sheet.cell(offset, 5).number_format = '$#,##0.00'
 
     output = io.BytesIO()
     workbook.save(output)
@@ -4062,6 +5517,34 @@ async def _unexported_beer_shout_settlements() -> List[Dict[str, Any]]:
         and shout.get("settlement_finalized_at")
         and _to_money(shout.get("settlement_amount") or 0) > 0
     ]
+
+
+async def _unexported_pie_day_ledger_entries() -> List[Dict[str, Any]]:
+    """Return every finalized Pie Day charge or credit not yet in a cycle."""
+    return await db.pie_day_ledger_entries.find({"exported": False}, {"_id": 0}).sort("created_at", 1).to_list(10000)
+
+
+async def _open_pie_day_ledger_amounts(frozen_at: str) -> Dict[str, Decimal]:
+    """Return Pie Day ledger activity created after a frozen cycle."""
+    amounts: Dict[str, Decimal] = {}
+    frozen_timestamp = _parse_iso_datetime(frozen_at)
+    for entry in await _unexported_pie_day_ledger_entries():
+        created_at = _parse_iso_datetime(entry.get("created_at"))
+        if created_at <= frozen_timestamp:
+            continue
+        employee_id = entry["employee_id"]
+        amounts[employee_id] = amounts.get(employee_id, Decimal("0.00")) + _money(entry.get("amount", 0))
+    return amounts
+
+
+async def _open_pie_day_reservation_amounts() -> Dict[str, Decimal]:
+    """Keep active, unfinalized Pie Day reservations when a cycle is reconciled."""
+    employees = await db.employees.find({"pie_day_reserved": {"$gte": 0.01}}, {"_id": 0}).to_list(10000)
+    return {
+        employee["id"]: _money(employee.get("pie_day_reserved", 0))
+        for employee in employees
+        if _money(employee.get("pie_day_reserved", 0)) > 0
+    }
 
 
 async def _open_beer_shout_settlement_amounts(frozen_at: str) -> Dict[str, Decimal]:
@@ -4151,6 +5634,8 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
     seen_names = set()
     open_amounts = await _open_order_amounts()
     open_shout_amounts = await _open_beer_shout_settlement_amounts(cycle["frozen_at"])
+    open_pie_day_amounts = await _open_pie_day_ledger_amounts(cycle["frozen_at"])
+    pie_day_reservations = await _open_pie_day_reservation_amounts()
 
     for row in parsed["rows"]:
         normalised = _normalise_name(row["employee_name"])
@@ -4172,6 +5657,8 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
         post_export_amount = (
             open_amounts.get(employee["id"], Decimal("0.00"))
             + open_shout_amounts.get(employee["id"], Decimal("0.00"))
+            + open_pie_day_amounts.get(employee["id"], Decimal("0.00"))
+            + pie_day_reservations.get(employee["id"], Decimal("0.00"))
         )
         matched_rows.append({
             "employee_id": employee["id"],
@@ -4256,6 +5743,7 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
 async def get_current_billing_cycle():
     open_orders = await db.orders.find({"exported": False}, {"_id": 0}).to_list(10000)
     open_shout_settlements = await _unexported_beer_shout_settlements()
+    open_pie_day_entries = await _unexported_pie_day_ledger_entries()
     pending_cycle = await _frozen_cycle()
     start_date, end_date = await _default_billing_period(open_orders)
     return {
@@ -4268,8 +5756,10 @@ async def get_current_billing_cycle():
             (_to_money(shout["settlement_amount"]) for shout in open_shout_settlements),
             Decimal("0.00"),
         )),
+        "pie_day_ledger_entries_waiting": len(open_pie_day_entries),
+        "pie_day_billing_amount": float(sum((_money(entry.get("amount", 0)) for entry in open_pie_day_entries), Decimal("0.00"))),
         "pending_frozen_cycle": _serialize_cycle(pending_cycle) if pending_cycle else None,
-        "can_freeze": pending_cycle is None and bool(open_orders or open_shout_settlements),
+        "can_freeze": pending_cycle is None and bool(open_orders or open_shout_settlements or open_pie_day_entries),
     }
 
 
@@ -4336,8 +5826,15 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
             ),
             key=lambda shout: (_parse_iso_datetime(shout.ended_at), _normalise_name(shout.shouter_name)),
         )
+        pie_day_records = sorted(
+            session.exec(
+                select(PieDayLedgerEntryDB).where(PieDayLedgerEntryDB.exported == False)  # noqa: E712
+            ).all(),
+            key=lambda entry: (_parse_iso_datetime(entry.created_at), _normalise_name(entry.employee_name)),
+        )
+        pie_day_entries = [entry.model_dump() for entry in pie_day_records]
 
-        if not orders and not settlement_records:
+        if not orders and not settlement_records and not pie_day_entries:
             # Expiry finalization is still a valid lifecycle write even when it
             # produced a zero settlement and therefore no billing export.
             session.commit()
@@ -4353,7 +5850,7 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 shout_order_ids = {use.order_id for use in shout_uses}
 
             employee_billing, order_snapshot = _build_tick_transfer_data(
-                orders, employees, shout_order_ids
+                orders, employees, shout_order_ids, pie_day_entries
             )
             default_start_date, default_end_date = _billing_period_from_records(
                 orders, completed_cycles
@@ -4383,6 +5880,20 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 }
                 for shout in settlement_records
             ]
+            pie_day_billing_snapshot = [
+                {
+                    "id": entry["id"],
+                    "event_id": entry["event_id"],
+                    "order_id": entry.get("order_id"),
+                    "employee_id": entry["employee_id"],
+                    "employee_name": entry["employee_name"],
+                    "entry_type": entry.get("entry_type", "charge"),
+                    "amount": float(_money(entry.get("amount", 0))),
+                    "reason": entry.get("reason"),
+                    "created_at": entry.get("created_at"),
+                }
+                for entry in pie_day_entries
+            ]
             transfer_snapshot = _create_tick_transfer_workbook(
                 employee_billing,
                 order_snapshot,
@@ -4390,6 +5901,7 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 start_date,
                 end_date,
                 beer_shout_settlement_snapshot,
+                pie_day_billing_snapshot,
             )
             cycle_id = str(uuid.uuid4())
             employee_snapshot = [
@@ -4398,6 +5910,7 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                     "employee_name": row["employee_name"],
                     "service_number": row["service_number"],
                     "order_total": float(row["order_total"]),
+                    "pie_day_total": float(row.get("pie_day_total", Decimal("0.00"))),
                     "ticks": {f"${price:.2f}": row["ticks"][price] for price in TICK_PRICES},
                 }
                 for row in sorted(employee_billing.values(), key=lambda item: _normalise_name(item["employee_name"]))
@@ -4416,6 +5929,8 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 "order_ids": order_ids,
                 "beer_shout_settlement_ids": [shout.id for shout in settlement_records],
                 "beer_shout_settlement_snapshot": beer_shout_settlement_snapshot,
+                "pie_day_ledger_entry_ids": [entry["id"] for entry in pie_day_entries],
+                "pie_day_billing_snapshot": pie_day_billing_snapshot,
                 "transfer_snapshot": transfer_snapshot,
                 "transfer_filename": transfer_filename,
                 "final_bills_snapshot": None,
@@ -4429,6 +5944,10 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 order_record.exported = True
                 order_record.export_date = frozen_at
                 session.add(order_record)
+            for pie_day_record in pie_day_records:
+                pie_day_record.exported = True
+                pie_day_record.exported_cycle_id = cycle_id
+                session.add(pie_day_record)
             session.commit()
 
     for employee_id in set(finalized_shouter_ids):
@@ -4450,6 +5969,7 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
         len(orders),
         total_amount,
         beer_shout_settlement_snapshot,
+        pie_day_billing_snapshot,
     )
     email_delivery = email_delivery or {
         "sent": False,

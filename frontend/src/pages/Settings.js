@@ -184,7 +184,11 @@ const Settings = () => {
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
-      toast.success('Your JoeRoom data download is ready. Store it somewhere separate.');
+      toast.success(
+        busyKey === 'transfer'
+          ? 'Your JoeRoom transfer kit is ready. Include the current Setup EXE when moving to another PC.'
+          : 'Your JoeRoom backup is ready. Store it somewhere separate.',
+      );
     } catch (error) {
       toast.error('Could not create the data download. Please try again.');
     } finally {

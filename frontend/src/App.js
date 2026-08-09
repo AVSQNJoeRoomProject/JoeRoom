@@ -23,6 +23,8 @@ import Settings from './pages/Settings';
 import OrderManagement from './pages/OrderManagement';
 import RestockWizard from './pages/RestockWizard';
 import Storage from './pages/Storage';
+import PieDay from './pages/PieDay';
+import PieDayAdmin from './pages/PieDayAdmin';
 import EscapeNavigation from './components/EscapeNavigation';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
@@ -88,6 +90,9 @@ function App() {
                 <Route path="/inventory" element={<Inventory />} />
                 <Route path="/restock" element={<RestockWizard />} />
                 <Route path="/storage" element={<Storage />} />
+                <Route path="/pie-day" element={<PieDay />} />
+                <Route path="/pie-day-admin" element={<PieDayAdmin />} />
+                <Route path="/pie-day-review" element={<PieDayAdmin />} />
                 <Route path="/billing-export" element={<BillingExport />} />
                 <Route path="/export-history" element={<ExportHistory />} />
                 <Route path="/sales-reports" element={<SalesReports />} />

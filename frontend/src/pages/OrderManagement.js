@@ -107,7 +107,7 @@ const OrderManagement = () => {
   const totalAmount = editedItems.reduce((sum, i) => sum + i.price_at_time * i.quantity, 0);
 
   return (
-    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
+    <div className="h-dvh overflow-y-auto overscroll-contain bg-slate-50 p-4 sm:p-8 [touch-action:pan-y]">
       <div className="max-w-7xl mx-auto">
         <button
           onClick={() => navigate('/committee-dashboard')}
@@ -224,7 +224,7 @@ const OrderManagement = () => {
                 data-testid="edit-order-employee-select"
                 value={editedEmployeeId}
                 onChange={(e) => setEditedEmployeeId(e.target.value)}
-                className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                className="touch-select w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
               >
                 {employees.map(emp => (
                   <option key={emp.id} value={emp.id}>{emp.display_name} ({emp.service_number})</option>

@@ -111,7 +111,7 @@ const InventoryReports = () => {
   };
 
   return (
-    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
+    <div className="h-dvh overflow-y-auto overscroll-contain bg-slate-50 p-4 sm:p-8 [touch-action:pan-y]">
       <div className="max-w-7xl mx-auto">
         <button
           onClick={() => navigate('/committee-dashboard')}

@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
 import TouchNumberInput from "../components/ui/TouchNumberInput";
 import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartBreakdown, getBeerShoutCartTotal, getBeerShoutExpiry, getUnusuallyLargeCartItems, requiresLargeOrderConfirmation, shouldOfferBeerShout } from "../features/beerShout/beerShoutUi";
+import { PIE_DAY_CATEGORY, pieDayOrderingIsOpen } from "../features/pieDay/pieDayUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -35,6 +36,7 @@ const CATEGORIES = [
   "Drinks (Non Alcoholic)",
   "Drinks (Alcoholic)",
   "Freezer Items",
+  PIE_DAY_CATEGORY,
 ];
 const PRICE_GROUPS = [
   "$0.50",
@@ -81,6 +83,7 @@ const OrderingScreen = () => {
   const [shoutBusy, setShoutBusy] = useState(false);
   const [shoutCheckoutId, setShoutCheckoutId] = useState(null);
   const [showLargeOrderConfirm, setShowLargeOrderConfirm] = useState(false);
+  const [pieDayStatus, setPieDayStatus] = useState(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -90,11 +93,21 @@ const OrderingScreen = () => {
     }
 
     const loadData = async () => {
-      await Promise.all([loadMenuItems(), loadQuickPicks(), loadActiveShouts()]);
+      await Promise.all([loadMenuItems(), loadQuickPicks(), loadActiveShouts(), loadPieDayStatus()]);
     };
 
     loadData();
   }, [currentEmployee, navigate]);
+
+  useEffect(() => {
+    const refresh = () => loadPieDayStatus();
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(refresh, 30000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const loadMenuItems = async () => {
     try {
@@ -113,6 +126,14 @@ const OrderingScreen = () => {
       setActiveShouts(response.data);
     } catch (error) {
       console.error("Failed to load active beer shouts", error);
+    }
+  };
+  const loadPieDayStatus = async () => {
+    try {
+      const response = await axios.get(`${API}/pie-day/status`);
+      setPieDayStatus(response.data);
+    } catch {
+      setPieDayStatus(null);
     }
   };
   const [quickPickItems, setQuickPickItems] = useState([]);
@@ -172,7 +193,13 @@ const OrderingScreen = () => {
       } else {
         await axios.post(`${API}/orders`, orderData);
       }
-      navigate("/order-confirmation");
+      // Keep the submitted name immutable for the confirmation screen. The
+      // session can be refreshed or cleared before that screen renders.
+      navigate("/order-confirmation", {
+        state: {
+          submittedEmployeeName: currentEmployee.display_name || `${currentEmployee.first_name || ""} ${currentEmployee.last_name || ""}`.trim(),
+        },
+      });
     } catch (error) {
       console.error("Failed to submit order:", error);
       toast.error(error.response?.data?.detail || "Failed to submit order");
@@ -218,6 +245,11 @@ const OrderingScreen = () => {
     if (value) setSelectedCategory(ALL_ITEMS_KEY);
   };
   const handleCategorySelect = (category) => {
+    if (category === PIE_DAY_CATEGORY) {
+      setIsBrowseOpen(false);
+      navigate("/pie-day");
+      return;
+    }
     setSelectedCategory(category);
     setSearchQuery("");
     setIsBrowseOpen(false);
@@ -258,7 +290,10 @@ const OrderingScreen = () => {
   const shoutCartBreakdown = getBeerShoutCartBreakdown(cart, selectedShout);
   const displayCartTotal = getBeerShoutCartTotal(cartTotal, selectedShout, cart);
   const canAddItemToSelectedShout = (item) => canAddBeerShoutItem(cart, item, selectedShout);
-  const displayedGroups = browseMode === "category" ? CATEGORIES : PRICE_GROUPS;
+  const pieDayVisible = pieDayOrderingIsOpen(pieDayStatus);
+  const displayedGroups = browseMode === "category"
+    ? CATEGORIES.filter((category) => category !== PIE_DAY_CATEGORY || pieDayVisible)
+    : PRICE_GROUPS;
   return (
     <>
       <div
@@ -428,15 +463,16 @@ const OrderingScreen = () => {
                     placeholder="Search the menu"
                     value={searchQuery}
                     onChange={(e) => handleSearchChange(e.target.value)}
-                    className="h-12 w-full rounded-xl border-2 border-slate-300 bg-white py-0 pl-10 pr-4 text-base outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
+                    className="h-12 w-full rounded-xl border-2 border-slate-300 bg-white py-0 pl-10 pr-14 text-base outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
                   />
+                  {searchQuery && <button type="button" aria-label="Clear menu search" onClick={() => handleSearchChange("")} className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"><X className="h-5 w-5" /></button>}
                 </label>
                 <div className="relative shrink-0">
                     <select
                       data-testid="menu-sort-select"
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value)}
-                      className="h-12 max-w-[146px] appearance-none rounded-xl border-2 border-slate-300 bg-white py-0 pl-10 pr-7 text-sm font-medium outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 sm:max-w-none sm:pl-11 sm:pr-8"
+                      className="touch-select h-12 max-w-[146px] appearance-none rounded-xl border-2 border-slate-300 bg-white py-0 pl-10 pr-7 text-sm font-medium outline-none focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 sm:max-w-none sm:pl-11 sm:pr-8"
                     >
                       <option value="name">Sort: Name</option>
                       <option value="price-asc">Price: Low–High</option>
@@ -545,20 +581,20 @@ const OrderingScreen = () => {
               )}
 
               <div className="mb-5 hidden flex-col gap-3 lg:flex lg:flex-row">
-                <input
+                <div className="relative min-w-0 flex-1"><input
                   data-testid="menu-search-input-desktop"
                   type="text"
                   placeholder="Search menu items..."
                   value={searchQuery}
                   onChange={(e) => handleSearchChange(e.target.value)}
-                  className="h-14 w-full flex-1 rounded-xl border-2 border-slate-300 px-4 text-base focus:border-emerald-500 focus:outline-none sm:h-16 sm:px-6 sm:text-lg"
-                />
+                  className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 pr-14 text-base focus:border-emerald-500 focus:outline-none sm:h-16 sm:px-6 sm:pr-16 sm:text-lg"
+                />{searchQuery && <button type="button" aria-label="Clear menu search" onClick={() => handleSearchChange("")} className="absolute right-1 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800"><X className="h-5 w-5" /></button>}</div>
                 <div className="relative">
                   <select
                     data-testid="menu-sort-select-desktop"
                     value={sortBy}
                     onChange={(e) => setSortBy(e.target.value)}
-                  className="h-14 w-full appearance-none rounded-xl border-2 border-slate-300 bg-white py-0 pl-12 pr-8 text-base font-medium cursor-pointer focus:border-emerald-500 focus:outline-none sm:h-16 sm:w-auto sm:text-lg"
+                  className="touch-select h-14 w-full appearance-none rounded-xl border-2 border-slate-300 bg-white py-0 pl-12 pr-8 text-base font-medium cursor-pointer focus:border-emerald-500 focus:outline-none sm:h-16 sm:w-auto sm:text-lg"
                   >
                     <option value="name">Sort: Name (A-Z)</option>
                     <option value="price-asc">Sort: Price (Low → High)</option>

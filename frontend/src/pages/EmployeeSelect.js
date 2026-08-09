@@ -2,13 +2,14 @@ import EmployeeCard from "../components/ui/EmployeeCard";
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send, Newspaper, Beer, Info, Tag } from "lucide-react";
+import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send, Newspaper, Beer, Info, Tag, Utensils } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "../contexts/SessionContext";
 import AppHeader from "../components/layout/AppHeader";
 import PageContainer from "../components/layout/PageContainer";
 import SurfaceUpdateNotesDialog from "../components/SurfaceUpdateNotesDialog";
 import { getBeerShoutBannerText, formatBeerShoutExpiry } from "../features/beerShout/beerShoutUi";
+import { pieDayIsActive } from "../features/pieDay/pieDayUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -37,6 +38,9 @@ const EmployeeSelect = () => {
   const [loading, setLoading] = useState(true);
   const [activeShouts, setActiveShouts] = useState([]);
   const [activeDiscountCount, setActiveDiscountCount] = useState(0);
+  const [pieDayStatus, setPieDayStatus] = useState(null);
+  const [pieDayMode, setPieDayMode] = useState(false);
+  const [showPieDayDialog, setShowPieDayDialog] = useState(false);
   const [showBeerShoutDetails, setShowBeerShoutDetails] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -47,6 +51,7 @@ const EmployeeSelect = () => {
   const [warningData, setWarningData] = useState(null);
 
   const [pendingEmployee, setPendingEmployee] = useState(null);
+  const [pendingDestination, setPendingDestination] = useState("/ordering");
   const [showNewEmployeeModal, setShowNewEmployeeModal] = useState(false);
   const [registeringEmployee, setRegisteringEmployee] = useState(false);
   const [newEmployee, setNewEmployee] = useState({
@@ -68,7 +73,31 @@ const EmployeeSelect = () => {
     loadEmployees();
     loadActiveShouts();
     loadActiveDiscounts();
+    loadPieDayStatus();
   }, []);
+
+  useEffect(() => {
+    const refresh = () => loadPieDayStatus();
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(refresh, 30000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const loadPieDayStatus = async () => {
+    try {
+      const response = await axios.get(`${API}/pie-day/status`);
+      setPieDayStatus(response.data);
+    } catch (error) {
+      // Pie Day is an optional Tuesday workflow; an unavailable endpoint must
+      // never prevent normal employee card selection.
+      // The route is optional for older local databases; keep the ordering
+      // screen quiet when it has not been installed yet.
+      setPieDayStatus(null);
+    }
+  };
 
   const loadActiveShouts = async () => {
     try {
@@ -125,29 +154,34 @@ const EmployeeSelect = () => {
       if (response.data.show_warning) {
         setWarningData(response.data);
         setPendingEmployee(employee);
+        setPendingDestination(pieDayMode ? "/pie-day" : "/ordering");
         return;
       }
     } catch (error) {
       console.error("Failed to check warning status");
     }
 
-    startOrdering(employee);
+    startOrdering(employee, pieDayMode ? "/pie-day" : "/ordering");
   };
 
-  const startOrdering = (employee) => {
+  const startOrdering = (employee, destination = "/ordering") => {
     setRecentEmployeeIds((previousIds) => {
       const nextIds = [employee.id, ...previousIds.filter((id) => id !== employee.id)].slice(0, MAX_RECENT_EMPLOYEES);
       window.localStorage.setItem(RECENT_EMPLOYEE_IDS_KEY, JSON.stringify(nextIds));
       return nextIds;
     });
+    // The mode belongs to this single card-selection handoff.  Clear it now
+    // so returning to the selection screen cannot silently route the next
+    // employee into Pie Day.
+    setPieDayMode(false);
     selectEmployee(employee);
-    navigate("/ordering");
+    navigate(destination);
   };
 
   const proceedWithWarning = () => {
     if (!pendingEmployee) return;
 
-    startOrdering(pendingEmployee);
+    startOrdering(pendingEmployee, pendingDestination);
   };
 
   const closeNewEmployeeModal = () => {
@@ -168,7 +202,7 @@ const EmployeeSelect = () => {
       } else {
         toast.success("Your card is ready. Please let the committee know you added it.");
       }
-      startOrdering(employee);
+      startOrdering(employee, pieDayMode ? "/pie-day" : "/ordering");
     } catch (error) {
       toast.error(error.response?.data?.detail || "We could not create your card. Please ask the committee for help.");
     } finally {
@@ -283,14 +317,17 @@ const EmployeeSelect = () => {
         <AppHeader
           title="USER SELECTION"
           actions={
-            <button
-              data-testid="committee-login-btn"
-              onClick={() => navigate("/committee-login")}
-              className="flex h-12 items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 font-medium text-slate-700 transition hover:bg-slate-50 active:scale-95"
-            >
-              <Settings size={18} />
-              Committee
-            </button>
+            <div className="flex items-center gap-2">
+              {pieDayIsActive(pieDayStatus) && <button type="button" data-testid="pie-day-top-btn" onClick={() => setShowPieDayDialog(true)} className="flex h-12 items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 font-bold text-amber-900 transition hover:bg-amber-100 active:scale-95"><Utensils size={18} /> Pie Day</button>}
+              <button
+                data-testid="committee-login-btn"
+                onClick={() => navigate("/committee-login")}
+                className="flex h-12 items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 font-medium text-slate-700 transition hover:bg-slate-50 active:scale-95"
+              >
+                <Settings size={18} />
+                Committee
+              </button>
+            </div>
           }
         />
 
@@ -358,6 +395,22 @@ const EmployeeSelect = () => {
           </div>
         )}
 
+        {pieDayIsActive(pieDayStatus) && (
+          <button
+            type="button"
+            data-testid="pie-day-banner"
+            onClick={() => setShowPieDayDialog(true)}
+            className={`mb-5 flex w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left shadow-sm transition sm:mb-6 ${pieDayMode ? "border-amber-500 bg-amber-100 text-amber-950" : "border-amber-200 bg-amber-50 text-amber-950 hover:border-amber-300 hover:bg-amber-100"}`}
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-200 text-amber-800"><Utensils className="h-5 w-5" /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-bold sm:text-lg">{pieDayStatus?.status === "final_review" ? "Pie Day sheet is under review" : "Pie Day orders are open"}</span>
+              <span className="mt-0.5 block text-sm text-amber-800">{pieDayStatus?.status === "final_review" ? "Ordering is paused while the committee checks the totals." : pieDayMode ? "Pie Day mode selected — choose a card below." : "Tap here to choose a bakery order after selecting your card."}</span>
+            </span>
+            <span className="shrink-0 text-sm font-bold text-amber-800">Open Pie Day</span>
+          </button>
+        )}
+
         {activeShouts.length > 0 && (
           <button
             type="button"
@@ -407,8 +460,9 @@ const EmployeeSelect = () => {
               placeholder="Can't find your card? Search by name or rank"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-16 w-full rounded-2xl border border-slate-300 bg-white pl-14 pr-4 text-lg font-medium text-slate-900 shadow-sm transition focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-100 sm:pl-16 sm:pr-6 sm:text-xl"
+              className="h-16 w-full rounded-2xl border border-slate-300 bg-white pl-14 pr-16 text-lg font-medium text-slate-900 shadow-sm transition focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-100 sm:pl-16 sm:pr-16 sm:text-xl"
             />
+            {searchQuery && <button type="button" aria-label="Clear employee search" onClick={() => setSearchQuery("")} className="absolute right-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800"><X className="h-6 w-6" /></button>}
           </div>
 
           <div className="mt-3 flex items-center gap-3">
@@ -479,6 +533,22 @@ const EmployeeSelect = () => {
         open={showUpdateNotes}
         onClose={() => setShowUpdateNotes(false)}
       />
+
+      {showPieDayDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
+          <div role="dialog" aria-modal="true" aria-label="Pie Day options" className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
+            <div className="flex items-start justify-between gap-4">
+              <div><div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800"><Utensils className="h-7 w-7" /></div><h2 className="text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>{pieDayStatus?.status === "final_review" ? "Pie Day sheet is under review" : "Pie Day is on"}</h2><p className="mt-2 text-slate-600">{pieDayStatus?.status === "final_review" ? "The committee is checking the order. New edits are paused for now." : pieDayStatus?.bakery_name ? `${pieDayStatus.bakery_name} orders are open.` : "Choose your card to order bakery food."}</p></div>
+              <button type="button" onClick={() => { setShowPieDayDialog(false); setPieDayMode(false); }} aria-label="Close Pie Day options" className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"><X /></button>
+            </div>
+            <div className="mt-6 grid gap-3">
+              <button type="button" disabled={pieDayStatus?.status === "final_review"} onClick={() => { setPieDayMode(true); setShowPieDayDialog(false); }} className="min-h-14 rounded-2xl bg-amber-600 px-5 text-left font-bold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"><span className="block">View or edit my order</span><span className="mt-1 block text-sm font-normal text-amber-100">{pieDayStatus?.status === "final_review" ? "Ordering is paused while the committee reviews the sheet." : "Choose your name card next, then review or replace your order."}</span></button>
+              <button type="button" onClick={() => navigate("/committee-login")} className="min-h-14 rounded-2xl border-2 border-slate-300 px-5 text-left font-bold text-slate-800 hover:bg-slate-50"><span className="block">Set bakery</span><span className="mt-1 block text-sm font-normal text-slate-600">Committee members can choose the bakery and maintain its menu.</span></button>
+              <button type="button" onClick={() => navigate("/committee-login")} className="min-h-14 rounded-2xl border-2 border-slate-300 px-5 text-left font-bold text-slate-800 hover:bg-slate-50"><span className="block">Generate Pie Day sheet</span><span className="mt-1 block text-sm font-normal text-slate-600">Committee members can review totals before finalizing the order.</span></button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showBeerShoutDetails && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">

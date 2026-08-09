@@ -23,6 +23,36 @@ JoeRoom is a local-first app, not a completely offline app. Employee purchases, 
 | Make billing transfer / import final totals | **Committee Login → Billing Cycles** |
 | Make a backup or change rules | **Committee Login → Settings** |
 
+## Pie Day bakery orders
+
+Pie Day is a Tuesday-only, shared-laptop workflow. It is separate from normal JoeRoom stock and sales, but its exact charge is shown in the employee card balance immediately so nobody is surprised at billing time.
+
+### Start the event
+
+1. On Tuesday morning, open **Committee Login → Pie Day bakery**.
+2. Select a saved bakery profile, or add a new bakery with its phone number, address, and menu. The profile is reusable for future Tuesdays; editing it does not silently change an event already in progress.
+3. Save the bakery for this Tuesday. This starts Pie Day and publishes that bakery menu below **Freezer Items** on the employee ordering screen.
+
+If the bakery catalogue is still in the old Excel workbook, use **Import bakery menu from Excel** first. JoeRoom previews every bakery and priced item from the workbook&apos;s **Database** tab, then creates or updates saved profiles after confirmation. This prepares future selections and does not change an active Tuesday event.
+
+### Take employee orders
+
+- The employee screen shows **Pie Day is on** at the top. On the shared laptop, the employee opens the Pie Day options, chooses **View or edit my order**, then selects their own name card.
+- A person may order several different bakery items and more than one of an item. The review step warns when a repeated quantity is being submitted, just like a large normal order.
+- The employee sees the exact charge before confirming. JoeRoom adds that amount to the employee balance as a pending Pie Day reservation; replacing an order changes the reservation by the difference.
+- While ordering remains open, the card owner can cancel the order; the pending amount is released immediately. A finalized event is retained as history and does not block starting the next Pie Day.
+
+### Review, amend, and finish
+
+1. In **Pie Day bakery**, select **Generate Pie Day sheet**. Ordering pauses while the committee checks item quantities, employee amounts, bakery prices, and the draft spreadsheet.
+2. If something is wrong or unavailable, cancel the review, edit the menu, and generate the sheet again. JoeRoom shows affected orders that need reconfirmation. If the bakery itself must change, use **Cancel and choose a different bakery**; the old event is retained as cancelled and its reservations are released.
+3. When the phone order is correct, select **Finalize order & end Pie Day**. This freezes the item and employee totals, releases temporary reservations without double-charging, and records separate Pie Day ledger entries.
+4. The finalized screen and workbook are available in the app. Pie Day history remains committee-only. A rare refund is recorded as a separate append-only negative entry with a reason; the original charge is never rewritten.
+
+### Pie Day billing
+
+At the next billing freeze, the Tick Transfer workbook contains a separate **Pie Day Bills** column. It is a dollar amount, not ticks, and can be copied into the appropriate Joe Bill Manager field separately from the normal tick columns. Refunds appear as negative Pie Day amounts. Existing ordinary billing-cycle snapshots and workbook rules are unchanged.
+
 ## Start and finish the day
 
 ### Start
