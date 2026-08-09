@@ -31,13 +31,14 @@ Pie Day is a Tuesday-only, shared-laptop workflow. It is separate from normal Jo
 
 1. On Tuesday morning, open **Committee Login → Pie Day bakery**.
 2. Select a saved bakery profile, or add a new bakery with its phone number, address, and menu. The profile is reusable for future Tuesdays; editing it does not silently change an event already in progress.
-3. Save the bakery for this Tuesday. This starts Pie Day and publishes that bakery menu below **Freezer Items** on the employee ordering screen.
+3. Save the bakery for this Tuesday. This starts Pie Day and enables the **Pie Day** action on the employee ordering screen. From that action's options, staff can choose **Manage Pie Day** to open the administration screen directly; its back and Escape actions return to employee selection. The separate **Committee Login** route still opens the dashboard.
 
 If the bakery catalogue is still in the old Excel workbook, use **Import bakery menu from Excel** first. JoeRoom previews every bakery and priced item from the workbook&apos;s **Database** tab, then creates or updates saved profiles after confirmation. This prepares future selections and does not change an active Tuesday event.
 
 ### Take employee orders
 
 - The employee screen shows **Pie Day is on** at the top. On the shared laptop, the employee opens the Pie Day options, chooses **View or edit my order**, then selects their own name card.
+- On a Tuesday with no event open, the top action says **Set up Pie Day**. Open it and choose **Manage Pie Day** to choose a bakery and open Pie Day for everyone; this setup path does not require Committee Login. After finalization, the employee entry stays hidden until the next Tuesday. The app uses the shared PC's local date and time for this Tuesday rule.
 - A person may order several different bakery items and more than one of an item. The review step warns when a repeated quantity is being submitted, just like a large normal order.
 - The employee sees the exact charge before confirming. JoeRoom adds that amount to the employee balance as a pending Pie Day reservation; replacing an order changes the reservation by the difference.
 - While ordering remains open, the card owner can cancel the order; the pending amount is released immediately. A finalized event is retained as history and does not block starting the next Pie Day.

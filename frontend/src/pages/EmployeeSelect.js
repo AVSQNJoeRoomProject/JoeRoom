@@ -1,15 +1,15 @@
 import EmployeeCard from "../components/ui/EmployeeCard";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send, Newspaper, Beer, Info, Tag, Utensils } from "lucide-react";
+import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send, Newspaper, Beer, Info, Tag, Utensils, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "../contexts/SessionContext";
 import AppHeader from "../components/layout/AppHeader";
 import PageContainer from "../components/layout/PageContainer";
 import SurfaceUpdateNotesDialog from "../components/SurfaceUpdateNotesDialog";
 import { getBeerShoutBannerText, formatBeerShoutExpiry } from "../features/beerShout/beerShoutUi";
-import { pieDayIsActive } from "../features/pieDay/pieDayUi";
+import { pieDayIsActive, pieDaySetupIsAvailable } from "../features/pieDay/pieDayUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -39,8 +39,12 @@ const EmployeeSelect = () => {
   const [activeShouts, setActiveShouts] = useState([]);
   const [activeDiscountCount, setActiveDiscountCount] = useState(0);
   const [pieDayStatus, setPieDayStatus] = useState(null);
+  const [pieDayOrders, setPieDayOrders] = useState([]);
+  const [pieDayOrdersLoading, setPieDayOrdersLoading] = useState(false);
+  const [pieDayOrdersError, setPieDayOrdersError] = useState("");
   const [pieDayMode, setPieDayMode] = useState(false);
   const [showPieDayDialog, setShowPieDayDialog] = useState(false);
+  const [showExistingPieDayOrders, setShowExistingPieDayOrders] = useState(false);
   const [showBeerShoutDetails, setShowBeerShoutDetails] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -74,6 +78,8 @@ const EmployeeSelect = () => {
     loadActiveShouts();
     loadActiveDiscounts();
     loadPieDayStatus();
+  // This mount-only load intentionally calls the stable refresh helper below.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -84,19 +90,66 @@ const EmployeeSelect = () => {
       window.removeEventListener("focus", refresh);
       window.clearInterval(timer);
     };
+  // This listener is installed once and reads the stable refresh helper below.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const loadPieDayStatus = async () => {
+  const loadPieDayOrders = useCallback(async (eventId, { showLoading = true } = {}) => {
+    if (!eventId) {
+      setPieDayOrders([]);
+      setPieDayOrdersError("");
+      return [];
+    }
+
+    if (showLoading) setPieDayOrdersLoading(true);
+    try {
+      const ordersResponse = await axios.get(`${API}/pie-day/${eventId}/orders`);
+      const orders = Array.isArray(ordersResponse.data)
+        ? ordersResponse.data
+        : ordersResponse.data?.orders || ordersResponse.data?.items || [];
+      const currentOrders = orders.filter(
+        (order) => String(order?.status || "").toLowerCase() !== "cancelled",
+      );
+      setPieDayOrders(currentOrders);
+      setPieDayOrdersError("");
+      return currentOrders;
+    } catch (error) {
+      setPieDayOrders([]);
+      setPieDayOrdersError("We could not load the current Pie Day orders. Try again.");
+      return [];
+    } finally {
+      if (showLoading) setPieDayOrdersLoading(false);
+    }
+  }, []);
+
+  const loadPieDayStatus = useCallback(async () => {
     try {
       const response = await axios.get(`${API}/pie-day/status`);
-      setPieDayStatus(response.data);
+      const status = response.data;
+      setPieDayStatus(status);
+      const eventId = status?.event?.id || status?.id || status?.event_id;
+      if (!eventId) {
+        setPieDayOrders([]);
+        setPieDayOrdersError("");
+        return;
+      }
+      await loadPieDayOrders(eventId, { showLoading: false });
     } catch (error) {
       // Pie Day is an optional Tuesday workflow; an unavailable endpoint must
       // never prevent normal employee card selection.
       // The route is optional for older local databases; keep the ordering
       // screen quiet when it has not been installed yet.
       setPieDayStatus(null);
+      setPieDayOrders([]);
+      setPieDayOrdersError("");
     }
+  }, [loadPieDayOrders]);
+
+  const openExistingPieDayOrders = async () => {
+    setShowPieDayDialog(false);
+    setShowExistingPieDayOrders(true);
+    const eventId = pieDayStatus?.event?.id || pieDayStatus?.id || pieDayStatus?.event_id;
+    await loadPieDayOrders(eventId);
   };
 
   const loadActiveShouts = async () => {
@@ -134,7 +187,7 @@ const EmployeeSelect = () => {
     }
   };
 
-  const handleEmployeeSelect = async (employee) => {
+  const handleEmployeeSelect = async (employee, destinationOverride = null) => {
     if (employee.blacklisted) {
       setBlacklistedEmployee(employee);
       return;
@@ -154,14 +207,19 @@ const EmployeeSelect = () => {
       if (response.data.show_warning) {
         setWarningData(response.data);
         setPendingEmployee(employee);
-        setPendingDestination(pieDayMode ? "/pie-day" : "/ordering");
+        setPendingDestination(destinationOverride || (pieDayMode ? "/pie-day" : "/ordering"));
         return;
       }
     } catch (error) {
       console.error("Failed to check warning status");
     }
 
-    startOrdering(employee, pieDayMode ? "/pie-day" : "/ordering");
+    startOrdering(employee, destinationOverride || (pieDayMode ? "/pie-day" : "/ordering"));
+  };
+
+  const selectExistingPieDayEmployee = (employee) => {
+    setShowExistingPieDayOrders(false);
+    handleEmployeeSelect(employee, "/pie-day");
   };
 
   const startOrdering = (employee, destination = "/ordering") => {
@@ -271,6 +329,40 @@ const EmployeeSelect = () => {
     return [...groups.entries()].map(([initial, groupEmployees]) => ({ initial, employees: groupEmployees }));
   }, [alphabeticalEmployees]);
 
+  const pieDayLifecycle = String(pieDayStatus?.status || pieDayStatus?.event_status || pieDayStatus?.event?.status || "").toLowerCase();
+  const pieDaySetupVisible = pieDaySetupIsAvailable(pieDayStatus);
+  const pieDayEventVisible = pieDayIsActive(pieDayStatus) || pieDayLifecycle === "final_review";
+  const pieDayReadOnly = pieDayLifecycle === "final_review";
+  const pieDayTopLabel = pieDayEventVisible ? "Pie Day" : "Set up Pie Day";
+  const pieDayManageDescription = pieDayEventVisible
+    ? "Choose the bakery, maintain its menu, and review or finalize the shared Pie Day sheet."
+    : "Choose a bakery and open Pie Day for everyone, then maintain the menu and review the shared sheet.";
+  const pieDayOrderEmployees = useMemo(() => {
+    const seen = new Set();
+    return pieDayOrders.reduce((result, order) => {
+      if (String(order?.status || "").toLowerCase() === "cancelled") return result;
+      const employeeId = order?.employee_id || order?.employee?.id;
+      const key = employeeId == null ? "" : String(employeeId);
+      if (!key || seen.has(key)) return result;
+      seen.add(key);
+      const knownEmployee = employees.find((employee) => String(employee.id) === key);
+      const displayName = knownEmployee?.display_name || order?.employee_name || "Employee";
+      const [firstName = "", ...lastNameParts] = displayName.split(/\s+/);
+      result.push({
+        employee: knownEmployee || {
+          id: employeeId,
+          first_name: firstName,
+          last_name: lastNameParts.join(" "),
+          display_name: displayName,
+          balance: 0,
+          blacklisted: false,
+        },
+        order,
+      });
+      return result;
+    }, []);
+  }, [employees, pieDayOrders]);
+
   const jumpToInitial = (initial) => {
     document.getElementById(`employee-initial-${initial}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -318,7 +410,7 @@ const EmployeeSelect = () => {
           title="USER SELECTION"
           actions={
             <div className="flex items-center gap-2">
-              {pieDayIsActive(pieDayStatus) && <button type="button" data-testid="pie-day-top-btn" onClick={() => setShowPieDayDialog(true)} className="flex h-12 items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 font-bold text-amber-900 transition hover:bg-amber-100 active:scale-95"><Utensils size={18} /> Pie Day</button>}
+              {pieDaySetupVisible || pieDayEventVisible ? <button type="button" data-testid="pie-day-top-btn" onClick={() => setShowPieDayDialog(true)} className="flex h-12 items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 font-bold text-amber-900 transition hover:bg-amber-100 active:scale-95"><Utensils size={18} /> {pieDayTopLabel}</button> : null}
               <button
                 data-testid="committee-login-btn"
                 onClick={() => navigate("/committee-login")}
@@ -395,19 +487,20 @@ const EmployeeSelect = () => {
           </div>
         )}
 
-        {pieDayIsActive(pieDayStatus) && (
+        {pieDayEventVisible && (
           <button
             type="button"
             data-testid="pie-day-banner"
             onClick={() => setShowPieDayDialog(true)}
+            aria-live="polite"
             className={`mb-5 flex w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left shadow-sm transition sm:mb-6 ${pieDayMode ? "border-amber-500 bg-amber-100 text-amber-950" : "border-amber-200 bg-amber-50 text-amber-950 hover:border-amber-300 hover:bg-amber-100"}`}
           >
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-200 text-amber-800"><Utensils className="h-5 w-5" /></span>
             <span className="min-w-0 flex-1">
-              <span className="block text-base font-bold sm:text-lg">{pieDayStatus?.status === "final_review" ? "Pie Day sheet is under review" : "Pie Day orders are open"}</span>
-              <span className="mt-0.5 block text-sm text-amber-800">{pieDayStatus?.status === "final_review" ? "Ordering is paused while the committee checks the totals." : pieDayMode ? "Pie Day mode selected — choose a card below." : "Tap here to choose a bakery order after selecting your card."}</span>
+              <span className="block text-base font-bold sm:text-lg">{pieDayLifecycle === "finalized" ? "Pie Day is finalized" : pieDayLifecycle === "final_review" ? "Pie Day sheet is under review" : "Pie Day orders are open"}</span>
+              <span className="mt-0.5 block text-sm text-amber-800">{pieDayLifecycle === "finalized" ? "Existing orders are read-only. Choose a card below to view one." : pieDayLifecycle === "final_review" ? "Ordering is paused while the committee checks the totals." : pieDayMode ? "Pie Day mode selected — choose a card below." : "Tap here to view or edit an existing bakery order."}</span>
             </span>
-            <span className="shrink-0 text-sm font-bold text-amber-800">Open Pie Day</span>
+            <span className="shrink-0 text-sm font-bold text-amber-800">{pieDayReadOnly ? "View details" : "Open Pie Day"}</span>
           </button>
         )}
 
@@ -538,13 +631,29 @@ const EmployeeSelect = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
           <div role="dialog" aria-modal="true" aria-label="Pie Day options" className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
             <div className="flex items-start justify-between gap-4">
-              <div><div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800"><Utensils className="h-7 w-7" /></div><h2 className="text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>{pieDayStatus?.status === "final_review" ? "Pie Day sheet is under review" : "Pie Day is on"}</h2><p className="mt-2 text-slate-600">{pieDayStatus?.status === "final_review" ? "The committee is checking the order. New edits are paused for now." : pieDayStatus?.bakery_name ? `${pieDayStatus.bakery_name} orders are open.` : "Choose your card to order bakery food."}</p></div>
+              <div><div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800"><Utensils className="h-7 w-7" /></div><h2 className="text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>{pieDayLifecycle === "final_review" ? "Pie Day sheet is under review" : pieDayEventVisible ? "Pie Day is on" : "Set up Pie Day"}</h2><p className="mt-2 text-slate-600">{pieDayLifecycle === "final_review" ? "The committee is checking the order. New edits are paused for now." : pieDayEventVisible ? (pieDayStatus?.bakery_name ? `${pieDayStatus.bakery_name} orders are open.` : "Choose your card to order bakery food.") : "Use Manage Pie Day to choose a bakery and open the event for everyone."}</p></div>
               <button type="button" onClick={() => { setShowPieDayDialog(false); setPieDayMode(false); }} aria-label="Close Pie Day options" className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"><X /></button>
             </div>
             <div className="mt-6 grid gap-3">
-              <button type="button" disabled={pieDayStatus?.status === "final_review"} onClick={() => { setPieDayMode(true); setShowPieDayDialog(false); }} className="min-h-14 rounded-2xl bg-amber-600 px-5 text-left font-bold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"><span className="block">View or edit my order</span><span className="mt-1 block text-sm font-normal text-amber-100">{pieDayStatus?.status === "final_review" ? "Ordering is paused while the committee reviews the sheet." : "Choose your name card next, then review or replace your order."}</span></button>
-              <button type="button" onClick={() => navigate("/committee-login")} className="min-h-14 rounded-2xl border-2 border-slate-300 px-5 text-left font-bold text-slate-800 hover:bg-slate-50"><span className="block">Set bakery</span><span className="mt-1 block text-sm font-normal text-slate-600">Committee members can choose the bakery and maintain its menu.</span></button>
-              <button type="button" onClick={() => navigate("/committee-login")} className="min-h-14 rounded-2xl border-2 border-slate-300 px-5 text-left font-bold text-slate-800 hover:bg-slate-50"><span className="block">Generate Pie Day sheet</span><span className="mt-1 block text-sm font-normal text-slate-600">Committee members can review totals before finalizing the order.</span></button>
+              {pieDayEventVisible && <button type="button" onClick={openExistingPieDayOrders} className="min-h-14 rounded-2xl border-2 border-amber-300 bg-white px-5 text-left font-bold text-slate-800 hover:bg-amber-50"><span className="block">{pieDayReadOnly ? "View existing Pie Day orders" : "View or edit an existing order"}</span><span className="mt-1 block text-sm font-normal text-slate-600">{pieDayOrdersLoading ? "Loading current orders…" : pieDayOrderEmployees.length > 0 ? `${pieDayOrderEmployees.length} card${pieDayOrderEmployees.length === 1 ? "" : "s"} have a current order.` : "Only cards with a current Pie Day order will be listed."}</span></button>}
+              <button type="button" onClick={() => navigate("/pie-day-admin?return=employee-select")} className="min-h-14 rounded-2xl border-2 border-slate-300 px-5 text-left font-bold text-slate-800 hover:bg-slate-50"><span className="block">Manage Pie Day</span><span className="mt-1 block text-sm font-normal text-slate-600">{pieDayManageDescription}</span></button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showExistingPieDayOrders && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
+          <div role="dialog" aria-modal="true" aria-label="Existing Pie Day orders" className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
+            <div className="flex items-start justify-between gap-4">
+              <div><div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800"><Utensils className="h-7 w-7" /></div><h2 className="text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>Existing Pie Day orders</h2><p className="mt-2 text-slate-600">Choose a card to view its current order{pieDayReadOnly ? " (read-only while the event is closed)." : "."}</p></div>
+              <button type="button" onClick={() => setShowExistingPieDayOrders(false)} aria-label="Close existing Pie Day orders" className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"><X /></button>
+            </div>
+            <div className="mt-6 grid gap-3">
+              {pieDayOrdersLoading && <p role="status" className="rounded-2xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Loading the current Pie Day orders…</p>}
+              {!pieDayOrdersLoading && pieDayOrdersError && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p className="font-semibold">{pieDayOrdersError}</p><button type="button" onClick={() => { const eventId = pieDayStatus?.event?.id || pieDayStatus?.id || pieDayStatus?.event_id; loadPieDayOrders(eventId); }} className="mt-3 min-h-11 rounded-xl bg-red-700 px-4 font-bold text-white hover:bg-red-800">Try again</button></div>}
+              {!pieDayOrdersLoading && !pieDayOrdersError && pieDayOrderEmployees.length === 0 && <p className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-600">No current Pie Day orders have been placed.</p>}
+              {!pieDayOrdersLoading && !pieDayOrdersError && pieDayOrderEmployees.map(({ employee, order }) => <button key={employee.id} type="button" data-testid={`pie-day-existing-order-${employee.id}`} onClick={() => selectExistingPieDayEmployee(employee)} className="flex min-h-16 items-center justify-between gap-4 rounded-2xl border-2 border-slate-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-amber-400 hover:bg-amber-50 active:scale-[0.99]"><span className="min-w-0"><strong className="block truncate text-lg text-slate-900">{employee.display_name}</strong><span className="mt-1 block text-sm text-slate-600">{order.status || "Submitted"} · ${Number(order.total_amount ?? order.total ?? order.amount ?? 0).toFixed(2)}</span></span><ArrowRight className="h-6 w-6 shrink-0 text-amber-700" /></button>)}
             </div>
           </div>
         </div>

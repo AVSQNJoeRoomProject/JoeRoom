@@ -7,6 +7,45 @@ export const PIE_DAY_CATEGORY = "Pie Day";
  */
 export const isPieDayTuesday = (date = new Date()) => date.getDay() === 2;
 
+const localCalendarDate = (value) => {
+  if (value instanceof Date) {
+    return new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  }
+  if (typeof value === "string") {
+    const isoDate = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoDate) return new Date(Number(isoDate[1]), Number(isoDate[2]) - 1, Number(isoDate[3]));
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+  }
+  return null;
+};
+
+const nextTuesdayAfter = (value) => {
+  const date = localCalendarDate(value);
+  if (!date) return null;
+  const daysUntilTuesday = ((2 - date.getDay() + 7) % 7) || 7;
+  date.setDate(date.getDate() + daysUntilTuesday);
+  return date;
+};
+
+/**
+ * The employee-screen setup entry is a Tuesday-only action when no event is
+ * open. A finalized event suppresses setup until the following local Tuesday;
+ * active and final-review events remain visible even when the laptop date is
+ * outside Tuesday.
+ */
+export const pieDaySetupIsAvailable = (status, date = new Date()) => {
+  const lifecycle = String(status?.status || status?.event_status || status?.event?.status || "").toLowerCase();
+  if (["active", "final_review"].includes(lifecycle)) return true;
+  if (lifecycle === "finalized") {
+    const finalizedDate = status?.event_date || status?.event?.event_date || status?.date || status?.event?.date;
+    const nextTuesday = nextTuesdayAfter(finalizedDate);
+    const today = localCalendarDate(date);
+    return Boolean(nextTuesday && today && today >= nextTuesday);
+  }
+  return isPieDayTuesday(date);
+};
+
 export const pieDayIsActive = (status, date = new Date()) => {
   if (status == null) return false;
   if (typeof status === "boolean") return status;

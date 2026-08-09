@@ -33,7 +33,7 @@ const employee = {
   blacklisted: false,
 };
 
-const setGetResponses = ({ menuItems = [], menuFailure = false } = {}) => {
+const setGetResponses = ({ menuItems = [], menuFailure = false, pieDayStatus = null, pieDayOrders = [] } = {}) => {
   axios.get.mockImplementation((url) => {
     if (url.includes("/employees?active_only=true")) {
       return Promise.resolve({ data: [employee] });
@@ -48,6 +48,14 @@ const setGetResponses = ({ menuItems = [], menuFailure = false } = {}) => {
     }
     if (url.includes("/employees/employee-1/warning-status")) {
       return Promise.resolve({ data: { blacklisted: false, show_warning: false } });
+    }
+    if (url.includes("/pie-day/status")) {
+      return pieDayStatus
+        ? Promise.resolve({ data: pieDayStatus })
+        : Promise.reject(new Error("Pie Day unavailable"));
+    }
+    if (url.includes("/pie-day/event-1/orders")) {
+      return Promise.resolve({ data: pieDayOrders });
     }
     return Promise.reject(new Error(`Unexpected GET ${url}`));
   });
@@ -77,6 +85,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   document.body.innerHTML = "";
 });
 
@@ -109,6 +118,56 @@ test("hides the active-discounts banner when no active item is discounted", asyn
   act(() => root.unmount());
 });
 
+test("keeps Pie Day setup available while closed without showing order options", async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(new Date(2026, 7, 11, 12));
+  setGetResponses({ pieDayStatus: { status: "not_started", event: null } });
+  const { container, root } = renderEmployeeSelect();
+
+  await settleEffects();
+
+  const topButton = container.querySelector('[data-testid="pie-day-top-btn"]');
+  expect(topButton).toBeTruthy();
+  expect(topButton.textContent).toContain("Set up Pie Day");
+  expect(container.querySelector('[data-testid="pie-day-banner"]')).toBeNull();
+
+  act(() => topButton.click());
+  expect(container.textContent).toContain("Use Manage Pie Day to choose a bakery and open the event for everyone.");
+  expect(container.textContent).toContain("Manage Pie Day");
+  expect(container.textContent).not.toContain("View or edit an existing order");
+  expect(container.textContent).not.toContain("View existing Pie Day orders");
+
+  const manageButton = [...container.querySelectorAll("button")].find((button) => button.textContent.includes("Manage Pie Day"));
+  act(() => manageButton.click());
+  expect(mockNavigate).toHaveBeenCalledWith("/pie-day-admin?return=employee-select");
+  act(() => root.unmount());
+});
+
+test("hides finalized Pie Day until the next Tuesday, then offers setup only", async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(new Date(2026, 7, 11, 12));
+  setGetResponses({ pieDayStatus: { id: "event-1", status: "finalized", event_date: "2026-08-11", bakery_name: "Central Bakery" } });
+  const today = renderEmployeeSelect();
+
+  await settleEffects();
+
+  expect(today.container.querySelector('[data-testid="pie-day-top-btn"]')).toBeNull();
+  expect(today.container.querySelector('[data-testid="pie-day-banner"]')).toBeNull();
+  act(() => today.root.unmount());
+
+  jest.setSystemTime(new Date(2026, 7, 18, 12));
+  const nextTuesday = renderEmployeeSelect();
+  await settleEffects();
+
+  const topButton = nextTuesday.container.querySelector('[data-testid="pie-day-top-btn"]');
+  expect(topButton.textContent).toContain("Set up Pie Day");
+  act(() => topButton.click());
+  expect(nextTuesday.container.textContent).toContain("Set up Pie Day");
+  expect(nextTuesday.container.textContent).not.toContain("View existing Pie Day orders");
+  expect(nextTuesday.container.textContent).toContain("Choose a bakery and open Pie Day for everyone");
+  act(() => nextTuesday.root.unmount());
+});
+
 test("menu-request failure does not block employee card selection", async () => {
   const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
   setGetResponses({ menuFailure: true });
@@ -126,5 +185,58 @@ test("menu-request failure does not block employee card selection", async () => 
   expect(mockSelectEmployee).toHaveBeenCalledWith(employee);
   expect(mockNavigate).toHaveBeenCalledWith("/ordering");
   consoleError.mockRestore();
+  act(() => root.unmount());
+});
+
+test("existing Pie Day picker deduplicates employees and routes to Pie Day", async () => {
+  setGetResponses({
+    pieDayStatus: { id: "event-1", status: "active", bakery_name: "Central Bakery" },
+    pieDayOrders: [
+      { id: "order-1", employee_id: "employee-1", employee_name: "Tester, Alex", status: "submitted", total_amount: 6.5 },
+      { id: "order-duplicate", employee_id: "employee-1", employee_name: "Tester, Alex", status: "submitted", total_amount: 6.5 },
+      { id: "order-cancelled", employee_id: "employee-2", employee_name: "Cancelled Card", status: "cancelled", total_amount: 3 },
+    ],
+  });
+  const { container, root } = renderEmployeeSelect();
+
+  await settleEffects();
+  act(() => container.querySelector('[data-testid="pie-day-top-btn"]').click());
+  const existingOrdersButton = [...container.querySelectorAll("button")].find((button) => button.textContent.includes("View or edit an existing order"));
+  expect(existingOrdersButton).toBeTruthy();
+  expect([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Place a new Pie Day order"))).toBeUndefined();
+  const managePieDayButton = [...container.querySelectorAll("button")].find((button) => button.textContent.includes("Manage Pie Day"));
+  expect(managePieDayButton).toBeTruthy();
+  expect(container.textContent).not.toContain("Set bakery");
+  expect(container.textContent).not.toContain("Generate Pie Day sheet");
+  act(() => managePieDayButton.click());
+  expect(mockNavigate).toHaveBeenCalledWith("/pie-day-admin?return=employee-select");
+  act(() => existingOrdersButton.click());
+  await settleEffects();
+
+  const orderCards = container.querySelectorAll('[data-testid^="pie-day-existing-order-"]');
+  expect(orderCards).toHaveLength(1);
+  await act(async () => {
+    orderCards[0].click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(mockSelectEmployee).toHaveBeenCalledWith(employee);
+  expect(mockNavigate).toHaveBeenCalledWith("/pie-day");
+  act(() => root.unmount());
+});
+
+test("final-review Pie Day picker keeps personal editing read-only", async () => {
+  setGetResponses({
+    pieDayStatus: { id: "event-1", status: "final_review", bakery_name: "Central Bakery" },
+    pieDayOrders: [{ id: "order-1", employee_id: "employee-1", employee_name: "Tester, Alex", status: "submitted", total_amount: 6.5 }],
+  });
+  const { container, root } = renderEmployeeSelect();
+
+  await settleEffects();
+  act(() => container.querySelector('[data-testid="pie-day-banner"]').click());
+  await settleEffects();
+  const newOrderButton = [...container.querySelectorAll("button")].find((button) => button.textContent.includes("Place a new Pie Day order"));
+  expect(newOrderButton).toBeUndefined();
+  expect(container.textContent).toContain("View existing Pie Day orders");
   act(() => root.unmount());
 });

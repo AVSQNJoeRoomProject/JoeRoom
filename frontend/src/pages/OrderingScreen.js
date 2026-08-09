@@ -15,12 +15,13 @@ import {
   ChevronRight,
   Beer,
   Gift,
+  Utensils,
 } from "lucide-react";
 import { toast } from "sonner";
 import AppHeader from "../components/layout/AppHeader";
 import TouchNumberInput from "../components/ui/TouchNumberInput";
 import { canAddBeerShoutItem, formatBeerShoutExpiry, getBeerShoutCartBreakdown, getBeerShoutCartTotal, getBeerShoutExpiry, getUnusuallyLargeCartItems, requiresLargeOrderConfirmation, shouldOfferBeerShout } from "../features/beerShout/beerShoutUi";
-import { PIE_DAY_CATEGORY, pieDayOrderingIsOpen } from "../features/pieDay/pieDayUi";
+import { pieDayOrderingIsOpen } from "../features/pieDay/pieDayUi";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -36,7 +37,6 @@ const CATEGORIES = [
   "Drinks (Non Alcoholic)",
   "Drinks (Alcoholic)",
   "Freezer Items",
-  PIE_DAY_CATEGORY,
 ];
 const PRICE_GROUPS = [
   "$0.50",
@@ -50,6 +50,12 @@ const PRICE_GROUPS = [
   "$4.50",
   "$5.00",
 ];
+
+const normalisePieDayOrder = (value) => {
+  const order = Array.isArray(value) ? value[0] : value?.order || value?.current_order || value;
+  if (!order || String(order.status || "").toLowerCase() === "cancelled") return null;
+  return order.id || order.order_id || order.items?.length || order.lines?.length ? order : null;
+};
 
 const OrderingScreen = () => {
   const {
@@ -84,6 +90,7 @@ const OrderingScreen = () => {
   const [shoutCheckoutId, setShoutCheckoutId] = useState(null);
   const [showLargeOrderConfirm, setShowLargeOrderConfirm] = useState(false);
   const [pieDayStatus, setPieDayStatus] = useState(null);
+  const [pieDayOrder, setPieDayOrder] = useState(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -97,6 +104,9 @@ const OrderingScreen = () => {
     };
 
     loadData();
+  // The local load helpers intentionally stay outside this effect so the
+  // initial load and employee-change load share the same refresh behavior.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentEmployee, navigate]);
 
   useEffect(() => {
@@ -107,6 +117,9 @@ const OrderingScreen = () => {
       window.removeEventListener("focus", refresh);
       window.clearInterval(timer);
     };
+  // Install one focus/interval refresh listener; the helper reads the current
+  // employee from this render and the next employee change runs the main load.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadMenuItems = async () => {
@@ -131,9 +144,22 @@ const OrderingScreen = () => {
   const loadPieDayStatus = async () => {
     try {
       const response = await axios.get(`${API}/pie-day/status`);
-      setPieDayStatus(response.data);
+      const status = response.data;
+      setPieDayStatus(status);
+      const eventId = status?.event?.id || status?.id || status?.event_id;
+      if (!eventId || !currentEmployee?.id || !pieDayOrderingIsOpen(status)) {
+        setPieDayOrder(null);
+        return;
+      }
+      try {
+        const orderResponse = await axios.get(`${API}/pie-day/${eventId}/orders/${currentEmployee.id}`);
+        setPieDayOrder(normalisePieDayOrder(orderResponse.data));
+      } catch {
+        setPieDayOrder(null);
+      }
     } catch {
       setPieDayStatus(null);
+      setPieDayOrder(null);
     }
   };
   const [quickPickItems, setQuickPickItems] = useState([]);
@@ -245,11 +271,6 @@ const OrderingScreen = () => {
     if (value) setSelectedCategory(ALL_ITEMS_KEY);
   };
   const handleCategorySelect = (category) => {
-    if (category === PIE_DAY_CATEGORY) {
-      setIsBrowseOpen(false);
-      navigate("/pie-day");
-      return;
-    }
     setSelectedCategory(category);
     setSearchQuery("");
     setIsBrowseOpen(false);
@@ -291,9 +312,9 @@ const OrderingScreen = () => {
   const displayCartTotal = getBeerShoutCartTotal(cartTotal, selectedShout, cart);
   const canAddItemToSelectedShout = (item) => canAddBeerShoutItem(cart, item, selectedShout);
   const pieDayVisible = pieDayOrderingIsOpen(pieDayStatus);
-  const displayedGroups = browseMode === "category"
-    ? CATEGORIES.filter((category) => category !== PIE_DAY_CATEGORY || pieDayVisible)
-    : PRICE_GROUPS;
+  const pieDayActionLabel = pieDayOrder ? "View/edit Pie Day" : "Order Pie Day";
+  const pieDayBakeryName = pieDayStatus?.bakery_name || pieDayStatus?.bakery || pieDayStatus?.event?.bakery_name || "the Tuesday bakery";
+  const displayedGroups = browseMode === "category" ? CATEGORIES : PRICE_GROUPS;
   return (
     <>
       <div
@@ -432,7 +453,7 @@ const OrderingScreen = () => {
                   <LayoutGrid className="h-5 w-5" />
                   <span className="hidden sm:inline">Categories</span>
                 </button>
-                <div className="flex h-14 min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 sm:gap-3 sm:px-3">
+                <div className="flex h-auto min-h-14 min-w-0 flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 sm:gap-3 sm:px-3">
                   {currentEmployee.photo ? (
                     <img src={currentEmployee.photo} alt="" className="h-8 w-8 shrink-0 rounded-full object-cover ring-2 ring-emerald-200" />
                   ) : (
@@ -452,8 +473,10 @@ const OrderingScreen = () => {
                   ) : (
                     <button type="button" data-testid="start-beer-shout-btn" onClick={() => setStartShoutOpen(true)} className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-2.5 text-xs font-bold text-white shadow-sm hover:bg-amber-600"><Beer className="h-3.5 w-3.5" />Start Beer Shout</button>
                   )}
+                  {pieDayVisible && <button type="button" data-testid="open-pie-day-btn" onClick={() => navigate("/pie-day")} aria-label={pieDayActionLabel} className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-bold text-amber-900 shadow-sm hover:bg-amber-100"><Utensils className="h-3.5 w-3.5" />{pieDayActionLabel}</button>}
                 </div>
               </div>
+              {pieDayVisible && <div data-testid="pie-day-active-banner" className="mt-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950"><Utensils className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" /><p><strong>Pie Day is open at {pieDayBakeryName}.</strong> {pieDayOrder ? "Use View/edit Pie Day to check or replace this card’s order." : "Use Order Pie Day to choose bakery items."}</p></div>}
               <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:gap-3">
                 <label className="relative min-w-0">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
@@ -533,7 +556,9 @@ const OrderingScreen = () => {
                   ) : (
                     <button type="button" onClick={() => setStartShoutOpen(true)} className="flex h-10 items-center justify-center gap-2 rounded-lg bg-amber-500 px-3 text-sm font-bold text-white shadow-sm hover:bg-amber-600"><Beer className="h-4 w-4" />Start Beer Shout</button>
                   )}
+                  {pieDayVisible && <button type="button" onClick={() => navigate("/pie-day")} aria-label={pieDayActionLabel} className="flex h-10 items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 text-sm font-bold text-amber-900 shadow-sm hover:bg-amber-100"><Utensils className="h-4 w-4" />{pieDayActionLabel}</button>}
                 </div>
+                {pieDayVisible && <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950"><Utensils className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" /><p><strong>Pie Day is open at {pieDayBakeryName}.</strong> {pieDayOrder ? "Use View/edit Pie Day to check or replace this card’s order." : "Use Order Pie Day to choose bakery items."}</p></div>}
               </div>
 
               {selectedShout && <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-indigo-950"><span className="flex items-center gap-2 font-semibold"><Gift className="h-5 w-5" />Using {selectedShout.shouter_name}&apos;s shout — only Alcoholic drinks are free.</span><button type="button" onClick={() => { setSelectedShout(null); setShoutCheckoutId(null); }} className="text-sm font-bold underline">Buy normally</button></div>}

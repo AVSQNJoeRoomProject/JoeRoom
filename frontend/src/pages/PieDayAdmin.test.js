@@ -1,0 +1,97 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import * as pieDayApi from "../features/pieDay/pieDayApi";
+import PieDayAdmin from "./PieDayAdmin";
+
+const mockNavigate = jest.fn();
+const mockLocation = { search: "" };
+
+jest.mock("react-router-dom", () => ({
+  useLocation: () => mockLocation,
+  useNavigate: () => mockNavigate,
+}), { virtual: true });
+
+jest.mock("../features/pieDay/pieDayApi", () => ({
+  cancelPieDayReview: jest.fn(),
+  createPieDayMenuItem: jest.fn(),
+  createPieDayReview: jest.fn(),
+  deletePieDayMenuItem: jest.fn(),
+  permanentlyDeletePieDayMenuItem: jest.fn(),
+  downloadPieDayFinal: jest.fn(),
+  finalizePieDay: jest.fn(),
+  getPieDayMenu: jest.fn(),
+  getPieDayOrders: jest.fn(),
+  getPieDayStatus: jest.fn(),
+  startPieDay: jest.fn(),
+  updatePieDayConfig: jest.fn(),
+  updatePieDayMenuItem: jest.fn(),
+  archivePieDayBakery: jest.fn(),
+  permanentlyDeletePieDayBakery: jest.fn(),
+  createPieDayBakery: jest.fn(),
+  createPieDayRefund: jest.fn(),
+  getPieDayBakeries: jest.fn(),
+  getPieDayHistory: jest.fn(),
+  importPieDayBakeries: jest.fn(),
+  previewPieDayBakeryImport: jest.fn(),
+  restartPieDay: jest.fn(),
+  updatePieDayBakery: jest.fn(),
+}));
+
+global.IS_REACT_ACT_ENVIRONMENT = true;
+
+const renderAdmin = () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => root.render(<PieDayAdmin />));
+  return { container, root };
+};
+
+const settleLoad = async () => {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+};
+
+beforeEach(() => {
+  Object.values(pieDayApi).forEach((apiFunction) => {
+    if (typeof apiFunction !== "function") return;
+    apiFunction.mockReset();
+    apiFunction.mockResolvedValue([]);
+  });
+  pieDayApi.getPieDayStatus.mockResolvedValue({ id: "event-1", status: "active", bakery_name: "Central Bakery" });
+  mockNavigate.mockReset();
+  mockLocation.search = "";
+});
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+test("returns to employee selection for the employee-screen entry path", async () => {
+  mockLocation.search = "?return=employee-select";
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+
+  const backButton = container.querySelector('[data-testid="pie-day-admin-back-btn"]');
+  expect(backButton.textContent).toContain("Back to Employee selection");
+  act(() => backButton.click());
+  expect(mockNavigate).toHaveBeenCalledWith("/employee-select");
+  act(() => root.unmount());
+});
+
+test("keeps the committee centre as the safe default return", async () => {
+  mockLocation.search = "?return=unrecognised";
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+
+  const backButton = container.querySelector('[data-testid="pie-day-admin-back-btn"]');
+  expect(backButton.textContent).toContain("Back to Committee centre");
+  act(() => backButton.click());
+  expect(mockNavigate).toHaveBeenCalledWith("/committee-dashboard");
+  act(() => root.unmount());
+});

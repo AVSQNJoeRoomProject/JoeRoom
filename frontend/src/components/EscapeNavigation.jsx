@@ -46,7 +46,10 @@ export default function EscapeNavigation() {
         return;
       }
 
-      const target = BACK_TARGETS[location.pathname];
+      const requestedReturn = new URLSearchParams(location.search).get('return');
+      const target = ['/pie-day-admin', '/pie-day-review'].includes(location.pathname) && requestedReturn === 'employee-select'
+        ? '/employee-select'
+        : BACK_TARGETS[location.pathname];
       if (target) {
         event.preventDefault();
         navigate(target);
@@ -55,7 +58,7 @@ export default function EscapeNavigation() {
 
     window.addEventListener('keydown', handleEscape);
     return () => window.removeEventListener('keydown', handleEscape);
-  }, [location.pathname, navigate]);
+  }, [location.pathname, location.search, navigate]);
 
   return null;
 }
