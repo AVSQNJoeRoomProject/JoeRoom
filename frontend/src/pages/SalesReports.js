@@ -128,13 +128,57 @@ const Metric = ({ label, value, tone = "emerald" }) => <div className={`rounded-
 const Panel = ({ title, icon, children }) => <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex items-center gap-2 text-slate-900">{icon}<h2 className="text-xl font-bold">{title}</h2></div>{children}</section>;
 const ItemRows = ({ rows, slow = false }) => <div className="space-y-2">{rows.length ? rows.map((row) => <div key={row.item_id} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3"><div className="min-w-0"><p className="truncate font-semibold text-slate-900">{row.item_name}</p><p className="text-sm text-slate-500">{slow ? (row.never_sold ? "Never sold" : `Last sold ${row.last_sold_at.slice(0, 10)}`) : `${row.total_quantity} sold`}</p></div><p className="shrink-0 font-bold text-emerald-700">${row.total_revenue.toFixed(2)}</p></div>) : <p className="py-6 text-center text-slate-500">Nothing to show.</p>}</div>;
 
+const CollapsiblePieDayEvent = ({ event, index }) => {
+  const eventKey = event.id || event.event_date || index;
+  return (
+    <details data-testid={`pie-day-sales-event-${eventKey}`} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <summary className="cursor-pointer list-none p-5 hover:bg-slate-50">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900">{event.event_date || "Undated Pie Day"} &middot; {event.bakery_name || "Bakery"}</h2>
+            <p className="mt-1 text-sm text-slate-500">{event.orders.length} order{event.orders.length === 1 ? "" : "s"} &middot; Gross ${money(event.gross_sales)} &middot; Refunds/credits ${money(event.refunds)}</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <strong className="text-xl text-emerald-700">${money(event.net_sales)} net</strong>
+            <span className="text-sm font-semibold text-slate-500">View details</span>
+          </div>
+        </div>
+      </summary>
+      <div className="border-t border-slate-200 p-5">
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="rounded-xl bg-slate-50 p-4">
+            <h3 className="font-bold text-slate-900">Bakery items supplied</h3>
+            <div className="mt-2 space-y-2">
+              {event.items.length ? event.items.map((item) => <div key={item.item_id || item.item_name} className="flex justify-between gap-3 text-sm"><span>{item.quantity} &times; {item.item_name}</span><strong>${money(item.value)}</strong></div>) : <p className="text-sm text-slate-500">No item details recorded.</p>}
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-4">
+            <h3 className="font-bold text-slate-900">Employee orders</h3>
+            <div className="mt-2 space-y-2">
+              {event.orders.length ? event.orders.map((order, orderIndex) => <details key={order.id || orderIndex} className="rounded-lg bg-white p-3">
+                <summary className="cursor-pointer list-none">
+                  <div className="flex justify-between gap-3"><span className="font-semibold">{order.employee_name}</span><strong>${money(order.current_total)}</strong></div>
+                </summary>
+                <div className="mt-2 border-t border-slate-100 pt-2 text-sm text-slate-600">
+                  {order.current_lines.length ? order.current_lines.map((line, lineIndex) => <div key={line.menu_item_id || line.item_name || lineIndex} className="flex justify-between gap-3"><span>{line.quantity} &times; {line.item_name}</span><span>${money(line.value)}</span></div>) : <p>No item details recorded.</p>}
+                  {order.adjustments?.length > 0 && <p className="mt-2 text-xs font-semibold text-amber-800">This order includes an append-only correction.</p>}
+                </div>
+              </details>) : <p className="text-sm text-slate-500">No individual orders recorded.</p>}
+            </div>
+          </div>
+        </div>
+      </div>
+    </details>
+  );
+};
+
 const PieDaySalesPanel = ({ loading, error, report, filters, setFilters, retry }) => {
   if (loading && !report.events.length) return <div data-testid="pie-day-sales-report" className="py-20 text-center text-xl text-slate-500">Loading Pie Day history...</div>;
   if (error && !report.events.length) return <section data-testid="pie-day-sales-report" className="rounded-2xl border border-amber-200 bg-amber-50 p-8 text-center"><p className="text-lg font-semibold text-amber-900">Pie Day history could not be loaded.</p><button type="button" onClick={retry} className="mt-4 min-h-11 rounded-xl bg-amber-600 px-5 font-bold text-white">Try again</button></section>;
   return <section data-testid="pie-day-sales-report" className="space-y-6">
     <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm"><div className="flex flex-col gap-3 sm:flex-row sm:items-end"><div className="flex-1"><p className="text-sm font-bold uppercase tracking-wide text-amber-800">Finalized bakery history</p><p className="mt-1 text-sm text-amber-950">Pie Day is recorded separately from ordinary Joe Room sales. Date filters include both dates.</p></div><label className="text-sm font-semibold text-amber-950">From<input type="date" value={filters.start_date} onChange={(event) => setFilters((current) => ({ ...current, start_date: event.target.value }))} className="mt-1 block h-11 rounded-xl border border-amber-300 bg-white px-3" /></label><label className="text-sm font-semibold text-amber-950">To<input type="date" value={filters.end_date} onChange={(event) => setFilters((current) => ({ ...current, end_date: event.target.value }))} className="mt-1 block h-11 rounded-xl border border-amber-300 bg-white px-3" /></label><button type="button" onClick={() => setFilters({ start_date: "", end_date: "" })} className="min-h-11 rounded-xl border border-amber-300 bg-white px-4 font-bold text-amber-900">All dates</button><button type="button" onClick={retry} disabled={loading} className="min-h-11 rounded-xl border border-amber-300 bg-white px-4 font-bold text-amber-900 disabled:opacity-50">{loading ? "Refreshing..." : "Refresh"}</button></div></div>
     <div className="grid gap-3 sm:grid-cols-4"><Metric label="Gross bakery sales" value={`$${money(report.totals.gross_sales)}`} tone="amber" /><Metric label="Refunds and credits" value={`$${money(report.totals.refunds)}`} tone="amber" /><Metric label="Net Pie Day sales" value={`$${money(report.totals.net_sales)}`} /><Metric label="Orders" value={report.totals.order_count} /></div>
-    {report.events.length ? report.events.map((event) => <article key={event.id || event.event_date} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-bold text-slate-900">{event.event_date || "Undated Pie Day"} · {event.bakery_name || "Bakery"}</h2><p className="mt-1 text-sm text-slate-500">{event.orders.length} order{event.orders.length === 1 ? "" : "s"} · Gross ${money(event.gross_sales)} · Refunds/credits ${money(event.refunds)}</p></div><strong className="text-xl text-emerald-700">${money(event.net_sales)} net</strong></div><div className="mt-4 grid gap-4 lg:grid-cols-2"><div className="rounded-xl bg-slate-50 p-4"><h3 className="font-bold text-slate-900">Bakery items supplied</h3><div className="mt-2 space-y-2">{event.items.length ? event.items.map((item) => <div key={item.item_id || item.item_name} className="flex justify-between gap-3 text-sm"><span>{item.quantity} × {item.item_name}</span><strong>${money(item.value)}</strong></div>) : <p className="text-sm text-slate-500">No item details recorded.</p>}</div></div><div className="rounded-xl bg-slate-50 p-4"><h3 className="font-bold text-slate-900">Employee orders</h3><div className="mt-2 space-y-2">{event.orders.length ? event.orders.map((order, index) => <details key={order.id || index} className="rounded-lg bg-white p-3"><summary className="cursor-pointer list-none"><div className="flex justify-between gap-3"><span className="font-semibold">{order.employee_name}</span><strong>${money(order.current_total)}</strong></div></summary><div className="mt-2 border-t border-slate-100 pt-2 text-sm text-slate-600">{order.current_lines.length ? order.current_lines.map((line, lineIndex) => <div key={line.menu_item_id || line.item_name || lineIndex} className="flex justify-between gap-3"><span>{line.quantity} × {line.item_name}</span><span>${money(line.value)}</span></div>) : <p>No item details recorded.</p>}{order.adjustments?.length > 0 && <p className="mt-2 text-xs font-semibold text-amber-800">This order includes an append-only correction.</p>}</div></details>) : <p className="text-sm text-slate-500">No individual orders recorded.</p>}</div></div></div></article>) : <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">No finalized Pie Day events match these dates.</div>}
+    {report.events.length ? report.events.map((event, index) => <CollapsiblePieDayEvent key={event.id || event.event_date || index} event={event} index={index} />) : <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">No finalized Pie Day events match these dates.</div>}
   </section>;
 };
 

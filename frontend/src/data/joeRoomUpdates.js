@@ -31,20 +31,20 @@ export const JOE_ROOM_UPDATES = [
     ]
   },
   {
+    "version": "2.1.1",
+    "releasedOn": "2026-08-10",
+    "major": [],
+    "minor": [
+      "Pie Day sales history in Sales analysis is now collapsed by event, so the committee can scan dates and totals quickly and tap an event to view its bakery items and employee orders."
+    ]
+  },
+  {
     "version": "2.0.3",
     "releasedOn": "2026-08-06",
     "major": [],
     "minor": [
       "Billing freezes now email the tick-transfer workbook and the aggregate Sales Analysis PDF together, while keeping the workbook download and permanent snapshot available if delivery fails.",
       "The employee card screen now clearly shows when one or more menu items have active discounts, without blocking card selection if menu details cannot load."
-    ]
-  },
-  {
-    "version": "2.0.2",
-    "releasedOn": "2026-08-02",
-    "major": [],
-    "minor": [
-      "Receipt reading now works in the installed Windows app as well as development mode, with manual entry still available when an image cannot be read."
     ]
   }
 ];

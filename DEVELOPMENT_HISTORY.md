@@ -109,6 +109,19 @@ shown in the app; developer entries remain technical history only.
 {
   "archive": [
     {
+      "version": "2.1.1",
+      "releasedOn": "2026-08-10",
+      "major": [],
+      "minor": [
+        {
+          "text": "Pie Day sales history in Sales analysis is now collapsed by event, so the committee can scan dates and totals quickly and tap an event to view its bakery items and employee orders.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
+    {
       "version": "2.1.0",
       "releasedOn": "2026-08-11",
       "major": [],
