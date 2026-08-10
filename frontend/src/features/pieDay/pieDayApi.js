@@ -95,3 +95,5 @@ export const importPieDayBakeries = async (file) => {
 export const getPieDayHistory = async () => unwrap(await axios.get(`${PIE_DAY_API}/history`));
 
 export const createPieDayRefund = async (eventId, payload) => unwrap(await axios.post(`${PIE_DAY_API}/${eventId}/refunds`, payload));
+
+export const createPieDayOrderAdjustment = async (eventId, orderId, payload) => unwrap(await axios.post(`${PIE_DAY_API}/${eventId}/orders/${orderId}/adjustments`, payload));

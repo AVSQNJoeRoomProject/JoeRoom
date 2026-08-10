@@ -48,7 +48,7 @@ If the bakery catalogue is still in the old Excel workbook, use **Import bakery 
 1. In **Pie Day bakery**, select **Generate Pie Day review**. Ordering pauses while the committee checks the in-app item quantities, employee amounts, bakery prices, and affected orders. The review has separate aggregate and individual tabs; no Pie Day order workbook is created.
 2. If something is wrong or unavailable, cancel the review, edit the menu, and generate the review again. JoeRoom shows affected orders that need reconfirmation. If the bakery itself must change, use **Cancel and choose a different bakery**; the old event is retained as cancelled and its reservations are released.
 3. When the phone order is correct, select **Finalize order & end Pie Day**. This freezes the item and employee totals, releases temporary reservations without double-charging, and records separate Pie Day ledger entries.
-4. The finalized screen records immutable aggregate totals and individual order snapshots in the app. Pie Day history remains committee-only. A rare refund is recorded as a separate append-only negative entry with a reason and immediately credits the employee balance; the original charge is never rewritten.
+4. The finalized screen records immutable aggregate totals and individual order snapshots in the app. Pie Day history remains committee-only. To fix a bakery shortage, a missing item, or a price difference, expand the employee order in the newest history entry and choose **Refund or adjust this order**. Set the quantity supplied and price for each item, enter a reason, and review the balance change before saving. A lower total immediately credits the employee; a higher total adds a Pie Day charge. The original charge is never rewritten: each correction is an append-only audit entry. Older frozen history is read-only; an older event is correctable only while it has not yet been exported and its balance is still open.
 
 ### Pie Day billing
 
@@ -197,7 +197,7 @@ Do not remove a person from `Print BILLS` merely to clear a JoeRoom balance. Rem
 
 ## Reports
 
-Use **Sales Reports** to view sales by employee, item, or category. Use **Inventory Reports** to review current stock, low stock, and stock history. Check report date ranges before sharing or relying on a report.
+Use **Sales Reports** to view sales by employee, item, or category. Its read-only **Pie Day** tab shows finalized bakery totals and individual orders. Use **Inventory Reports** to review current stock, low stock, and stock history. Its read-only **Pie Day items** tab shows external bakery quantities and never changes JoeRoom stock. Check report date ranges before sharing or relying on a report.
 
 ## Backups, restore, and PC moves
 

@@ -137,6 +137,66 @@ def test_refund_is_append_only_and_billing_uses_pie_day_bills_column():
         assert history_entry["individual_snapshot"][0]["employee_name"] == "Refund Tester"
 
 
+def test_finalized_order_adjustment_supports_item_refund_and_price_correction():
+    reset_database()
+    with TestClient(app) as client:
+        client.post("/api/setup", json={"committee_pin": "1234"})
+        employee = client.post("/api/employees", json={
+            "service_number": "P-003", "first_name": "Item", "last_name": "Correction", "display_name": "Item Correction",
+        }).json()
+        event = client.post("/api/pie-day/start", json={
+            "bakery_name": "The Pie Shop", "menu_items": [
+                {"name": "Steak pie", "price": 8.0}, {"name": "Donut", "price": 3.0},
+            ],
+        }).json()
+        menu_by_name = {item["name"]: item["id"] for item in event["menu_items"]}
+        steak_id = menu_by_name["Steak pie"]
+        donut_id = menu_by_name["Donut"]
+        order = client.post(f"/api/pie-day/{event['id']}/orders", json={
+            "employee_id": employee["id"], "items": [
+                {"menu_item_id": steak_id, "quantity": 2}, {"menu_item_id": donut_id, "quantity": 1},
+            ],
+        }).json()
+        assert client.post(f"/api/pie-day/{event['id']}/review/generate").status_code == 200
+        assert client.post(f"/api/pie-day/{event['id']}/finalize").status_code == 200
+        first = client.post(f"/api/pie-day/{event['id']}/orders/{order['id']}/adjustments", json={
+            "request_id": "adjustment-1", "reason": "One steak pie unavailable", "lines": [
+                {"menu_item_id": steak_id, "quantity": 1, "unit_price": 8.0},
+                {"menu_item_id": donut_id, "quantity": 1, "unit_price": 3.0},
+            ],
+        })
+        assert first.status_code == 200, first.text
+        assert first.json()["adjustment_type"] == "refund"
+        assert first.json()["delta"] == -8.0
+        assert client.get(f"/api/employees/{employee['id']}").json()["balance"] == 11.0
+        retry = client.post(f"/api/pie-day/{event['id']}/orders/{order['id']}/adjustments", json={
+            "request_id": "adjustment-1", "reason": "One steak pie unavailable", "lines": [
+                {"menu_item_id": steak_id, "quantity": 1, "unit_price": 8.0},
+                {"menu_item_id": donut_id, "quantity": 1, "unit_price": 3.0},
+            ],
+        })
+        assert retry.status_code == 200
+        assert retry.json()["idempotent"] is True
+        assert client.get(f"/api/employees/{employee['id']}").json()["balance"] == 11.0
+        second = client.post(f"/api/pie-day/{event['id']}/orders/{order['id']}/adjustments", json={
+            "request_id": "adjustment-2", "reason": "Bakery confirmed a higher donut price", "lines": [
+                {"menu_item_id": steak_id, "quantity": 1, "unit_price": 8.0},
+                {"menu_item_id": donut_id, "quantity": 1, "unit_price": 4.0},
+            ],
+        })
+        assert second.status_code == 200, second.text
+        assert second.json()["adjustment_type"] == "additional_charge"
+        assert second.json()["delta"] == 1.0
+        assert client.get(f"/api/employees/{employee['id']}").json()["balance"] == 12.0
+        history = client.get("/api/pie-day/history").json()[0]
+        order_history = history["individual_snapshot"][0]
+        assert order_history["original_total"] == 19.0
+        assert order_history["net_total"] == 12.0
+        assert order_history["current_lines"][0]["quantity"] == 1
+        assert history["refunds"] == 8.0
+        assert history["adjustment_charges"] == 1.0
+
+
 def test_bakery_catalogue_reuses_location_menu_when_starting():
     reset_database()
     with TestClient(app) as client:

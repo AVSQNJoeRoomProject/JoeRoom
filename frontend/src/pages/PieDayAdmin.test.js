@@ -29,6 +29,7 @@ jest.mock("../features/pieDay/pieDayApi", () => ({
   permanentlyDeletePieDayBakery: jest.fn(),
   createPieDayBakery: jest.fn(),
   createPieDayRefund: jest.fn(),
+  createPieDayOrderAdjustment: jest.fn(),
   getPieDayBakeries: jest.fn(),
   getPieDayHistory: jest.fn(),
   importPieDayBakeries: jest.fn(),
@@ -101,6 +102,7 @@ test("shows JSON aggregate and individual review tabs without workbook downloads
     id: "event-1",
     status: "final_review",
     bakery_name: "Central Bakery",
+    bakery_phone: "09 555 0100",
     review: {
       gross_total: 12,
       order_count: 1,
@@ -120,6 +122,10 @@ test("shows JSON aggregate and individual review tabs without workbook downloads
   expect(container.textContent).not.toContain("Download final workbook");
   expect(container.textContent).not.toContain("Draft sheet");
   expect(container.textContent).toContain("Apple pie");
+  expect(container.textContent).toContain("Pie Day order review");
+  expect(container.textContent).toContain("Confirm the bakery order");
+  expect(container.textContent).toContain("Check the combined item quantities and prices above.");
+  expect(container.textContent).toContain("09 555 0100");
   const aggregateSnapshot = container.querySelector('[data-testid="pie-day-review-aggregate"]');
   expect(aggregateSnapshot.textContent).toContain("Combined total");
   expect(aggregateSnapshot.textContent).not.toContain("Employees");
@@ -159,5 +165,32 @@ test("expands finalized history with immutable aggregate and individual snapshot
   expect(individualSnapshot.textContent).toContain("Pat Tester");
   expect(individualSnapshot.textContent).toContain("2 × Apple pie");
   expect(container.textContent).not.toContain("Finalized JSON snapshots are read-only.");
+  act(() => root.unmount());
+});
+
+test("opens the item-level correction panel for the newest finalized order", async () => {
+  pieDayApi.getPieDayStatus.mockResolvedValue({ id: "event-3", status: "finalized", bakery_name: "Central Bakery" });
+  pieDayApi.getPieDayHistory.mockResolvedValue([{
+    id: "event-3",
+    event_date: "2026-08-11",
+    bakery_name: "Central Bakery",
+    gross_sales: 12,
+    refunds: 0,
+    net_sales: 12,
+    aggregate_snapshot: { item_totals: [{ menu_item_id: "item-1", item_name: "Apple pie", quantity: 2, total: 12 }] },
+    individual_snapshot: [{ id: "order-3", employee_name: "Pat Tester", total_amount: 12, items: [{ menu_item_id: "item-1", menu_item_name: "Apple pie", quantity: 2, price_at_time: 6, line_total: 12 }] }],
+  }]);
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+  const historyButton = Array.from(container.querySelectorAll("nav button")).find((button) => button.textContent.includes("History"));
+  act(() => historyButton.click());
+  const adjustButton = Array.from(container.querySelectorAll("button")).find((button) => button.textContent.includes("Refund or adjust this order"));
+  act(() => adjustButton.click());
+  expect(container.textContent).toContain("Refund or adjust Pat Tester");
+  expect(container.textContent).toContain("Quantity supplied");
+  expect(container.textContent).toContain("Price each");
+  expect(container.querySelector('input[inputmode="numeric"]')).not.toBeNull();
+  expect(container.querySelector('input[inputmode="decimal"]')).not.toBeNull();
   act(() => root.unmount());
 });

@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Package, AlertTriangle, Download, Printer } from 'lucide-react';
+import { ArrowLeft, Package, AlertTriangle, Download, Printer, Utensils } from 'lucide-react';
 import { toast } from 'sonner';
+import { getPieDayHistory } from '../features/pieDay/pieDayApi';
+import { buildPieDayReport } from '../features/pieDay/pieDayReportData';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -11,6 +13,9 @@ const InventoryReports = () => {
   const [reportType, setReportType] = useState('current');
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [pieDayLoaded, setPieDayLoaded] = useState(false);
+  const [pieDayError, setPieDayError] = useState(false);
+  const [pieDayHistory, setPieDayHistory] = useState([]);
   const navigate = useNavigate();
 
   const loadReport = async (type) => {
@@ -25,17 +30,27 @@ const InventoryReports = () => {
       } else if (type === 'history') {
         const response = await axios.get(`${API}/inventory/history`);
         setData(response.data);
+      } else if (type === 'pie-day') {
+        setPieDayError(false);
+        const history = await getPieDayHistory();
+        setPieDayHistory(history);
+        setData([]);
+        setPieDayLoaded(true);
       }
     } catch (error) {
       console.error('Failed to load report:', error);
+      if (type === 'pie-day') setPieDayError(true);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
+    if (reportType === 'pie-day' && pieDayLoaded) return;
     loadReport(reportType);
-  }, [reportType]);
+  }, [reportType, pieDayLoaded]);
+
+  const pieDayReport = reportType === 'pie-day' ? buildPieDayReport(pieDayHistory) : null;
 
   const exportLowStock = async () => {
     try {
@@ -146,6 +161,14 @@ const InventoryReports = () => {
             >
               History
             </button>
+            <button
+              data-testid="pie-day-items-tab"
+              onClick={() => setReportType('pie-day')}
+              className={`h-14 px-8 font-semibold rounded-xl transition-all ${reportType === 'pie-day' ? 'bg-amber-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
+            >
+              <Utensils className="w-5 h-5 inline-block mr-2" />
+              Pie Day items
+            </button>
           </div>
 
           {reportType === 'low-stock' && data.length > 0 && (
@@ -171,7 +194,9 @@ const InventoryReports = () => {
         </div>
 
         {/* Report Content */}
-        {loading ? (
+        {reportType === 'pie-day' ? (
+          <PieDayInventoryContent loading={loading} error={pieDayError} report={pieDayReport} retry={() => loadReport('pie-day')} />
+        ) : loading ? (
           <div className="text-center py-20 text-xl text-slate-500">Loading report...</div>
         ) : data.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
@@ -266,6 +291,19 @@ const InventoryReports = () => {
       </div>
     </div>
   );
+};
+
+const money = (value) => Number(value || 0).toFixed(2);
+
+const PieDayInventoryContent = ({ loading, error, report, retry }) => {
+  if (loading && !report?.events?.length) return <div data-testid="pie-day-inventory-report" className="text-center py-20 text-xl text-slate-500">Loading Pie Day items...</div>;
+  if (error && !report?.events?.length) return <div data-testid="pie-day-inventory-report" className="rounded-2xl border border-amber-200 bg-amber-50 p-12 text-center"><p className="text-xl font-semibold text-amber-900">Pie Day history could not be loaded.</p><button type="button" onClick={retry} className="mt-4 min-h-11 rounded-xl bg-amber-600 px-5 font-bold text-white">Try again</button></div>;
+  const items = report?.items || [];
+  return <section data-testid="pie-day-inventory-report" className="space-y-5">
+    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 shadow-sm"><h2 className="text-2xl font-bold text-amber-950">Pie Day items</h2><p className="mt-1 text-sm text-amber-900"><strong>External bakery quantities — not JoeRoom stock.</strong> These values are supplied by the bakery and do not affect low-stock or restocking reports.</p><button type="button" onClick={retry} disabled={loading} className="mt-4 min-h-11 rounded-xl border border-amber-300 bg-white px-4 font-bold text-amber-900 disabled:opacity-50">{loading ? 'Refreshing...' : 'Refresh Pie Day history'}</button></div>
+    <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-sm font-semibold uppercase tracking-wide text-slate-500">Events</p><p className="mt-2 text-3xl font-bold text-amber-700">{report?.events?.length || 0}</p></div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-sm font-semibold uppercase tracking-wide text-slate-500">Bakery items</p><p className="mt-2 text-3xl font-bold text-amber-700">{items.length}</p></div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-sm font-semibold uppercase tracking-wide text-slate-500">Net bakery value</p><p className="mt-2 text-3xl font-bold text-emerald-700">${money(report?.totals?.net_sales)}</p></div></div>
+    {items.length ? <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="overflow-x-auto"><table className="w-full min-w-[620px]"><thead className="border-b border-slate-200 bg-slate-50"><tr><th className="px-6 py-4 text-left text-sm font-bold uppercase text-slate-700">Bakery item</th><th className="px-6 py-4 text-right text-sm font-bold uppercase text-slate-700">Quantity supplied</th><th className="px-6 py-4 text-right text-sm font-bold uppercase text-slate-700">Value</th><th className="px-6 py-4 text-left text-sm font-bold uppercase text-slate-700">Latest event</th></tr></thead><tbody className="divide-y divide-slate-200">{items.map((item) => <tr key={item.item_id || item.item_name}><td className="px-6 py-4 font-semibold text-slate-900">{item.item_name}</td><td className="px-6 py-4 text-right font-bold text-amber-800">{item.quantity}</td><td className="px-6 py-4 text-right font-bold text-emerald-700">${money(item.value)}</td><td className="px-6 py-4 text-slate-600">{item.last_event_date || '—'}</td></tr>)}</tbody></table></div></div> : <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">No finalized Pie Day items yet.</div>}
+  </section>;
 };
 
 export default InventoryReports;

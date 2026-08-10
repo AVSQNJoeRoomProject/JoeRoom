@@ -13,8 +13,8 @@ From the employee-selection screen, choose **Committee Login** and enter the com
 | Inventory | Count/adjust stock, see low-stock products, and make a shopping list. |
 | Menu Management | Add/edit/archive products, pricing, categories, stock, and reorder levels. |
 | Employee Management | Roster, balances, imports, archive/restore, and blacklist actions. |
-| Sales Reports | Sales by employee, product, or category. |
-| Inventory Reports | Current stock, low stock, and stock movement history. |
+| Sales Reports | Sales by employee, product, or category, plus a read-only **Pie Day** history tab for finalized bakery totals and individual orders. |
+| Inventory Reports | Current stock, low stock, and stock movement history, plus a read-only **Pie Day items** tab for external bakery quantities (not JoeRoom stock). |
 | Settings | PIN, email alerts, rules, backups, restore, and PC transfer. |
 
 ## Pie Day bakery workflow
@@ -32,7 +32,7 @@ Pie Day runs on Tuesday from the one shared JoeRoom laptop. It starts when staff
    Staff can use **Manage Pie Day** in the employee screen's Pie Day options to open the Pie Day administration screen directly. Its back and Escape actions return to employee selection for this entry path. The ordinary **Committee Login** button still opens the full committee dashboard.
 3. Select **Generate Pie Day review** when ready to phone the bakery. The app pauses new Pie Day edits and shows item totals, prices, employee totals, and affected orders in separate aggregate and individual tabs. Pie Day no longer creates an Excel order sheet.
 4. If the menu or prices need changing, cancel the review, edit the menu, and generate the review again. Affected people must reconfirm. If the bakery is closed or unsuitable, use **Cancel and choose a different bakery**; this releases the old event's pending charges and creates a replacement event.
-5. Select **Finalize order & end Pie Day** only after the phone order is confirmed. The final screen stores immutable aggregate and individual snapshots in the app. Pie Day history and rare refunds are committee-only; refunds are separate negative ledger records, immediately credit the employee balance, and do not rewrite the original charge.
+5. Select **Finalize order & end Pie Day** only after the phone order is confirmed. The final screen stores immutable aggregate and individual snapshots in the app. Pie Day history is committee-only. In the newest history entry, expand an employee card and choose **Refund or adjust this order** when the bakery supplies fewer items or confirms a different price. Set the actual quantity and price for each item, enter a reason, and check the preview: a lower total credits the employee and a higher total adds a Pie Day charge. The original charge remains unchanged and the correction is recorded as an append-only audit entry. Older frozen history is read-only; an older event is correctable only while it has not been exported and its balance is still open.
    After finalization, the next Tuesday can be started as a new event; the previous event remains available in Pie Day history.
 
 The next billing freeze keeps Pie Day separate in the Tick Transfer workbook under **Pie Day Bills**. It is a dollar column, not ticks, and may be copied separately into Joe Bill Manager. Normal billing-cycle snapshots and Excel exports remain unchanged.

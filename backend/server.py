@@ -979,6 +979,25 @@ class PieDayRefundRequest(BaseModel):
     order_id: Optional[str] = None
 
 
+class PieDayOrderAdjustmentLine(BaseModel):
+    menu_item_id: str
+    quantity: int = Field(ge=0)
+    unit_price: float = Field(ge=0)
+
+
+class PieDayOrderAdjustmentRequest(BaseModel):
+    """The complete corrected state for one finalized Pie Day order.
+
+    Sending the target state (rather than a client-calculated delta) lets the
+    server calculate the exact signed ledger adjustment and keeps retries
+    idempotent through ``request_id``.
+    """
+
+    request_id: str = Field(default_factory=lambda: str(uuid.uuid4()), min_length=1, max_length=120)
+    lines: List[PieDayOrderAdjustmentLine] = Field(min_length=1)
+    reason: str = Field(min_length=3, max_length=500)
+
+
 class PieDayBakeryCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=180)
     phone: str = Field(default="", max_length=80)
@@ -3878,6 +3897,54 @@ def _pie_day_snapshot_payload(event: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _pie_day_history_orders_with_adjustments(
+    snapshots: Dict[str, Any], entries: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Overlay append-only corrections on a copied history snapshot.
+
+    The event's stored order snapshot is never changed.  History consumers get
+    the original lines plus an effective view calculated from the linked
+    ledger entries, so a refund or price correction is visible without
+    rewriting the immutable finalized record.
+    """
+    original_orders = snapshots.get("individual_snapshot") or snapshots.get("order_snapshot") or []
+    orders: List[Dict[str, Any]] = []
+    for order in original_orders:
+        order_copy = dict(order)
+        original_lines = [dict(line) for line in (order.get("items") or order.get("order_items") or [])]
+        original_total = _money(order.get("total_amount", order.get("total", order.get("amount", 0))))
+        linked = [
+            entry for entry in entries
+            if entry.get("order_id") == order.get("id") or entry.get("order_id") == order.get("order_id")
+        ]
+        adjustment_total = sum(
+            (_money(entry.get("amount", 0)) for entry in linked if entry.get("entry_type") != "charge"),
+            Decimal("0.00"),
+        )
+        current_lines = [dict(line) for line in original_lines]
+        adjustment_history = []
+        for entry in linked:
+            if entry.get("entry_type") == "adjustment" and entry.get("lines"):
+                current_lines = [dict(line) for line in entry.get("lines", [])]
+            if entry.get("entry_type") != "charge":
+                adjustment_history.append({
+                    "id": entry.get("id"),
+                    "entry_type": entry.get("entry_type"),
+                    "amount": float(_money(entry.get("amount", 0))),
+                    "reason": entry.get("reason") or "",
+                    "created_at": entry.get("created_at"),
+                })
+        current_total = original_total + adjustment_total
+        order_copy["original_total"] = float(original_total)
+        order_copy["net_total"] = float(current_total)
+        order_copy["current_total"] = float(current_total)
+        order_copy["original_lines"] = original_lines
+        order_copy["current_lines"] = current_lines
+        order_copy["adjustments"] = adjustment_history
+        orders.append(order_copy)
+    return orders
+
+
 async def _pie_day_payload(event: Dict[str, Any]) -> Dict[str, Any]:
     menu = await _pie_day_menu(event["id"])
     orders = [order for order in await _pie_day_orders(event["id"]) if order.get("status") != "cancelled"]
@@ -4311,18 +4378,40 @@ async def list_pie_day_events():
 async def pie_day_history():
     events = await db.pie_day_events.find({"status": "finalized"}, {"_id": 0}).sort("finalized_at", -1).to_list(1000)
     result = []
+    latest_event_id = events[0]["id"] if events else None
     for event in events:
         entries = await db.pie_day_ledger_entries.find({"event_id": event["id"]}, {"_id": 0}).sort("created_at", 1).to_list(10000)
         refunds = await db.pie_day_refunds.find({"event_id": event["id"]}, {"_id": 0}).sort("created_at", 1).to_list(10000)
         snapshots = _pie_day_snapshot_payload(event)
+        effective_orders = _pie_day_history_orders_with_adjustments(snapshots, entries)
+        is_latest = event["id"] == latest_event_id
+        can_correct = is_latest or not any(entry.get("exported") for entry in entries)
+        adjustment_charges = sum(
+            (_money(entry.get("amount", 0)) for entry in entries if entry.get("entry_type") == "adjustment" and _money(entry.get("amount", 0)) > 0),
+            Decimal("0.00"),
+        )
+        adjustment_credits = sum(
+            (-_money(entry.get("amount", 0)) for entry in entries if entry.get("entry_type") == "adjustment" and _money(entry.get("amount", 0)) < 0),
+            Decimal("0.00"),
+        )
+        stored_refunds = sum(
+            (-_money(entry.get("amount", 0)) for entry in entries if entry.get("entry_type") == "refund"),
+            Decimal("0.00"),
+        )
         result.append({
             **{key: event.get(key) for key in ("id", "event_date", "status", "bakery_name", "bakery_phone", "bakery_address", "finalized_at")},
             "gross_sales": float(sum((_money(entry["amount"]) for entry in entries if entry.get("entry_type") == "charge"), Decimal("0.00"))),
-            "refunds": float(sum((-_money(entry["amount"]) for entry in entries if entry.get("entry_type") == "refund"), Decimal("0.00"))),
+            "refunds": float(stored_refunds + adjustment_credits),
+            "adjustment_charges": float(adjustment_charges),
+            "adjustment_credits": float(adjustment_credits),
+            "is_latest": is_latest,
+            "can_correct": can_correct,
             "net_sales": float(sum((_money(entry["amount"]) for entry in entries), Decimal("0.00"))),
             "ledger": entries,
             "refund_records": refunds,
             **snapshots,
+            "individual_snapshot": effective_orders,
+            "order_snapshot": effective_orders,
             "final_workbook_filename": event.get("final_workbook_filename"),
         })
     return result
@@ -5101,9 +5190,12 @@ async def create_pie_day_refund(event_id: str, request: PieDayRefundRequest):
         session.add(entry_record)
         session.add(refund_record)
         session.add(PieDayAuditDB(id=str(uuid.uuid4()), event_id=event_id, action="refund_created", actor="committee", details={"ledger_entry_id": ledger_id, "amount": float(amount), "reason": reason, "balance_before": float(balance_before), "balance_after": float(balance_after)}, created_at=now))
-        session.commit()
+        # Capture response payloads before commit expires SQLModel instances.
+        # Returning a model after the session closes can otherwise trigger a
+        # detached-instance refresh in the API response path.
         refund = refund_record.model_dump()
         entry = entry_record.model_dump()
+        session.commit()
     # The refund ledger and employee balance are committed above. Blacklist
     # reconciliation is ancillary; a transient failure here must not turn a
     # successful refund into an HTTP failure or make staff submit it twice.
@@ -5128,6 +5220,168 @@ async def create_pie_day_refund(event_id: str, request: PieDayRefundRequest):
         "committed_balance_before": float(balance_before),
         "committed_balance_after": float(balance_after),
         "credit_preview": credit_preview,
+    }
+
+
+@api_router.post("/pie-day/{event_id}/orders/{order_id}/adjustments")
+async def adjust_pie_day_order(event_id: str, order_id: str, request: PieDayOrderAdjustmentRequest):
+    """Correct one finalized Pie Day order with an append-only signed entry.
+
+    Committee staff submit the complete corrected quantity/price state.  The
+    server compares it with the current effective state, applies the signed
+    difference to the employee balance, and retains the original charge and
+    snapshot unchanged.
+    """
+    reason = request.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="Enter a reason for the order correction.")
+    requested_by_id = {line.menu_item_id: line for line in request.lines}
+    if len(requested_by_id) != len(request.lines):
+        raise HTTPException(status_code=422, detail="Each Pie Day item can appear only once in a correction.")
+    with Session(engine) as session:
+        _begin_immediate(session)
+        existing = session.get(PieDayLedgerEntryDB, request.request_id)
+        if existing is not None:
+            if existing.event_id != event_id or existing.order_id != order_id or existing.entry_type != "adjustment":
+                raise HTTPException(status_code=409, detail="This correction request ID has already been used.")
+            return {
+                "idempotent": True,
+                "adjustment": existing.model_dump(),
+                "ledger_entry": existing.model_dump(),
+                "delta": float(_money(existing.amount)),
+                "balance_after": float(_money(session.get(EmployeeDB, existing.employee_id).balance)),
+            }
+        event_record = session.get(PieDayEventDB, event_id)
+        if event_record is None:
+            raise HTTPException(status_code=404, detail="Pie Day event not found.")
+        if event_record.status != "finalized":
+            raise HTTPException(status_code=409, detail="Only finalized Pie Day orders can be corrected.")
+
+        event_entries = session.exec(select(PieDayLedgerEntryDB).where(PieDayLedgerEntryDB.event_id == event_id)).all()
+        finalized_events = session.exec(
+            select(PieDayEventDB).where(PieDayEventDB.status == "finalized").order_by(PieDayEventDB.finalized_at.desc())
+        ).all()
+        if finalized_events and finalized_events[0].id != event_id and any(entry.exported for entry in event_entries):
+            raise HTTPException(status_code=409, detail="Only the latest unfrozen Pie Day order can be corrected.")
+        charge_candidates = [
+            entry for entry in event_entries
+            if entry.entry_type == "charge" and entry.order_id == order_id
+        ]
+        if len(charge_candidates) != 1:
+            raise HTTPException(status_code=404, detail="No single finalized Pie Day charge was found for this order.")
+        original = charge_candidates[0]
+        original_employee_id = original.employee_id
+        original_employee_name = original.employee_name
+        original_lines = [dict(line) for line in (original.lines or [])]
+        original_by_id = {
+            str(line.get("menu_item_id") or line.get("item_id") or ""): line
+            for line in original_lines
+        }
+        if not original_by_id or "" in original_by_id:
+            raise HTTPException(status_code=409, detail="This finalized order has no correctable item details.")
+        if set(requested_by_id) != set(original_by_id):
+            raise HTTPException(status_code=422, detail="Include every originally ordered Pie Day item exactly once.")
+        linked_entries = [entry for entry in event_entries if entry.original_entry_id == original.id]
+        current_lines = original_lines
+        for entry in sorted(linked_entries, key=lambda row: row.created_at or ""):
+            if entry.entry_type == "adjustment" and entry.lines:
+                current_lines = [dict(line) for line in entry.lines]
+        current_total = _money(original.amount) + sum(
+            (_money(entry.amount) for entry in linked_entries), Decimal("0.00")
+        )
+        corrected_lines: List[Dict[str, Any]] = []
+        corrected_total = Decimal("0.00")
+        for menu_item_id, requested_line in requested_by_id.items():
+            original_line = original_by_id[menu_item_id]
+            quantity = int(requested_line.quantity)
+            original_quantity = int(original_line.get("quantity", 0))
+            if quantity > original_quantity:
+                raise HTTPException(status_code=422, detail="A correction cannot add more units than were originally ordered.")
+            unit_price = _money(requested_line.unit_price)
+            line_total = _money(unit_price * quantity)
+            corrected_lines.append({
+                "menu_item_id": menu_item_id,
+                "menu_item_name": original_line.get("menu_item_name") or original_line.get("item_name") or "Pie Day item",
+                "quantity": quantity,
+                "price_at_time": float(unit_price),
+                "unit_price": float(unit_price),
+                "line_total": float(line_total),
+            })
+            corrected_total += line_total
+        delta = _money(corrected_total - current_total)
+        if delta == Decimal("0.00"):
+            raise HTTPException(status_code=422, detail="The corrected order total is unchanged.")
+        employee = session.get(EmployeeDB, original_employee_id)
+        if employee is None:
+            raise HTTPException(status_code=404, detail="Employee not found.")
+        now = datetime.now(timezone.utc).isoformat()
+        balance_before = _money(employee.balance)
+        balance_after = balance_before + delta
+        adjustment = PieDayLedgerEntryDB(
+            id=request.request_id,
+            event_id=event_id,
+            order_id=order_id,
+            employee_id=original_employee_id,
+            employee_name=original_employee_name,
+            entry_type="adjustment",
+            amount=float(delta),
+            lines=corrected_lines,
+            original_entry_id=original.id,
+            reason=reason,
+            created_at=now,
+            exported=False,
+            exported_cycle_id=None,
+        )
+        employee.balance = float(balance_after)
+        session.add(employee)
+        session.add(adjustment)
+        refund_record = None
+        if delta < Decimal("0.00"):
+            refund_record = PieDayRefundDB(
+                id=str(uuid.uuid4()), event_id=event_id, original_ledger_entry_id=original.id,
+                ledger_entry_id=adjustment.id, employee_id=original_employee_id,
+                employee_name=original_employee_name, amount=float(-delta), reason=reason, created_at=now,
+            )
+            session.add(refund_record)
+        session.add(PieDayAuditDB(
+            id=str(uuid.uuid4()), event_id=event_id, action="order_adjusted", actor="committee",
+            details={
+                "order_id": order_id, "ledger_entry_id": adjustment.id, "reason": reason,
+                "current_total": float(current_total), "corrected_total": float(corrected_total),
+                "delta": float(delta), "balance_before": float(balance_before), "balance_after": float(balance_after),
+            }, created_at=now,
+        ))
+        # Capture the payload while the adjustment is still session-bound;
+        # SQLAlchemy expires instances on commit and a later model_dump()
+        # would attempt to refresh a detached object.
+        adjustment_payload = adjustment.model_dump()
+        refund_payload = refund_record.model_dump() if refund_record else None
+        session.commit()
+    try:
+        await check_and_update_blacklist(original_employee_id)
+    except Exception:  # pragma: no cover - ancillary reconciliation
+        logging.getLogger(__name__).exception("Pie Day order correction blacklist reconciliation failed")
+    amount = abs(delta)
+    return {
+        "idempotent": False,
+        "adjustment": adjustment_payload,
+        "ledger_entry": adjustment_payload,
+        "refund": refund_payload,
+        "adjustment_type": "refund" if delta < Decimal("0.00") else "additional_charge",
+        "amount": float(amount),
+        "delta": float(delta),
+        "current_total": float(current_total),
+        "corrected_total": float(corrected_total),
+        "balance_before": float(balance_before),
+        "balance_after": float(balance_after),
+        "credit_preview": {
+            "employee_id": original_employee_id,
+            "employee_name": original_employee_name,
+            "amount": float(amount),
+            "label": "Pie Day refund credit" if delta < Decimal("0.00") else "Pie Day additional charge",
+            "balance_before": float(balance_before),
+            "balance_after": float(balance_after),
+        },
     }
 
 

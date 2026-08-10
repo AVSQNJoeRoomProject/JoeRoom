@@ -24,9 +24,11 @@ Before making a release from a later working tree, check Git status and commit a
 - **Committee controls:** Generating the in-app Pie Day review pauses ordering and provides aggregate item totals, employee totals, individual orders, and affected-order warnings in separate views. Cancelling the review reopens ordering; affected orders are marked for reconfirmation after menu changes. A bakery change requires cancelling/restarting the event, preserving the old event history and releasing its pending reservations. Pie Day review and finalization no longer create or download order workbooks; the legacy endpoint remains only for old records.
 - **Finalization regression fix:** After a Pie Day is finalized, the completed event remains read-only while the committee can select an active saved bakery and start a separate next-event draft from the same administration screen. The finalized JSON totals, individual snapshots, refunds, and history are not modified. The employee setup action stays hidden for the rest of that Tuesday and returns on the next Tuesday only, including when an older status payload supplies only the completion timestamp.
 - **History display cleanup:** Aggregate snapshots now show only the combined bakery item quantities, line totals, and combined total; individual order snapshots show each employee's total and the items they ordered. The finalized view no longer uses a sticky bottom read-only banner.
+- **Review operator guidance:** The Pie Day review is labelled as a Pie Day order review and gives the committee a short confirmation checklist: verify combined quantities and prices, call the bakery using its saved phone number, cancel and regenerate if anything changes, then arrange pickup and finalize the event.
+- **Item-level correction workflow:** The newest finalized Pie Day history entry now keeps each employee order collapsible and provides a touch-friendly **Refund or adjust this order** panel. The committee can set supplied quantities and actual prices per item; a lower total credits the employee, a higher total adds a Pie Day charge, and every correction is append-only. Older frozen history remains read-only, while an older unfrozen entry can still be corrected when its balance has not yet been exported.
 - **Employee entry point:** The main card screen now shows a clear active/review/finalized Pie Day status. New orders use the full card directory, while viewing or editing an existing order opens a scrollable picker containing only cards with a current, non-cancelled order. Review and finalized selections open the order screen in read-only mode.
 - **Committee entry point:** The employee Pie Day popup now uses one **Manage Pie Day** action that opens Pie Day administration directly and carries a whitelisted return target back to employee selection. Ordinary Committee Login continues to open the dashboard.
-- **Verification:** The React production build and all 32 frontend tests passed. The required safe backend verification was attempted but could not start because this PC denied execution of `backend\\venv\\Scripts\\python.exe`; the temporary-database backend tests remain queued for the next available environment.
+- **Verification:** The React production build and all 37 frontend tests passed. The required safe backend verification passed with 58 tests using temporary databases (including 9 Pie Day tests). The run reported only existing deprecation notices and a harmless workbook-reader cleanup warning.
 
 ## Billing email bundle and employee discount notice — 6 August 2026
 
@@ -106,6 +108,151 @@ shown in the app; developer entries remain technical history only.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.1.0",
+      "releasedOn": "2026-08-11",
+      "major": [],
+      "minor": [
+        {
+          "text": "Pie Day can now run inside JoeRoom on the shared laptop: the committee chooses a saved bakery, employees place and edit bakery orders through the Pie Day action, and the committee reviews and finalizes the order entirely in the app.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Pie Day charges now appear in the employee balance immediately and export separately as dollar amounts in the Tick Transfer workbook under Pie Day Bills, with committee-only history and append-only refunds.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Committee members can now preview and import bakery names and priced Pie Day menus from the existing Excel catalogue, without changing an active Tuesday event.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Pie Day ordering now handles cancelled orders safely, lets a card cancel its pending order, and keeps the employee balance and pending charge in sync when an order is replaced or cancelled.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "The committee can start a new Pie Day after a previous one is finalized, while in-app aggregate and individual snapshots protect the completed record from stale changes or duplicate refunds; no new Pie Day Excel order sheet is produced.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Pie Day review and history now keep combined item quantities and prices in the aggregate view, while each individual snapshot shows the employee total and the items they ordered; finalized records no longer show a persistent bottom notice while scrolling.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "The Pie Day review now gives the committee a clear bakery-confirmation checklist, shows the saved bakery phone number, and explains when to cancel and regenerate versus finalize the order.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "The latest Pie Day history entry now lets the committee expand an employee order and correct supplied quantities or prices. Lower totals create a refund credit, higher totals add a Pie Day charge, and the original order remains in the audit trail.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Committee reports now have separate Joe Room sales and Pie Day views. Pie Day history is read-only, shows corrected bakery quantities and signed totals, and Inventory labels those quantities as external bakery supply rather than JoeRoom stock.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Pie Day now requires a bakery and menu before ordering opens, preserves archived bakery profiles during catalogue imports, and keeps unavailable or changed items clearly marked for review.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Pie Day now validates duplicate or empty bakery menus, locks menu changes while a review is open, refreshes the event state while screens are open, and keeps the ordering and committee screens scrollable and in the correct mode.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Storage transfers now show the price staff will actually charge, including an active discount, while keeping mixed-batch Policy 2 pricing decisions unchanged.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Pie Day refund confirmations now remain accurate after a saved refund, and the committee can see the refreshed gross, refund, and net totals without accidentally submitting the refund twice.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Committee search boxes now have one-touch clear controls, backup and transfer downloads explain exactly what was created, and long management, report, inventory, and Pie Day screens scroll reliably on the Surface Go 3.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Archived Pie Day bakery items can be permanently removed when unused, while archived bakery profiles now offer Restore to use or safe removal after their reusable-event link is detached; event snapshots and order history remain protected.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Dropdowns and select controls now have larger touch targets and clearer arrows across JoeRoom, making filters, pricing choices, employee selectors, and restock controls easier to use on the Surface Go.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "The employee screen now shows a clear Pie Day status and separates new orders from a touch-friendly list of only employees who already have a current order; review and finalized states are clearly read-only.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "The Pie Day committee screen is now compact and touch-friendly: Orders, Bakery & menu, and History & refunds are separate tabs, menu rows can be searched or filtered, and review/finalize actions stay visible while scrolling.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "The Pie Day popup on the employee screen now focuses on viewing or editing existing orders, removing a redundant new-order card while keeping committee actions available.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "The regular ordering screen now keeps Pie Day out of the sidebar and offers a compact bakery action beside Start Beer Shout, with the active bakery named in a nearby banner and View/edit wording when this card already has an order.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "The Pie Day popup now has one Manage Pie Day action that opens Pie Day administration directly and returns to employee selection when staff leave; ordinary Committee Login still opens the full dashboard.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "On Tuesdays, the employee screen keeps Set up Pie Day available while the event is closed, so staff can choose Manage Pie Day to select a bakery and open the event; after finalization the entry stays hidden for the rest of that Tuesday and returns on the next Tuesday, while existing-order options remain hidden until an event is active.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Pie Day setup now follows the shared PC's local date and time: the setup entry appears on Tuesdays only, while an active or review event remains accessible until it is completed.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.0.3",
       "releasedOn": "2026-08-06",
@@ -330,128 +477,7 @@ shown in the app; developer entries remain technical history only.
   ],
   "unreleased": {
     "major": [],
-    "minor": [
-      {
-        "text": "Pie Day can now run inside JoeRoom on the shared laptop: the committee chooses a saved bakery, employees place and edit bakery orders through the Pie Day action, and the committee reviews and finalizes the order entirely in the app.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Pie Day charges now appear in the employee balance immediately and export separately as dollar amounts in the Tick Transfer workbook under Pie Day Bills, with committee-only history and append-only refunds.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Committee members can now preview and import bakery names and priced Pie Day menus from the existing Excel catalogue, without changing an active Tuesday event.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Pie Day ordering now handles cancelled orders safely, lets a card cancel its pending order, and keeps the employee balance and pending charge in sync when an order is replaced or cancelled.",
-        "type": "bug",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "The committee can start a new Pie Day after a previous one is finalized, while in-app aggregate and individual snapshots protect the completed record from stale changes or duplicate refunds; no new Pie Day Excel order sheet is produced.",
-        "type": "bug",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Pie Day review and history now keep combined item quantities and prices in the aggregate view, while each individual snapshot shows the employee total and the items they ordered; finalized records no longer show a persistent bottom notice while scrolling.",
-        "type": "bug",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Pie Day now requires a bakery and menu before ordering opens, preserves archived bakery profiles during catalogue imports, and keeps unavailable or changed items clearly marked for review.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Pie Day now validates duplicate or empty bakery menus, locks menu changes while a review is open, refreshes the event state while screens are open, and keeps the ordering and committee screens scrollable and in the correct mode.",
-        "type": "bug",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Storage transfers now show the price staff will actually charge, including an active discount, while keeping mixed-batch Policy 2 pricing decisions unchanged.",
-        "type": "bug",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Pie Day refund confirmations now remain accurate after a saved refund, and the committee can see the refreshed gross, refund, and net totals without accidentally submitting the refund twice.",
-        "type": "bug",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Committee search boxes now have one-touch clear controls, backup and transfer downloads explain exactly what was created, and long management, report, inventory, and Pie Day screens scroll reliably on the Surface Go 3.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Archived Pie Day bakery items can be permanently removed when unused, while archived bakery profiles now offer Restore to use or safe removal after their reusable-event link is detached; event snapshots and order history remain protected.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Dropdowns and select controls now have larger touch targets and clearer arrows across JoeRoom, making filters, pricing choices, employee selectors, and restock controls easier to use on the Surface Go.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "The employee screen now shows a clear Pie Day status and separates new orders from a touch-friendly list of only employees who already have a current order; review and finalized states are clearly read-only.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "The Pie Day committee screen is now compact and touch-friendly: Orders, Bakery & menu, and History & refunds are separate tabs, menu rows can be searched or filtered, and review/finalize actions stay visible while scrolling.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "The Pie Day popup on the employee screen now focuses on viewing or editing existing orders, removing a redundant new-order card while keeping committee actions available.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "The regular ordering screen now keeps Pie Day out of the sidebar and offers a compact bakery action beside Start Beer Shout, with the active bakery named in a nearby banner and View/edit wording when this card already has an order.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "The Pie Day popup now has one Manage Pie Day action that opens Pie Day administration directly and returns to employee selection when staff leave; ordinary Committee Login still opens the full dashboard.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "On Tuesdays, the employee screen keeps Set up Pie Day available while the event is closed, so staff can choose Manage Pie Day to select a bakery and open the event; after finalization the entry stays hidden for the rest of that Tuesday and returns on the next Tuesday, while existing-order options remain hidden until an event is active.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      },
-      {
-        "text": "Pie Day setup now follows the shared PC's local date and time: the setup entry appears on Tuesdays only, while an active or review event remains accessible until it is completed.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      }
-    ]
+    "minor": []
   }
 }
 JOE_ROOM_UPDATE_END -->

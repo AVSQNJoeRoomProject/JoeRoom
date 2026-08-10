@@ -25,8 +25,9 @@ test("shows current Joe Room Update notes only when open", () => {
 
   expect(openContainer.querySelector('[role="dialog"]')).toBeTruthy();
   expect(openContainer.textContent).toContain("What's changed");
+  expect(openContainer.textContent).toContain("2.1.0");
   expect(openContainer.textContent).toContain("2.0.3");
-  expect(openContainer.textContent).toContain("2.0.1");
+  expect(openContainer.textContent).toContain("2.0.2");
   expect(openContainer.textContent).toContain("Billing freezes now email the tick-transfer workbook");
   expect(openContainer.textContent).not.toContain("What's new");
 
