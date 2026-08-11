@@ -2,6 +2,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const UPDATE_BLOCK = /<!-- JOE_ROOM_UPDATE_START\s*([\s\S]*?)\s*JOE_ROOM_UPDATE_END -->/;
+const MAX_VISIBLE_NOTES = 5;
+const MAX_NOTE_LENGTH = 160;
 
 const hasEntries = (update) => update && (
   (Array.isArray(update.major) && update.major.length > 0)
@@ -18,6 +20,25 @@ const validateUpdate = (update, label, { required }) => {
       throw new Error(`${label} major entries need a title and at least one bullet.`);
     }
   });
+};
+
+const validateConciseUnreleased = (update) => {
+  const visibleNotes = [
+    ...update.major.flatMap((entry) => entry.bullets || []),
+    ...update.minor
+      .filter((entry) => entry?.audience === "staff" && !(entry.type === "bug" && entry.origin !== "user"))
+      .map((entry) => entry.text),
+  ];
+  if (visibleNotes.length > MAX_VISIBLE_NOTES) {
+    throw new Error(`The unreleased Joe Room Update needs no more than ${MAX_VISIBLE_NOTES} visible notes; group related changes before releasing.`);
+  }
+  if (update.major.some((entry) => entry.bullets.length > 3)) {
+    throw new Error("The unreleased Joe Room Update major entries need no more than three short bullets.");
+  }
+  const longNote = visibleNotes.find((note) => note.length > MAX_NOTE_LENGTH);
+  if (longNote) {
+    throw new Error(`The unreleased Joe Room Update notes must be ${MAX_NOTE_LENGTH} characters or fewer.`);
+  }
 };
 
 const visibleMinorNotes = (minor, label) => minor.map((entry) => {
@@ -43,6 +64,7 @@ const parseUpdateSource = (historyText) => {
     throw new Error("The old current release-note block is not allowed. Finalize notes into the dated archive first.");
   }
   validateUpdate(source.unreleased, "The unreleased Joe Room Update", { required: false });
+  validateConciseUnreleased(source.unreleased);
   source.archive.forEach((release) => {
     const versionIsValid = release.legacy === true
       ? typeof release.version === "string" && release.version.length > 0

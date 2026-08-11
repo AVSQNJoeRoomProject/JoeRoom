@@ -28,6 +28,22 @@ test("rejects the unsafe legacy current release block", () => {
   assert.throws(() => parseJoeRoomUpdates(history({ archive: [], current: { major: [entry], minor: [] } })), /archive plus an unreleased block/);
 });
 
+test("keeps unreleased staff notes short and grouped", () => {
+  const note = (text) => ({ text, type: "improvement", origin: "user", audience: "staff" });
+  assert.throws(() => parseJoeRoomUpdates(history({
+    archive: [],
+    unreleased: { major: [], minor: [note("x".repeat(161))] },
+  })), /160 characters/);
+  assert.throws(() => parseJoeRoomUpdates(history({
+    archive: [],
+    unreleased: { major: [], minor: Array.from({ length: 6 }, () => note("Short update.")) },
+  })), /no more than 5 visible notes/);
+  assert.throws(() => parseJoeRoomUpdates(history({
+    archive: [],
+    unreleased: { major: [{ title: "Too many bullets", bullets: ["One.", "Two.", "Three.", "Four."] }], minor: [] },
+  })), /no more than three short bullets/);
+});
+
 test("finalizing notes stamps the requested version and lets the release gate pass", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "joeroom-notes-"));
   try {
