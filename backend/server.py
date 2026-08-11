@@ -3852,6 +3852,32 @@ async def _pie_day_orders(event_id: str) -> List[Dict[str, Any]]:
     return await db.pie_day_orders.find({"event_id": event_id}, {"_id": 0}).sort("employee_name", 1).to_list(10000)
 
 
+def _pie_day_snapshot_payload(event: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the immutable JSON snapshots stored at Pie Day finalization.
+
+    The event keeps these values separately from the live order/menu
+    collections so history remains auditable even after a later event starts.
+    Keep the aliases together here for API consumers that need either the
+    aggregate or individual view without knowing the database column names.
+    """
+    item_totals = list(event.get("item_totals_snapshot") or [])
+    employee_totals = list(event.get("employee_totals_snapshot") or [])
+    order_snapshot = list(event.get("order_snapshot") or [])
+    gross_total = sum((_money(row.get("total", 0)) for row in employee_totals), Decimal("0.00"))
+    return {
+        "aggregate_snapshot": {
+            "item_totals": item_totals,
+            "employee_totals": employee_totals,
+            "gross_total": float(gross_total),
+            "order_count": len(order_snapshot),
+        },
+        "individual_snapshot": order_snapshot,
+        "item_totals": item_totals,
+        "employee_totals": employee_totals,
+        "order_snapshot": order_snapshot,
+    }
+
+
 async def _pie_day_payload(event: Dict[str, Any]) -> Dict[str, Any]:
     menu = await _pie_day_menu(event["id"])
     orders = [order for order in await _pie_day_orders(event["id"]) if order.get("status") != "cancelled"]
@@ -3867,6 +3893,8 @@ async def _pie_day_payload(event: Dict[str, Any]) -> Dict[str, Any]:
             "employee_totals": employee_totals,
             "gross_total": float(gross),
         }
+    if event.get("status") == "finalized":
+        payload.update(_pie_day_snapshot_payload(event))
     payload.pop("final_workbook", None)
     return payload
 
@@ -4286,6 +4314,7 @@ async def pie_day_history():
     for event in events:
         entries = await db.pie_day_ledger_entries.find({"event_id": event["id"]}, {"_id": 0}).sort("created_at", 1).to_list(10000)
         refunds = await db.pie_day_refunds.find({"event_id": event["id"]}, {"_id": 0}).sort("created_at", 1).to_list(10000)
+        snapshots = _pie_day_snapshot_payload(event)
         result.append({
             **{key: event.get(key) for key in ("id", "event_date", "status", "bakery_name", "bakery_phone", "bakery_address", "finalized_at")},
             "gross_sales": float(sum((_money(entry["amount"]) for entry in entries if entry.get("entry_type") == "charge"), Decimal("0.00"))),
@@ -4293,7 +4322,7 @@ async def pie_day_history():
             "net_sales": float(sum((_money(entry["amount"]) for entry in entries), Decimal("0.00"))),
             "ledger": entries,
             "refund_records": refunds,
-            "employee_totals": event.get("employee_totals_snapshot", []),
+            **snapshots,
             "final_workbook_filename": event.get("final_workbook_filename"),
         })
     return result
@@ -4920,14 +4949,28 @@ async def generate_pie_day_review(event_id: str):
         session.add(event_record)
         session.add(PieDayAuditDB(id=str(uuid.uuid4()), event_id=event_id, action="review_generated", actor="committee", details={"gross_total": float(gross), "order_count": len(active_orders)}, created_at=now))
         session.commit()
-    workbook = _create_pie_day_workbook(event, active_orders, item_totals, employee_totals, draft=True)
+    review = {
+        "bakery": event.get("bakery_name", ""),
+        "orders": active_orders,
+        "item_totals": item_totals,
+        "employee_totals": employee_totals,
+        "gross_total": float(gross),
+        "order_count": len(active_orders),
+        "aggregate_snapshot": {
+            "item_totals": item_totals,
+            "employee_totals": employee_totals,
+            "gross_total": float(gross),
+            "order_count": len(active_orders),
+        },
+        "individual_snapshot": active_orders,
+    }
     return {
         "event_id": event_id,
         "status": "final_review",
-        "draft": True,
-        "filename": f"DRAFT - Pie Day Review - {event.get('event_date')}.xlsx",
-        "review": {"bakery": event.get("bakery_name", ""), "orders": active_orders, "item_totals": item_totals, "employee_totals": employee_totals, "gross_total": float(gross)},
-        "workbook_base64": base64.b64encode(workbook).decode("ascii"),
+        "review_ready": True,
+        "review": review,
+        "aggregate_snapshot": review["aggregate_snapshot"],
+        "individual_snapshot": active_orders,
     }
 
 
@@ -4956,7 +4999,7 @@ async def finalize_pie_day(event_id: str):
         if event_record is None:
             raise HTTPException(status_code=404, detail="Pie Day event not found.")
         if event_record.status != "final_review":
-            raise HTTPException(status_code=409, detail="Generate the Pie Day sheet before finalizing the event.")
+            raise HTTPException(status_code=409, detail="Generate the Pie Day review before finalizing the event.")
         menu_records = session.exec(select(PieDayMenuItemDB).where(PieDayMenuItemDB.event_id == event_id)).all()
         orders = [order.model_dump() for order in session.exec(select(PieDayOrderDB).where(PieDayOrderDB.event_id == event_id)).all()]
         unresolved = [order for order in orders if order.get("status") not in {"submitted", "cancelled"}]
@@ -4978,7 +5021,6 @@ async def finalize_pie_day(event_id: str):
             snapshot["status"] = "finalized"
             snapshot["finalized_at"] = now
             order_snapshot.append(snapshot)
-        workbook = _create_pie_day_workbook(event_record.model_dump(), order_snapshot, item_totals, employee_totals)
         for order in orders:
             if order.get("status") == "cancelled":
                 continue
@@ -5000,8 +5042,11 @@ async def finalize_pie_day(event_id: str):
         event_record.order_snapshot = order_snapshot
         event_record.item_totals_snapshot = item_totals
         event_record.employee_totals_snapshot = employee_totals
-        event_record.final_workbook = workbook
-        event_record.final_workbook_filename = f"Pie Day Order - {event_record.event_date}.xlsx"
+        # Keep the legacy workbook columns for old records and compatibility
+        # reads, but do not create a new Pie Day workbook.  The immutable JSON
+        # snapshots above are now the review/finalization record.
+        event_record.final_workbook = None
+        event_record.final_workbook_filename = None
         session.add(event_record)
         session.add(PieDayAuditDB(id=str(uuid.uuid4()), event_id=event_id, action="finalized", actor="committee", details={"gross_total": float(gross), "order_count": len(order_snapshot)}, created_at=now))
         session.commit()
@@ -5049,11 +5094,13 @@ async def create_pie_day_refund(event_id: str, request: PieDayRefundRequest):
         refund_id = str(uuid.uuid4())
         refund_record = PieDayRefundDB(id=refund_id, event_id=event_id, original_ledger_entry_id=original.id, ledger_entry_id=ledger_id, employee_id=original.employee_id, employee_name=original.employee_name, amount=float(amount), reason=reason, created_at=now)
         entry_record = PieDayLedgerEntryDB(id=ledger_id, event_id=event_id, order_id=original.order_id, employee_id=original.employee_id, employee_name=original.employee_name, entry_type="refund", amount=float(-amount), lines=[], original_entry_id=original.id, reason=reason, created_at=now, exported=False, exported_cycle_id=None)
-        employee.balance = float(_money(employee.balance) - amount)
+        balance_before = _money(employee.balance)
+        balance_after = balance_before - amount
+        employee.balance = float(balance_after)
         session.add(employee)
         session.add(entry_record)
         session.add(refund_record)
-        session.add(PieDayAuditDB(id=str(uuid.uuid4()), event_id=event_id, action="refund_created", actor="committee", details={"ledger_entry_id": ledger_id, "amount": float(amount), "reason": reason}, created_at=now))
+        session.add(PieDayAuditDB(id=str(uuid.uuid4()), event_id=event_id, action="refund_created", actor="committee", details={"ledger_entry_id": ledger_id, "amount": float(amount), "reason": reason, "balance_before": float(balance_before), "balance_after": float(balance_after)}, created_at=now))
         session.commit()
         refund = refund_record.model_dump()
         entry = entry_record.model_dump()
@@ -5064,7 +5111,24 @@ async def create_pie_day_refund(event_id: str, request: PieDayRefundRequest):
         await check_and_update_blacklist(entry["employee_id"])
     except Exception:  # pragma: no cover - exercised by integration failures
         logging.getLogger(__name__).exception("Pie Day refund blacklist reconciliation failed")
-    return {"refund": refund, "ledger_entry": entry, "remaining_refundable": float(remaining - amount)}
+    credit_preview = {
+        "employee_id": entry["employee_id"],
+        "employee_name": entry["employee_name"],
+        "amount": float(amount),
+        "label": "Pie Day refund credit",
+        "balance_before": float(balance_before),
+        "balance_after": float(balance_after),
+    }
+    return {
+        "refund": refund,
+        "ledger_entry": entry,
+        "remaining_refundable": float(remaining - amount),
+        "balance_before": float(balance_before),
+        "balance_after": float(balance_after),
+        "committed_balance_before": float(balance_before),
+        "committed_balance_after": float(balance_after),
+        "credit_preview": credit_preview,
+    }
 
 
 async def _restart_pie_day(event_id: str, request: Optional[PieDayCreateEventRequest] = None):

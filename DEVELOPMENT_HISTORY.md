@@ -21,11 +21,12 @@ Before making a release from a later working tree, check Git status and commit a
 - **Completed behaviour:** The committee or staff can maintain reusable bakery profiles and menus, choose the bakery on Tuesday morning to start the event, and employees open the separate Pie Day bakery menu from the ordering-screen action. Employees can review or replace their own order, with an exact charge shown before confirmation.
 - **Catalogue import:** The committee can upload the legacy Pie Day Excel workbook, preview each bakery and its priced menu items, then import or update reusable bakery profiles. The import updates saved profiles only and never silently changes an active Tuesday event.
 - **Balance and billing safety:** Each submitted Pie Day order immediately reserves its exact dollar amount in the employee balance so the card reflects the pending bill. Replacements adjust only the difference; finalization releases the reservation without double-charging and writes an immutable separate ledger charge. The Tick Transfer workbook adds a separate `Pie Day Bills` dollar column, while ordinary ticks, frozen cycle snapshots, and Excel exports remain unchanged. Refunds are append-only negative ledger entries.
-- **Committee controls:** Generating the Pie Day sheet pauses ordering and provides item/employee totals plus a draft workbook. Cancelling the review reopens ordering; affected orders are marked for reconfirmation after menu changes. A bakery change requires cancelling/restarting the event, preserving the old event history and releasing its pending reservations.
-- **Finalization regression fix:** After a Pie Day is finalized, the completed event remains read-only while the committee can select an active saved bakery and start a separate next-event draft from the same administration screen. The finalized workbook, totals, refunds, and history are not modified.
+- **Committee controls:** Generating the in-app Pie Day review pauses ordering and provides aggregate item totals, employee totals, individual orders, and affected-order warnings in separate views. Cancelling the review reopens ordering; affected orders are marked for reconfirmation after menu changes. A bakery change requires cancelling/restarting the event, preserving the old event history and releasing its pending reservations. Pie Day review and finalization no longer create or download order workbooks; the legacy endpoint remains only for old records.
+- **Finalization regression fix:** After a Pie Day is finalized, the completed event remains read-only while the committee can select an active saved bakery and start a separate next-event draft from the same administration screen. The finalized JSON totals, individual snapshots, refunds, and history are not modified. The employee setup action stays hidden for the rest of that Tuesday and returns on the next Tuesday only, including when an older status payload supplies only the completion timestamp.
+- **History display cleanup:** Aggregate snapshots now show only the combined bakery item quantities, line totals, and combined total; individual order snapshots show each employee's total and the items they ordered. The finalized view no longer uses a sticky bottom read-only banner.
 - **Employee entry point:** The main card screen now shows a clear active/review/finalized Pie Day status. New orders use the full card directory, while viewing or editing an existing order opens a scrollable picker containing only cards with a current, non-cancelled order. Review and finalized selections open the order screen in read-only mode.
 - **Committee entry point:** The employee Pie Day popup now uses one **Manage Pie Day** action that opens Pie Day administration directly and carries a whitelisted return target back to employee selection. Ordinary Committee Login continues to open the dashboard.
-- **Verification:** The React production build and existing frontend tests passed. The safe backend verification completed with 57 tests passed (billing, QoL, and Pie Day); only the existing FastAPI/multipart deprecation warnings and a harmless test cleanup warning remain.
+- **Verification:** The React production build and all 32 frontend tests passed. The required safe backend verification was attempted but could not start because this PC denied execution of `backend\\venv\\Scripts\\python.exe`; the temporary-database backend tests remain queued for the next available environment.
 
 ## Billing email bundle and employee discount notice — 6 August 2026
 
@@ -331,7 +332,7 @@ shown in the app; developer entries remain technical history only.
     "major": [],
     "minor": [
       {
-        "text": "Pie Day can now run inside JoeRoom on the shared laptop: the committee chooses a saved bakery, employees place and edit bakery orders through the Pie Day action, and the committee reviews and finalizes a separate Pie Day sheet.",
+        "text": "Pie Day can now run inside JoeRoom on the shared laptop: the committee chooses a saved bakery, employees place and edit bakery orders through the Pie Day action, and the committee reviews and finalizes the order entirely in the app.",
         "type": "improvement",
         "origin": "user",
         "audience": "staff"
@@ -355,7 +356,13 @@ shown in the app; developer entries remain technical history only.
         "audience": "staff"
       },
       {
-        "text": "The committee can start a new Pie Day after a previous one is finalized, while the review and finalization steps now protect the order sheet from stale changes or duplicate refunds.",
+        "text": "The committee can start a new Pie Day after a previous one is finalized, while in-app aggregate and individual snapshots protect the completed record from stale changes or duplicate refunds; no new Pie Day Excel order sheet is produced.",
+        "type": "bug",
+        "origin": "user",
+        "audience": "staff"
+      },
+      {
+        "text": "Pie Day review and history now keep combined item quantities and prices in the aggregate view, while each individual snapshot shows the employee total and the items they ordered; finalized records no longer show a persistent bottom notice while scrolling.",
         "type": "bug",
         "origin": "user",
         "audience": "staff"
@@ -433,7 +440,7 @@ shown in the app; developer entries remain technical history only.
         "audience": "staff"
       },
       {
-        "text": "On Tuesdays, the employee screen keeps Set up Pie Day available while the event is closed, so staff can choose Manage Pie Day to select a bakery and open the event; after finalization the entry stays hidden until the next Tuesday, and existing-order options remain hidden until an event is active.",
+        "text": "On Tuesdays, the employee screen keeps Set up Pie Day available while the event is closed, so staff can choose Manage Pie Day to select a bakery and open the event; after finalization the entry stays hidden for the rest of that Tuesday and returns on the next Tuesday, while existing-order options remain hidden until an event is active.",
         "type": "improvement",
         "origin": "user",
         "audience": "staff"

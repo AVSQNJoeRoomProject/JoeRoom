@@ -8,7 +8,6 @@ import {
   createPieDayReview,
   deletePieDayMenuItem,
   permanentlyDeletePieDayMenuItem,
-  downloadPieDayFinal,
   finalizePieDay,
   getPieDayMenu,
   getPieDayOrders,
@@ -32,7 +31,56 @@ import { bakeryItemName, bakeryItemPrice, normalisePieDayItems, money, pieDayOrd
 const blankMenuItem = () => ({ name: "", description: "", price: "", available: true });
 const blankNextEventDraft = () => ({ bakeryProfile: null, bakeryName: "", menu: [] });
 
+// The old workbook JSX is retained behind an unreachable compatibility guard
+// for already-open browser bundles. New reviews and finalizations never create
+// or download a workbook; these no-op values keep that dead branch harmless.
+const draftWorkbook = null;
+const downloadDraft = () => null;
+const downloadFinal = () => null;
+
 const listFrom = (value, key) => (Array.isArray(value) ? value : value?.[key] || value?.orders || value?.items || []);
+const firstNonEmptyArray = (...values) => values.find((value) => Array.isArray(value) && value.length > 0) || values.find((value) => Array.isArray(value)) || [];
+
+const pieDayOrderItems = (order) => {
+  if (Array.isArray(order?.items)) return order.items;
+  if (Array.isArray(order?.order_items)) return order.order_items;
+  return [];
+};
+
+const pieDayOrderItemName = (item) => item?.menu_item_name || item?.item_name || item?.name || "Pie Day item";
+
+const pieDayOrderItemTotal = (item) => {
+  if (item?.line_total != null) return item.line_total;
+  if (item?.total != null) return item.total;
+  return Number(item?.price || 0) * Number(item?.quantity || 0);
+};
+
+const PieDayIndividualOrder = ({ order, index, showAttention = false }) => {
+  const items = pieDayOrderItems(order);
+  return (
+    <div key={order?.id || order?.order_id || index} className="rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="font-bold text-slate-900">{order?.employee_name || order?.employee?.display_name || "Employee"}</p>
+          <p className="text-sm text-slate-600">{order?.status || "Submitted"} · ${money(order?.total_amount ?? order?.total ?? order?.amount)}</p>
+        </div>
+        {showAttention && (pieDayOrderNeedsAttention(order)
+          ? <span className="w-fit rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">{pieDayOrderAttentionLabel(order)}</span>
+          : <span className="w-fit rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">No changes</span>)}
+      </div>
+      {items.length ? (
+        <div className="mt-3 space-y-1 border-t border-slate-100 pt-2 text-sm text-slate-600">
+          {items.map((item, itemIndex) => (
+            <div key={item?.menu_item_id || item?.item_id || `${pieDayOrderItemName(item)}-${itemIndex}`} className="flex justify-between gap-3">
+              <span>{item?.quantity || 0} × {pieDayOrderItemName(item)}</span>
+              <strong className="shrink-0 text-slate-700">${money(pieDayOrderItemTotal(item))}</strong>
+            </div>
+          ))}
+        </div>
+      ) : <p className="mt-3 border-t border-slate-100 pt-2 text-sm text-slate-500">No item details recorded.</p>}
+    </div>
+  );
+};
 
 const PieDayAdmin = () => {
   const location = useLocation();
@@ -52,7 +100,8 @@ const PieDayAdmin = () => {
   const [bakeryProfile, setBakeryProfile] = useState(null);
   const [history, setHistory] = useState([]);
   const [refund, setRefund] = useState({ employee_id: "", amount: "", reason: "" });
-  const [draftWorkbook, setDraftWorkbook] = useState(null);
+  const [refundReceipt, setRefundReceipt] = useState(null);
+  const [reviewTab, setReviewTab] = useState("aggregate");
   const [catalogueFile, setCatalogueFile] = useState(null);
   const [cataloguePreview, setCataloguePreview] = useState(null);
   const [catalogueInputKey, setCatalogueInputKey] = useState(0);
@@ -232,23 +281,13 @@ const PieDayAdmin = () => {
     } finally { setBusy(""); }
   };
 
-  const downloadDraft = () => {
-    if (!draftWorkbook) return;
-    const binary = window.atob(draftWorkbook);
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-    const url = window.URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `DRAFT - Pie Day Review - ${status?.event_date || "today"}.xlsx`;
-    document.body.appendChild(link); link.click(); link.remove(); window.URL.revokeObjectURL(url);
-  };
-
   const recordRefund = async (event) => {
     event.preventDefault();
     if (!eventId || !refund.employee_id || !refund.amount || !refund.reason.trim()) return;
     setBusy("refund");
+    let response;
     try {
-      await createPieDayRefund(eventId, { employee_id: refund.employee_id, amount: Number(refund.amount), reason: refund.reason.trim() });
+      response = await createPieDayRefund(eventId, { employee_id: refund.employee_id, amount: Number(refund.amount), reason: refund.reason.trim() });
     } catch (error) {
       // A failed POST means no refund was recorded. Keep the form available so
       // staff can correct the request and retry.
@@ -257,6 +296,7 @@ const PieDayAdmin = () => {
       return;
     }
     setRefund({ employee_id: "", amount: "", reason: "" });
+    setRefundReceipt(response?.credit_preview || response || null);
     const refreshed = await load();
     if (refreshed) toast.success("Pie Day refund recorded and totals refreshed");
     else toast.warning("Pie Day refund recorded, but totals could not be refreshed. Tap Refresh to verify.");
@@ -340,7 +380,6 @@ const PieDayAdmin = () => {
       }
       const response = await createPieDayReview(eventId);
       toast.success("Pie Day review generated");
-      setDraftWorkbook(response?.workbook_base64 || null);
       await load();
       setReview(response?.review ? { ...response.review, status: response.status } : response);
     } catch (error) {
@@ -376,23 +415,6 @@ const PieDayAdmin = () => {
     } finally { setBusy(""); }
   };
 
-  const downloadFinal = async () => {
-    if (!eventId) return;
-    try {
-      const response = await downloadPieDayFinal(eventId);
-      const url = window.URL.createObjectURL(new Blob([response.data]));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${status?.bakery_name || "Pie Day"} - final orders.xlsx`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (error) {
-      toast.error(error.response?.data?.detail || "Could not download the final Pie Day workbook");
-    }
-  };
-
   if (loading) return <div className="flex h-dvh items-center justify-center bg-slate-50 text-lg font-semibold text-slate-600">Loading Pie Day administration…</div>;
 
   const reviewLocked = status?.status === "final_review";
@@ -411,6 +433,13 @@ const PieDayAdmin = () => {
   const selectedBakeryProfile = finalized
     ? nextEventDraft.bakeryProfile
     : bakeryProfile || activeBakeries.find((profile) => profile.id === status?.bakery_id) || null;
+  const aggregateSnapshot = review?.aggregate_snapshot || status?.aggregate_snapshot || {
+    item_totals: review?.item_totals || status?.item_totals_snapshot || [],
+    employee_totals: review?.employee_totals || status?.employee_totals_snapshot || [],
+    gross_total: review?.gross_total ?? status?.gross_total ?? 0,
+    order_count: review?.order_count ?? orders.length,
+  };
+  const snapshotOrders = firstNonEmptyArray(review?.individual_snapshot, review?.orders, status?.individual_snapshot, status?.order_snapshot, orders);
   return (
     <main className="h-dvh min-h-0 overflow-y-auto overscroll-contain bg-slate-100 p-4 sm:p-6 [touch-action:pan-y]">
       <div className="mx-auto max-w-7xl pb-10">
@@ -423,13 +452,52 @@ const PieDayAdmin = () => {
           {[['orders', 'Orders', orders.length], ['bakery', 'Bakery & menu', activeItems.length], ['history', 'History & refunds', history.length]].map(([panel, label, count]) => <button key={panel} type="button" aria-selected={activePanel === panel} onClick={() => setActivePanel(panel)} className={`min-h-12 rounded-xl px-3 text-sm font-bold transition sm:text-base ${activePanel === panel ? 'bg-slate-800 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}>{label}<span className={`ml-1.5 text-xs ${activePanel === panel ? 'text-slate-200' : 'text-slate-400'}`}>{count}</span></button>)}
         </nav>
 
-        {activePanel === "orders" && <section className="mb-6 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+        {activePanel === "orders" && false && <section className="mb-6 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500">Shared-laptop orders</p><h2 className="mt-1 text-2xl font-bold text-slate-900">{orders.length} current order{orders.length === 1 ? "" : "s"}</h2><p className="mt-1 text-sm text-slate-600">{finalized ? "Finalized totals are read-only." : reviewLocked ? "Review is open; ordering and setup edits are paused." : "Review every card before generating the final sheet."}</p></div>{affectedOrders.length > 0 && <span className="rounded-full bg-amber-100 px-3 py-2 text-xs font-bold text-amber-900">{affectedOrders.length} need attention</span>}</div>
           <div className="mt-5 space-y-2">{orders.length ? orders.map((order, index) => <div key={order.id || order.order_id || index} className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-bold text-slate-900">{order.employee_name || order.employee?.display_name || "Employee"}</p><p className="text-sm text-slate-600">{order.status || "Submitted"} · ${money(order.total_amount ?? order.total ?? order.amount)}</p></div>{pieDayOrderNeedsAttention(order) ? <span className="w-fit rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">{pieDayOrderAttentionLabel(order)}</span> : <span className="w-fit rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">No changes</span>}</div>) : <p className="rounded-2xl bg-slate-50 p-5 text-sm text-slate-600">No current Pie Day orders.</p>}</div>
           {review && <div className={`mt-5 rounded-2xl border p-4 ${finalized ? "border-emerald-300 bg-emerald-50" : "border-blue-300 bg-blue-50"}`}><div className="flex items-start gap-3">{finalized ? <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" /> : <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />}<div><p className="font-bold text-slate-900">{finalized ? "Pie Day finalized" : "Pie Day sheet ready"}</p><p className="mt-1 text-sm text-slate-700">{review.message || `${review.order_count ?? orders.length} order${(review.order_count ?? orders.length) === 1 ? "" : "s"} reviewed.`}</p></div></div><div className="mt-4 grid gap-2 sm:grid-cols-3"><div className="rounded-xl bg-white/80 p-3"><span className="block text-xs font-semibold uppercase text-slate-500">Gross total</span><strong className="mt-1 block text-xl text-slate-900">${money(review.gross_total)}</strong></div><div className="rounded-xl bg-white/80 p-3"><span className="block text-xs font-semibold uppercase text-slate-500">Orders</span><strong className="mt-1 block text-xl text-slate-900">{review.orders?.length ?? orders.length}</strong></div><div className="rounded-xl bg-white/80 p-3"><span className="block text-xs font-semibold uppercase text-slate-500">Employees</span><strong className="mt-1 block text-xl text-slate-900">{review.employee_totals?.length ?? 0}</strong></div></div></div>}
           <div className="sticky bottom-3 z-10 mt-6 flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur">
             {finalized ? <button type="button" onClick={downloadFinal} className="min-h-12 flex-1 rounded-xl border border-emerald-300 bg-emerald-50 px-4 font-bold text-emerald-900 hover:bg-emerald-100"><Download className="mr-2 inline h-5 w-5" /> Download final workbook</button> : review ? <><button type="button" disabled={busy === "cancel"} onClick={cancelReview} className="min-h-12 rounded-xl border border-slate-300 px-4 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{busy === "cancel" ? "Cancelling…" : "Cancel review"}</button>{draftWorkbook && <button type="button" onClick={downloadDraft} className="min-h-12 rounded-xl border border-blue-300 px-4 font-bold text-blue-900 hover:bg-blue-50"><Download className="mr-2 inline h-5 w-5" /> Draft sheet</button>}<button type="button" disabled={busy === "finalize"} onClick={finalize} className="min-h-12 flex-1 rounded-xl bg-emerald-600 px-4 font-bold text-white hover:bg-emerald-700 disabled:opacity-50">{busy === "finalize" ? "Finalizing…" : "Finalize Pie Day"}</button></> : <button type="button" disabled={busy === "review" || !eventId} onClick={generateReview} className="min-h-12 w-full rounded-xl bg-amber-600 px-4 font-bold text-white hover:bg-amber-700 disabled:opacity-50">{busy === "review" ? "Generating sheet…" : "Generate Pie Day sheet"}</button>}
           </div>
+        </section>}
+
+        {activePanel === "orders" && <section className="mb-6 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500">Shared-laptop orders</p><h2 className="mt-1 text-2xl font-bold text-slate-900">{orders.length} current order{orders.length === 1 ? "" : "s"}</h2><p className="mt-1 text-sm text-slate-600">{finalized ? "Finalized totals are read-only." : reviewLocked ? "Review is open; ordering and setup edits are paused." : "Review every card before generating the Pie Day review."}</p></div>{affectedOrders.length > 0 && <span className="rounded-full bg-amber-100 px-3 py-2 text-xs font-bold text-amber-900">{affectedOrders.length} need attention</span>}</div>
+          {(review || finalized) ? (
+            <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+              <div role="tablist" aria-label="Pie Day review views" className="grid grid-cols-2 gap-2">
+                <button type="button" role="tab" data-testid="pie-day-review-aggregate-tab" aria-selected={reviewTab === "aggregate"} onClick={() => setReviewTab("aggregate")} className={`min-h-11 rounded-xl px-3 text-sm font-bold ${reviewTab === "aggregate" ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-100"}`}>Aggregate review</button>
+                <button type="button" role="tab" data-testid="pie-day-review-individual-tab" aria-selected={reviewTab === "individual"} onClick={() => setReviewTab("individual")} className={`min-h-11 rounded-xl px-3 text-sm font-bold ${reviewTab === "individual" ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-100"}`}>Individual orders</button>
+              </div>
+              {reviewTab === "aggregate" ? (
+                <div data-testid="pie-day-review-aggregate" className="mt-4">
+                  <div className="rounded-2xl bg-white p-4">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <h3 className="font-bold text-slate-900">Items to order</h3>
+                        <p className="mt-1 text-sm text-slate-600">Combined quantities and prices for the bakery phone order.</p>
+                      </div>
+                      <div className="text-left sm:text-right"><span className="block text-xs font-bold uppercase tracking-wide text-slate-500">Combined total</span><strong className="mt-1 block text-2xl text-slate-900">${money(aggregateSnapshot.gross_total)}</strong></div>
+                    </div>
+                    <div className="mt-3 space-y-2">
+                      {(aggregateSnapshot.item_totals || []).length ? (aggregateSnapshot.item_totals || []).map((row) => <div key={row.menu_item_id || row.item_name} className="flex justify-between gap-3 border-b border-slate-100 py-2 text-sm"><span>{row.quantity} × {row.item_name}</span><strong className="shrink-0 text-slate-700">${money(row.total)}</strong></div>) : <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">No items to order.</p>}
+                    </div>
+                    <div className="mt-3 flex justify-between border-t border-slate-200 pt-3 text-base font-extrabold text-slate-900"><span>Combined total</span><span>${money(aggregateSnapshot.gross_total)}</span></div>
+                  </div>
+                </div>
+              ) : (
+                <div data-testid="pie-day-review-individual" className="mt-4 space-y-2">
+                  {snapshotOrders.length ? snapshotOrders.map((order, index) => <PieDayIndividualOrder key={order.id || order.order_id || index} order={order} index={index} showAttention />) : <p className="rounded-xl bg-white p-4 text-sm text-slate-600">No individual Pie Day orders.</p>}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="mt-5 space-y-2">{orders.length ? orders.map((order, index) => <div key={order.id || order.order_id || index} className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-bold text-slate-900">{order.employee_name || order.employee?.display_name || "Employee"}</p><p className="text-sm text-slate-600">{order.status || "Submitted"} · ${money(order.total_amount ?? order.total ?? order.amount)}</p></div>{pieDayOrderNeedsAttention(order) ? <span className="w-fit rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">{pieDayOrderAttentionLabel(order)}</span> : <span className="w-fit rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">No changes</span>}</div>) : <p className="rounded-2xl bg-slate-50 p-5 text-sm text-slate-600">No current Pie Day orders.</p>}</div>
+          )}
+          {review && <div className={`mt-5 rounded-2xl border p-4 ${finalized ? "border-emerald-300 bg-emerald-50" : "border-blue-300 bg-blue-50"}`}><div className="flex items-start gap-3">{finalized ? <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" /> : <CircleAlert className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />}<div><p className="font-bold text-slate-900">{finalized ? "Pie Day finalized" : "Pie Day review ready"}</p><p className="mt-1 text-sm text-slate-700">{review.message || `${review.order_count ?? orders.length} order${(review.order_count ?? orders.length) === 1 ? "" : "s"} reviewed.`}</p></div></div></div>}
+          {!finalized && <div className="sticky bottom-3 z-10 mt-6 flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-lg backdrop-blur">
+            {review ? <><button type="button" disabled={busy === "cancel"} onClick={cancelReview} className="min-h-12 rounded-xl border border-slate-300 px-4 font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{busy === "cancel" ? "Cancelling…" : "Cancel review"}</button><button type="button" disabled={busy === "finalize"} onClick={finalize} className="min-h-12 flex-1 rounded-xl bg-emerald-600 px-4 font-bold text-white hover:bg-emerald-700 disabled:opacity-50">{busy === "finalize" ? "Finalizing…" : "Finalize Pie Day"}</button></> : <button type="button" disabled={busy === "review" || !eventId} onClick={generateReview} className="min-h-12 w-full rounded-xl bg-amber-600 px-4 font-bold text-white hover:bg-amber-700 disabled:opacity-50">{busy === "review" ? "Generating review…" : "Generate Pie Day review"}</button>}
+          </div>}
         </section>}
 
         {activePanel === "bakery" && <>
@@ -444,10 +512,25 @@ const PieDayAdmin = () => {
           {!lifecycleReadOnly && <details className="mb-6 rounded-3xl border border-slate-200 bg-white shadow-sm"><summary className="cursor-pointer list-none px-4 py-4 text-base font-bold text-slate-800 sm:px-6">Advanced tools · Import bakery workbook</summary><div className="border-t border-slate-200 p-4 sm:p-6"><p className="text-sm text-slate-600">Import reusable bakery profiles from the workbook Database tab. Preview first; this does not change an active event.</p><div className="mt-4 flex flex-wrap items-center gap-3"><label className="flex min-h-12 cursor-pointer items-center gap-2 rounded-xl border-2 border-sky-300 bg-sky-50 px-4 font-bold text-sky-900"><Upload className="h-5 w-5" /> Choose workbook<input key={catalogueInputKey} type="file" accept=".xlsx,.xlsm" onChange={previewCatalogue} className="sr-only" /></label>{catalogueFile && <span className="text-sm font-semibold text-slate-700">{catalogueFile.name}</span>}{busy === "catalogue-preview" && <span className="text-sm text-sky-800">Reading workbook…</span>}</div>{cataloguePreview && <div className="mt-4 rounded-2xl bg-sky-50 p-4"><p className="font-bold text-slate-900">{cataloguePreview.bakeries?.length || 0} profiles ready to import</p><p className="mt-1 text-sm text-slate-600">{cataloguePreview.bakeries?.reduce((total, bakery) => total + (bakery.menu_items?.length || 0), 0) || 0} priced items found.</p><button type="button" disabled={busy === "catalogue-import"} onClick={importCatalogue} className="mt-3 min-h-11 rounded-xl bg-sky-700 px-4 font-bold text-white disabled:opacity-50">{busy === "catalogue-import" ? "Importing…" : "Import profiles"}</button>{cataloguePreview.warnings?.length > 0 && <p className="mt-3 text-sm text-amber-800">{cataloguePreview.warnings.length} warning{cataloguePreview.warnings.length === 1 ? "" : "s"} — review before importing.</p>}</div>}</div></details>}
         </>}
 
-        {activePanel === "history" && <section className="mb-6 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6"><div className="flex items-start gap-3"><History className="mt-0.5 h-6 w-6 text-slate-700" /><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500">Audit trail</p><h2 className="mt-1 text-2xl font-bold text-slate-900">History & refunds</h2><p className="mt-1 text-sm text-slate-600">Finalized events and refunds remain append-only. Historical event controls are read-only.</p></div></div><div className="mt-5 space-y-2">{history.length ? history.map((entry) => <div key={entry.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><div className="flex flex-wrap justify-between gap-2"><strong className="text-slate-900">{entry.event_date} · {entry.bakery_name}</strong><strong className="text-slate-800">${money(entry.net_sales)} net</strong></div><p className="mt-1 text-sm text-slate-600">Gross ${money(entry.gross_sales)} · refunds ${money(entry.refunds)}</p></div>) : <p className="rounded-2xl bg-slate-50 p-5 text-sm text-slate-600">No finalized Pie Day history yet.</p>}</div>{finalized && <form onSubmit={recordRefund} className="mt-6 border-t border-slate-200 pt-5"><h3 className="font-bold text-slate-900">Record a refund</h3><p className="mt-1 text-sm text-slate-600">Refunds remain separate append-only records against the finalized event.</p><div className="mt-4 grid gap-3 sm:grid-cols-[1fr_140px_1fr_auto] sm:items-end"><label><span className="text-sm font-bold text-slate-700">Employee</span><select value={refund.employee_id} onChange={(event) => setRefund((current) => ({ ...current, employee_id: event.target.value }))} className="touch-select mt-1 h-12 w-full rounded-xl border border-slate-300 px-3"><option value="">Choose employee</option>{(status?.employee_totals_snapshot || []).map((row) => <option key={row.employee_id} value={row.employee_id}>{row.employee_name}</option>)}</select></label><label><span className="text-sm font-bold text-slate-700">Refund $</span><input required min="0.01" step="0.01" inputMode="decimal" value={refund.amount} onChange={(event) => setRefund((current) => ({ ...current, amount: event.target.value }))} className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3" /></label><label><span className="text-sm font-bold text-slate-700">Reason</span><input required minLength="3" value={refund.reason} onChange={(event) => setRefund((current) => ({ ...current, reason: event.target.value }))} className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3" /></label><button type="submit" disabled={busy === "refund"} className="min-h-12 rounded-xl bg-slate-800 px-4 font-bold text-white disabled:opacity-50">{busy === "refund" ? "Saving…" : "Record refund"}</button></div></form>}</section>}
+        {activePanel === "history" && <section className="mb-6 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+          <div className="flex items-start gap-3"><History className="mt-0.5 h-6 w-6 text-slate-700" /><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500">Audit trail</p><h2 className="mt-1 text-2xl font-bold text-slate-900">History & refunds</h2><p className="mt-1 text-sm text-slate-600">Finalized events retain immutable aggregate totals and individual order snapshots. Historical controls are read-only.</p></div></div>
+          {finalized && <form onSubmit={recordRefund} className="mt-6 border-t border-slate-200 pt-5"><h3 className="font-bold text-slate-900">Record a refund</h3><p className="mt-1 text-sm text-slate-600">Refunds remain separate append-only records against the finalized event.</p><div className="mt-4 grid gap-3 sm:grid-cols-[1fr_140px_1fr_auto] sm:items-end"><label><span className="text-sm font-bold text-slate-700">Employee</span><select value={refund.employee_id} onChange={(event) => setRefund((current) => ({ ...current, employee_id: event.target.value }))} className="touch-select mt-1 h-12 w-full rounded-xl border border-slate-300 px-3"><option value="">Choose employee</option>{(status?.employee_totals_snapshot || status?.employee_totals || []).map((row) => <option key={row.employee_id} value={row.employee_id}>{row.employee_name}</option>)}</select></label><label><span className="text-sm font-bold text-slate-700">Refund $</span><input required min="0.01" step="0.01" inputMode="decimal" value={refund.amount} onChange={(event) => setRefund((current) => ({ ...current, amount: event.target.value }))} className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3" /></label><label><span className="text-sm font-bold text-slate-700">Reason</span><input required minLength="3" value={refund.reason} onChange={(event) => setRefund((current) => ({ ...current, reason: event.target.value }))} className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3" /></label><button type="submit" disabled={busy === "refund"} className="min-h-12 rounded-xl bg-slate-800 px-4 font-bold text-white disabled:opacity-50">{busy === "refund" ? "Saving…" : "Record refund"}</button></div></form>}
+          {refundReceipt && <div data-testid="pie-day-refund-receipt" role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"><strong>{refundReceipt.label || "Pie Day refund credit"} committed</strong><span className="ml-2">${money(refundReceipt.amount)} · balance ${money(refundReceipt.balance_before ?? refundReceipt.committed_balance_before)} → ${money(refundReceipt.balance_after ?? refundReceipt.committed_balance_after)}</span></div>}
+          <div className="mt-5 space-y-3">{history.length ? history.map((entry) => { const aggregate = entry.aggregate_snapshot || { item_totals: entry.item_totals || [], employee_totals: entry.employee_totals || [] }; const individual = entry.individual_snapshot || entry.order_snapshot || []; return <details key={entry.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><summary className="cursor-pointer list-none"><div className="flex flex-wrap justify-between gap-2"><strong className="text-slate-900">{entry.event_date} · {entry.bakery_name}</strong><strong className="text-slate-800">${money(entry.net_sales)} net</strong></div><p className="mt-1 text-sm text-slate-600">Gross ${money(entry.gross_sales)} · refunds ${money(entry.refunds)}</p></summary><div className="mt-4 grid gap-4 border-t border-slate-200 pt-4 lg:grid-cols-2"><div data-testid={`pie-day-history-aggregate-${entry.id}`} className="rounded-xl bg-white p-3"><h3 className="font-bold text-slate-900">Aggregate snapshot</h3><div className="mt-2 space-y-1 text-sm">{(aggregate.item_totals || []).map((row) => <div key={row.menu_item_id || row.item_name} className="flex justify-between"><span>{row.quantity} × {row.item_name}</span><strong>${money(row.total)}</strong></div>)}</div></div><div data-testid={`pie-day-history-individual-${entry.id}`} className="rounded-xl bg-white p-3"><h3 className="font-bold text-slate-900">Individual order snapshot</h3><div className="mt-2 space-y-1 text-sm">{individual.length ? individual.map((order, index) => <PieDayIndividualOrder key={order.id || order.order_id || index} order={order} index={index} />) : <span className="text-slate-500">No individual orders.</span>}</div></div></div></details>; }) : <p className="rounded-2xl bg-slate-50 p-5 text-sm text-slate-600">No finalized Pie Day history yet.</p>}</div>
+        </section>}
+
+        {false && <section className="mb-6 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6" />}
 
         {false && <>
+        {activePanel === "history-expanded" && <section className="mb-6 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
+          <div className="flex items-start gap-3"><History className="mt-0.5 h-6 w-6 text-slate-700" /><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-500">Audit trail</p><h2 className="mt-1 text-2xl font-bold text-slate-900">History & refunds</h2><p className="mt-1 text-sm text-slate-600">Finalized events retain immutable aggregate totals and individual order snapshots. Historical controls are read-only.</p></div></div>
+          {finalized && <form onSubmit={recordRefund} className="mt-6 border-t border-slate-200 pt-5"><h3 className="font-bold text-slate-900">Record a refund</h3><p className="mt-1 text-sm text-slate-600">Refunds remain separate append-only records against the finalized event.</p><div className="mt-4 grid gap-3 sm:grid-cols-[1fr_140px_1fr_auto] sm:items-end"><label><span className="text-sm font-bold text-slate-700">Employee</span><select value={refund.employee_id} onChange={(event) => setRefund((current) => ({ ...current, employee_id: event.target.value }))} className="touch-select mt-1 h-12 w-full rounded-xl border border-slate-300 px-3"><option value="">Choose employee</option>{(status?.employee_totals_snapshot || status?.employee_totals || []).map((row) => <option key={row.employee_id} value={row.employee_id}>{row.employee_name}</option>)}</select></label><label><span className="text-sm font-bold text-slate-700">Refund $</span><input required min="0.01" step="0.01" inputMode="decimal" value={refund.amount} onChange={(event) => setRefund((current) => ({ ...current, amount: event.target.value }))} className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3" /></label><label><span className="text-sm font-bold text-slate-700">Reason</span><input required minLength="3" value={refund.reason} onChange={(event) => setRefund((current) => ({ ...current, reason: event.target.value }))} className="mt-1 h-12 w-full rounded-xl border border-slate-300 px-3" /></label><button type="submit" disabled={busy === "refund"} className="min-h-12 rounded-xl bg-slate-800 px-4 font-bold text-white disabled:opacity-50">{busy === "refund" ? "Saving…" : "Record refund"}</button></div></form>}
+          {refundReceipt && <div data-testid="pie-day-refund-receipt" role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"><strong>{refundReceipt.label || "Pie Day refund credit"} committed</strong><span className="ml-2">${money(refundReceipt.amount)} · balance ${money(refundReceipt.balance_before ?? refundReceipt.committed_balance_before)} → ${money(refundReceipt.balance_after ?? refundReceipt.committed_balance_after)}</span></div>}
+          <div className="mt-5 space-y-3">{history.length ? history.map((entry) => { const aggregate = entry.aggregate_snapshot || { item_totals: entry.item_totals || [], employee_totals: entry.employee_totals || [] }; const individual = entry.individual_snapshot || entry.order_snapshot || []; return <details key={entry.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><summary className="cursor-pointer list-none"><div className="flex flex-wrap justify-between gap-2"><strong className="text-slate-900">{entry.event_date} · {entry.bakery_name}</strong><strong className="text-slate-800">${money(entry.net_sales)} net</strong></div><p className="mt-1 text-sm text-slate-600">Gross ${money(entry.gross_sales)} · refunds ${money(entry.refunds)}</p></summary><div className="mt-4 grid gap-4 border-t border-slate-200 pt-4 lg:grid-cols-2"><div data-testid={`pie-day-history-aggregate-${entry.id}`} className="rounded-xl bg-white p-3"><h3 className="font-bold text-slate-900">Aggregate snapshot</h3><div className="mt-2 space-y-1 text-sm">{(aggregate.item_totals || []).map((row) => <div key={row.menu_item_id || row.item_name} className="flex justify-between"><span>{row.quantity} × {row.item_name}</span><strong>${money(row.total)}</strong></div>)}</div></div><div data-testid={`pie-day-history-individual-${entry.id}`} className="rounded-xl bg-white p-3"><h3 className="font-bold text-slate-900">Individual order snapshot</h3><div className="mt-2 space-y-1 text-sm">{individual.length ? individual.map((order, index) => <div key={order.id || index} className="flex justify-between"><span>{order.employee_name || "Employee"}</span><strong>${money(order.total_amount ?? order.total)}</strong></div>) : <span className="text-slate-500">No individual orders.</span>}</div></div></div></details>; }) : <p className="rounded-2xl bg-slate-50 p-5 text-sm text-slate-600">No finalized Pie Day history yet.</p>}</div>
+        </section>}
 
+
+        {false && <>
         {!lifecycleReadOnly && (
         <section className="mb-6 rounded-3xl border border-sky-200 bg-sky-50 p-5 shadow-sm sm:p-6"><div className="flex items-start gap-3"><div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-800"><FileSpreadsheet className="h-5 w-5" /></div><div><h2 className="text-xl font-bold text-slate-900">Import bakery menu from Excel</h2><p className="mt-1 text-sm text-slate-700">Upload the Pie Day workbook&apos;s <strong>Database</strong> tab. JoeRoom will preview each bakery and its priced items before saving reusable profiles. This updates saved profiles only; an active Tuesday event is not changed.</p></div></div><div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center"><label className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-sky-300 bg-white px-4 font-bold text-sky-900 hover:bg-sky-100"><Upload className="h-5 w-5" /> Choose .xlsx or .xlsm<input key={catalogueInputKey} type="file" accept=".xlsx,.xlsm" onChange={previewCatalogue} className="sr-only" /></label>{catalogueFile && <span className="text-sm font-semibold text-slate-700">{catalogueFile.name}</span>}{busy === "catalogue-preview" && <span className="text-sm font-semibold text-sky-800">Reading workbook…</span>}</div>{cataloguePreview && <div className="mt-4 rounded-2xl border border-sky-200 bg-white p-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><h3 className="font-bold text-slate-900">Preview from {cataloguePreview.sheet || "workbook"}</h3><p className="mt-1 text-sm text-slate-600">{cataloguePreview.bakeries?.length || 0} bakery profiles · {cataloguePreview.bakeries?.reduce((total, bakery) => total + (bakery.menu_items?.length || 0), 0) || 0} priced items</p></div><button type="button" disabled={busy === "catalogue-import"} onClick={importCatalogue} className="min-h-11 rounded-xl bg-sky-700 px-4 font-bold text-white hover:bg-sky-800 disabled:opacity-50">{busy === "catalogue-import" ? "Importing…" : "Import these bakery profiles"}</button></div><div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{(cataloguePreview.bakeries || []).map((bakery) => <div key={bakery.name} className="rounded-xl bg-sky-50 px-3 py-2 text-sm"><strong className="text-slate-900">{bakery.name}</strong><span className="ml-2 text-slate-600">{bakery.menu_items?.length || 0} items</span></div>)}</div>{cataloguePreview.warnings?.length > 0 && <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><strong>Check before importing:</strong><ul className="mt-1 list-disc space-y-1 pl-5">{cataloguePreview.warnings.slice(0, 12).map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul>{cataloguePreview.warnings.length > 12 && <p className="mt-1">…and {cataloguePreview.warnings.length - 12} more warnings.</p>}</div>}</div>}</section>
         )}
@@ -488,6 +571,7 @@ const PieDayAdmin = () => {
         {finalized && <section className="mb-6 rounded-3xl border border-emerald-300 bg-emerald-50 p-5 shadow-sm sm:p-6"><div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-700" /><div><h2 className="text-xl font-bold text-emerald-950">Finalized Pie Day screen</h2><p className="mt-1 text-sm text-emerald-900">The final employee charges and bakery totals are immutable. Employee balances have been adjusted and the Pie Day ledger is ready for billing export.</p>{status?.employee_totals_snapshot?.length > 0 && <div className="mt-3 grid gap-2 sm:grid-cols-2">{status.employee_totals_snapshot.map((row) => <div key={row.employee_id || row.employee_name} className="flex justify-between rounded-xl bg-white/70 px-3 py-2 text-sm"><span className="font-semibold text-slate-800">{row.employee_name}</span><strong className="text-emerald-800">${money(row.total)}</strong></div>)}</div>}</div></div><button type="button" onClick={downloadFinal} className="min-h-11 rounded-xl border border-emerald-400 bg-white px-4 font-bold text-emerald-900 hover:bg-emerald-100">Download final workbook</button></div></section>}
 
         {finalized && <section className="mb-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div className="flex items-start gap-3"><History className="mt-1 h-6 w-6 text-slate-700" /><div><h2 className="text-xl font-bold text-slate-900">Refunds and Pie Day history</h2><p className="mt-1 text-sm text-slate-600">Refunds are rare, but stay as separate append-only records so the original charge remains auditable.</p></div></div><form onSubmit={recordRefund} className="mt-4 grid gap-3 sm:grid-cols-[1fr_140px_1fr_auto] sm:items-end"><label className="block"><span className="text-sm font-bold text-slate-700">Employee</span><select value={refund.employee_id} onChange={(event) => setRefund((current) => ({ ...current, employee_id: event.target.value }))} className="touch-select mt-1 h-11 w-full rounded-xl border border-slate-300 px-3"><option value="">Choose employee</option>{(status?.employee_totals_snapshot || []).map((row) => <option key={row.employee_id} value={row.employee_id}>{row.employee_name}</option>)}</select></label><label className="block"><span className="text-sm font-bold text-slate-700">Refund $</span><input required min="0.01" step="0.01" inputMode="decimal" value={refund.amount} onChange={(event) => setRefund((current) => ({ ...current, amount: event.target.value }))} className="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3" /></label><label className="block"><span className="text-sm font-bold text-slate-700">Reason</span><input required minLength="3" value={refund.reason} onChange={(event) => setRefund((current) => ({ ...current, reason: event.target.value }))} className="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3" /></label><button type="submit" disabled={busy === "refund"} className="h-11 rounded-xl bg-slate-800 px-4 font-bold text-white disabled:opacity-50">{busy === "refund" ? "Saving…" : "Record refund"}</button></form><div className="mt-5 space-y-2">{history.map((entry) => <div key={entry.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm"><div className="flex justify-between gap-3"><strong>{entry.event_date} · {entry.bakery_name}</strong><strong>${money(entry.net_sales)} net</strong></div><p className="mt-1 text-slate-600">Gross ${money(entry.gross_sales)} · refunds ${money(entry.refunds)}</p></div>)}</div></section>}
+        </>}
         </>}
       </div>
 

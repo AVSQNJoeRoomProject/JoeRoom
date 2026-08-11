@@ -62,8 +62,6 @@ export const finalizePieDay = async (eventId) => unwrap(await axios.post(`${PIE_
 
 export const restartPieDay = async (eventId, payload) => unwrap(await axios.post(`${PIE_DAY_API}/${eventId}/restart`, payload || {}));
 
-export const downloadPieDayFinal = async (eventId) => axios.get(`${PIE_DAY_API}/${eventId}/final`, { responseType: "blob" });
-
 export const createPieDayMenuItem = async (eventId, payload) => unwrap(await axios.post(`${PIE_DAY_API}/${eventId}/menu`, payload));
 
 export const updatePieDayMenuItem = async (eventId, id, payload) => unwrap(await axios.put(`${PIE_DAY_API}/${eventId}/menu/${id}`, payload));

@@ -80,9 +80,16 @@ def test_manual_start_order_reservation_review_and_finalize():
         review = client.post(f"/api/pie-day/{event['id']}/review/generate")
         assert review.status_code == 200, review.text
         assert review.json()["status"] == "final_review"
+        assert "workbook_base64" not in review.json()
+        assert "filename" not in review.json()
+        assert review.json()["review_ready"] is True
+        assert review.json()["review"]["aggregate_snapshot"]["item_totals"][0]["item_name"] == "Apple pie"
         finalized = client.post(f"/api/pie-day/{event['id']}/finalize")
         assert finalized.status_code == 200, finalized.text
         assert finalized.json()["status"] == "finalized"
+        assert "final_workbook" not in finalized.json()
+        assert finalized.json()["aggregate_snapshot"]["employee_totals"][0]["employee_name"] == "Pat Tester"
+        assert finalized.json()["individual_snapshot"][0]["employee_name"] == "Pat Tester"
         finalized_employee = client.get(f"/api/employees/{employee['id']}").json()
         assert finalized_employee["balance"] == 13.0
         assert finalized_employee["pie_day_reserved"] == 0.0
@@ -106,6 +113,12 @@ def test_refund_is_append_only_and_billing_uses_pie_day_bills_column():
         charge = run(db.pie_day_ledger_entries.find({"entry_type": "charge"}, {}).to_list(10))[0]
         refund = client.post(f"/api/pie-day/{event['id']}/refunds", json={"employee_id": employee["id"], "amount": 2.0, "reason": "Customer cancelled"})
         assert refund.status_code == 200, refund.text
+        refund_payload = refund.json()
+        assert refund_payload["committed_balance_before"] == 5.0
+        assert refund_payload["committed_balance_after"] == 3.0
+        assert refund_payload["credit_preview"]["amount"] == 2.0
+        assert refund_payload["credit_preview"]["balance_before"] == 5.0
+        assert refund_payload["credit_preview"]["balance_after"] == 3.0
         assert client.get(f"/api/employees/{employee['id']}").json()["balance"] == 3.0
         entries = run(db.pie_day_ledger_entries.find({}, {}).to_list(10))
         assert len(entries) == 2
@@ -117,6 +130,11 @@ def test_refund_is_append_only_and_billing_uses_pie_day_bills_column():
         assert "Pie Day Bills" in headers
         row = next(row for row in workbook["Tick Transfer"].iter_rows(min_row=2, values_only=True) if row[headers.index("Employee Name")] == employee["display_name"])
         assert row[headers.index("Pie Day Bills")] == 3.0
+        history = client.get("/api/pie-day/history")
+        assert history.status_code == 200
+        history_entry = history.json()[0]
+        assert history_entry["aggregate_snapshot"]["item_totals"][0]["item_name"] == "Cherry pie"
+        assert history_entry["individual_snapshot"][0]["employee_name"] == "Refund Tester"
 
 
 def test_bakery_catalogue_reuses_location_menu_when_starting():

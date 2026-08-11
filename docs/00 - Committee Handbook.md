@@ -45,10 +45,10 @@ If the bakery catalogue is still in the old Excel workbook, use **Import bakery 
 
 ### Review, amend, and finish
 
-1. In **Pie Day bakery**, select **Generate Pie Day sheet**. Ordering pauses while the committee checks item quantities, employee amounts, bakery prices, and the draft spreadsheet.
-2. If something is wrong or unavailable, cancel the review, edit the menu, and generate the sheet again. JoeRoom shows affected orders that need reconfirmation. If the bakery itself must change, use **Cancel and choose a different bakery**; the old event is retained as cancelled and its reservations are released.
+1. In **Pie Day bakery**, select **Generate Pie Day review**. Ordering pauses while the committee checks the in-app item quantities, employee amounts, bakery prices, and affected orders. The review has separate aggregate and individual tabs; no Pie Day order workbook is created.
+2. If something is wrong or unavailable, cancel the review, edit the menu, and generate the review again. JoeRoom shows affected orders that need reconfirmation. If the bakery itself must change, use **Cancel and choose a different bakery**; the old event is retained as cancelled and its reservations are released.
 3. When the phone order is correct, select **Finalize order & end Pie Day**. This freezes the item and employee totals, releases temporary reservations without double-charging, and records separate Pie Day ledger entries.
-4. The finalized screen and workbook are available in the app. Pie Day history remains committee-only. A rare refund is recorded as a separate append-only negative entry with a reason; the original charge is never rewritten.
+4. The finalized screen records immutable aggregate totals and individual order snapshots in the app. Pie Day history remains committee-only. A rare refund is recorded as a separate append-only negative entry with a reason and immediately credits the employee balance; the original charge is never rewritten.
 
 ### Pie Day billing
 

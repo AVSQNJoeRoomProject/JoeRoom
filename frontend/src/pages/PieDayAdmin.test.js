@@ -95,3 +95,69 @@ test("keeps the committee centre as the safe default return", async () => {
   expect(mockNavigate).toHaveBeenCalledWith("/committee-dashboard");
   act(() => root.unmount());
 });
+
+test("shows JSON aggregate and individual review tabs without workbook downloads", async () => {
+  pieDayApi.getPieDayStatus.mockResolvedValue({
+    id: "event-1",
+    status: "final_review",
+    bakery_name: "Central Bakery",
+    review: {
+      gross_total: 12,
+      order_count: 1,
+      item_totals: [{ item_name: "Apple pie", quantity: 2, total: 12 }],
+      employee_totals: [{ employee_id: "employee-1", employee_name: "Pat Tester", total: 12 }],
+      individual_snapshot: [],
+      orders: [{ id: "order-1", employee_name: "Pat Tester", status: "submitted", total_amount: 12, items: [{ menu_item_name: "Apple pie", quantity: 2, line_total: 12 }] }],
+    },
+  });
+  pieDayApi.getPieDayOrders.mockResolvedValue([{ id: "order-1", employee_name: "Pat Tester", status: "submitted", total_amount: 12 }]);
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+
+  expect(container.querySelector('[data-testid="pie-day-review-aggregate-tab"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="pie-day-review-individual-tab"]')).not.toBeNull();
+  expect(container.textContent).not.toContain("Download final workbook");
+  expect(container.textContent).not.toContain("Draft sheet");
+  expect(container.textContent).toContain("Apple pie");
+  const aggregateSnapshot = container.querySelector('[data-testid="pie-day-review-aggregate"]');
+  expect(aggregateSnapshot.textContent).toContain("Combined total");
+  expect(aggregateSnapshot.textContent).not.toContain("Employees");
+  expect(aggregateSnapshot.textContent).not.toContain("Orders");
+  act(() => container.querySelector('[data-testid="pie-day-review-individual-tab"]').click());
+  const individualSnapshot = container.querySelector('[data-testid="pie-day-review-individual"]');
+  expect(individualSnapshot.textContent).toContain("Pat Tester");
+  expect(individualSnapshot.textContent).toContain("2 × Apple pie");
+  expect(individualSnapshot.textContent).toContain("$12.00");
+  act(() => root.unmount());
+});
+
+test("expands finalized history with immutable aggregate and individual snapshots", async () => {
+  pieDayApi.getPieDayStatus.mockResolvedValue({ id: "event-2", status: "finalized", bakery_name: "Central Bakery", employee_totals_snapshot: [{ employee_id: "employee-1", employee_name: "Pat Tester", total: 12 }] });
+  pieDayApi.getPieDayHistory.mockResolvedValue([{
+    id: "event-2",
+    event_date: "2026-08-11",
+    bakery_name: "Central Bakery",
+    gross_sales: 12,
+    refunds: 0,
+    net_sales: 12,
+    aggregate_snapshot: { item_totals: [{ item_name: "Apple pie", quantity: 2, total: 12 }], employee_totals: [{ employee_name: "Pat Tester", total: 12 }] },
+    individual_snapshot: [{ id: "order-1", employee_name: "Pat Tester", total_amount: 12, items: [{ menu_item_name: "Apple pie", quantity: 2, line_total: 12 }] }],
+  }]);
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+
+  const historyButton = Array.from(container.querySelectorAll("nav button")).find((button) => button.textContent.includes("History"));
+  act(() => historyButton.click());
+  expect(container.textContent).toContain("Aggregate snapshot");
+  expect(container.textContent).toContain("Individual order snapshot");
+  expect(container.textContent).toContain("Apple pie");
+  const aggregateSnapshot = container.querySelector('[data-testid="pie-day-history-aggregate-event-2"]');
+  const individualSnapshot = container.querySelector('[data-testid="pie-day-history-individual-event-2"]');
+  expect(aggregateSnapshot.textContent).not.toContain("Pat Tester");
+  expect(individualSnapshot.textContent).toContain("Pat Tester");
+  expect(individualSnapshot.textContent).toContain("2 × Apple pie");
+  expect(container.textContent).not.toContain("Finalized JSON snapshots are read-only.");
+  act(() => root.unmount());
+});

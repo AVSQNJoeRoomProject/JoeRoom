@@ -35,10 +35,21 @@ const nextTuesdayAfter = (value) => {
  * outside Tuesday.
  */
 export const pieDaySetupIsAvailable = (status, date = new Date()) => {
+  // A failed/unknown status must never look like an empty Tuesday event: that
+  // could invite a second setup while the completed event is still on record.
+  if (status == null) return false;
   const lifecycle = String(status?.status || status?.event_status || status?.event?.status || "").toLowerCase();
   if (["active", "final_review"].includes(lifecycle)) return true;
   if (lifecycle === "finalized") {
-    const finalizedDate = status?.event_date || status?.event?.event_date || status?.date || status?.event?.date;
+    // Older status payloads may omit event_date but still include the UTC
+    // completion timestamp.  Use it only as a calendar-date fallback so the
+    // completed Tuesday never re-opens its setup action on the same day.
+    const finalizedDate = status?.event_date
+      || status?.event?.event_date
+      || status?.date
+      || status?.event?.date
+      || status?.finalized_at
+      || status?.event?.finalized_at;
     const nextTuesday = nextTuesdayAfter(finalizedDate);
     const today = localCalendarDate(date);
     return Boolean(nextTuesday && today && today >= nextTuesday);
@@ -49,12 +60,16 @@ export const pieDaySetupIsAvailable = (status, date = new Date()) => {
 export const pieDayIsActive = (status, date = new Date()) => {
   if (status == null) return false;
   if (typeof status === "boolean") return status;
+  const lifecycle = status.status || status.event_status || status.event?.status;
+  if (lifecycle) {
+    const value = String(lifecycle).toLowerCase();
+    if (["finalized", "cancelled", "not_started"].includes(value)) return false;
+  }
   if (status.active != null) return Boolean(status.active);
   if (status.enabled != null) return Boolean(status.enabled);
   if (status.is_pie_day != null) return Boolean(status.is_pie_day);
   if (status.ordering_open != null) return Boolean(status.ordering_open);
   if (status.open != null) return Boolean(status.open);
-  const lifecycle = status.status || status.event_status || status.event?.status;
   if (lifecycle) {
     const value = String(lifecycle).toLowerCase();
     return value === "not_started" ? false : ["started", "open", "ordering", "review", "review_ready", "active", "final_review"].includes(value);
