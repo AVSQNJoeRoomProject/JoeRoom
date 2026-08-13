@@ -1,20 +1,62 @@
-import EmployeeCard from "../components/ui/EmployeeCard";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
-import { Search, Settings, AlertTriangle, Clock3, UserPlus, X, MessageSquareText, Lightbulb, Bug, Send, Newspaper, Beer, Info, Tag, Utensils, ArrowRight } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Beer,
+  Bug,
+  Clock3,
+  Info,
+  Lightbulb,
+  MessageSquareText,
+  Newspaper,
+  RefreshCw,
+  Search,
+  Send,
+  Settings,
+  Tag,
+  UserPlus,
+  Utensils,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
+
 import { useSession } from "../contexts/SessionContext";
 import AppHeader from "../components/layout/AppHeader";
 import PageContainer from "../components/layout/PageContainer";
 import SurfaceUpdateNotesDialog from "../components/SurfaceUpdateNotesDialog";
+import { Button } from "../components/ui/button";
+import EmployeeCard from "../components/ui/EmployeeCard";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
+import { Input } from "../components/ui/input";
+import StatePanel from "../components/ui/StatePanel";
+import StatusBadge from "../components/ui/StatusBadge";
 import { getBeerShoutBannerText, formatBeerShoutExpiry } from "../features/beerShout/beerShoutUi";
 import { pieDayIsActive, pieDaySetupIsAvailable } from "../features/pieDay/pieDayUi";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://127.0.0.1:8000";
 const API = `${BACKEND_URL}/api`;
 const RECENT_EMPLOYEE_IDS_KEY = "joeroom-recent-employee-ids";
 const MAX_RECENT_EMPLOYEES = 6;
+const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 const FEEDBACK_CATEGORIES = [
   { value: "suggestion", label: "Suggestion", description: "A new idea", Icon: Lightbulb },
   { value: "improvement", label: "Improve something", description: "Make JoeRoom better", Icon: MessageSquareText },
@@ -33,9 +75,11 @@ const loadRecentEmployeeIds = () => {
 const EmployeeSelect = () => {
   const navigate = useNavigate();
   const { selectEmployee } = useSession();
+  const dialogReturnFocusRef = useRef(null);
 
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [employeeError, setEmployeeError] = useState("");
   const [activeShouts, setActiveShouts] = useState([]);
   const [activeDiscountCount, setActiveDiscountCount] = useState(0);
   const [pieDayStatus, setPieDayStatus] = useState(null);
@@ -49,11 +93,8 @@ const EmployeeSelect = () => {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [recentEmployeeIds, setRecentEmployeeIds] = useState(loadRecentEmployeeIds);
-
   const [blacklistedEmployee, setBlacklistedEmployee] = useState(null);
-
   const [warningData, setWarningData] = useState(null);
-
   const [pendingEmployee, setPendingEmployee] = useState(null);
   const [pendingDestination, setPendingDestination] = useState("/ordering");
   const [showNewEmployeeModal, setShowNewEmployeeModal] = useState(false);
@@ -73,26 +114,53 @@ const EmployeeSelect = () => {
     contact_details: "",
   });
 
-  useEffect(() => {
-    loadEmployees();
-    loadActiveShouts();
-    loadActiveDiscounts();
-    loadPieDayStatus();
-  // This mount-only load intentionally calls the stable refresh helper below.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const rememberDialogTrigger = () => {
+    dialogReturnFocusRef.current = document.activeElement;
+  };
 
-  useEffect(() => {
-    const refresh = () => loadPieDayStatus();
-    window.addEventListener("focus", refresh);
-    const timer = window.setInterval(refresh, 30000);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      window.clearInterval(timer);
-    };
-  // This listener is installed once and reads the stable refresh helper below.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const restoreDialogFocus = (event) => {
+    const target = dialogReturnFocusRef.current;
+    if (target && typeof target.focus === "function" && document.contains(target)) {
+      event.preventDefault();
+      target.focus();
+    }
+  };
+
+  const loadEmployees = async () => {
+    setLoading(true);
+    setEmployeeError("");
+    try {
+      const response = await axios.get(`${API}/employees?active_only=true`);
+      setEmployees(Array.isArray(response.data) ? response.data : []);
+    } catch (error) {
+      console.error("Failed to load employees", error);
+      setEmployeeError("We could not load the employee directory. Check the connection and try again.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadActiveShouts = async () => {
+    try {
+      const response = await axios.get(`${API}/beer-shouts/active`);
+      setActiveShouts(Array.isArray(response.data) ? response.data : []);
+    } catch (error) {
+      console.error("Failed to load active beer shouts", error);
+    }
+  };
+
+  const loadActiveDiscounts = async () => {
+    try {
+      const response = await axios.get(`${API}/menu-items?active_only=true`);
+      const discountedItems = Array.isArray(response.data)
+        ? response.data.filter((item) => item?.discount_active)
+        : [];
+      setActiveDiscountCount(discountedItems.length);
+    } catch (error) {
+      console.error("Failed to load active menu discounts", error);
+      setActiveDiscountCount(0);
+    }
+  };
 
   const loadPieDayOrders = useCallback(async (eventId, { showLoading = true } = {}) => {
     if (!eventId) {
@@ -135,68 +203,58 @@ const EmployeeSelect = () => {
       }
       await loadPieDayOrders(eventId, { showLoading: false });
     } catch (error) {
-      // Pie Day is an optional Tuesday workflow; an unavailable endpoint must
-      // never prevent normal employee card selection.
-      // The route is optional for older local databases; keep the ordering
-      // screen quiet when it has not been installed yet.
+      // Pie Day is optional. A missing or unavailable endpoint must not block
+      // normal employee card selection.
       setPieDayStatus(null);
       setPieDayOrders([]);
       setPieDayOrdersError("");
     }
   }, [loadPieDayOrders]);
 
+  useEffect(() => {
+    loadEmployees();
+    loadActiveShouts();
+    loadActiveDiscounts();
+    loadPieDayStatus();
+  // These helpers are stable for the mount-only refresh sequence.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => loadPieDayStatus();
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(refresh, 30000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(timer);
+    };
+  // Install one focus/interval refresh listener for the optional Tuesday flow.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openPieDayOptions = () => {
+    rememberDialogTrigger();
+    setShowPieDayDialog(true);
+  };
+
   const openExistingPieDayOrders = async () => {
+    rememberDialogTrigger();
     setShowPieDayDialog(false);
     setShowExistingPieDayOrders(true);
     const eventId = pieDayStatus?.event?.id || pieDayStatus?.id || pieDayStatus?.event_id;
     await loadPieDayOrders(eventId);
   };
 
-  const loadActiveShouts = async () => {
-    try {
-      const response = await axios.get(`${API}/beer-shouts/active`);
-      setActiveShouts(response.data);
-    } catch (error) {
-      console.error("Failed to load active beer shouts", error);
-    }
-  };
-
-  const loadEmployees = async () => {
-    try {
-      const response = await axios.get(`${API}/employees?active_only=true`);
-
-      setEmployees(response.data);
-    } catch (error) {
-      console.error("Failed to load employees", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadActiveDiscounts = async () => {
-    try {
-      const response = await axios.get(`${API}/menu-items?active_only=true`);
-      const discountedItems = Array.isArray(response.data)
-        ? response.data.filter((item) => item?.discount_active)
-        : [];
-      setActiveDiscountCount(discountedItems.length);
-    } catch (error) {
-      // Discount awareness is helpful but must never block card selection.
-      console.error("Failed to load active menu discounts", error);
-      setActiveDiscountCount(0);
-    }
-  };
-
   const handleEmployeeSelect = async (employee, destinationOverride = null) => {
+    rememberDialogTrigger();
+
     if (employee.blacklisted) {
       setBlacklistedEmployee(employee);
       return;
     }
 
     try {
-      const response = await axios.get(
-        `${API}/employees/${employee.id}/warning-status`,
-      );
+      const response = await axios.get(`${API}/employees/${employee.id}/warning-status`);
 
       if (response.data.blacklisted) {
         setBlacklistedEmployee({ ...employee, blacklisted: true });
@@ -211,7 +269,7 @@ const EmployeeSelect = () => {
         return;
       }
     } catch (error) {
-      console.error("Failed to check warning status");
+      console.error("Failed to check warning status", error);
     }
 
     startOrdering(employee, destinationOverride || (pieDayMode ? "/pie-day" : "/ordering"));
@@ -228,9 +286,6 @@ const EmployeeSelect = () => {
       window.localStorage.setItem(RECENT_EMPLOYEE_IDS_KEY, JSON.stringify(nextIds));
       return nextIds;
     });
-    // The mode belongs to this single card-selection handoff.  Clear it now
-    // so returning to the selection screen cannot silently route the next
-    // employee into Pie Day.
     setPieDayMode(false);
     selectEmployee(employee);
     navigate(destination);
@@ -238,11 +293,15 @@ const EmployeeSelect = () => {
 
   const proceedWithWarning = () => {
     if (!pendingEmployee) return;
-
-    startOrdering(pendingEmployee, pendingDestination);
+    const employee = pendingEmployee;
+    const destination = pendingDestination;
+    setWarningData(null);
+    setPendingEmployee(null);
+    startOrdering(employee, destination);
   };
 
   const closeNewEmployeeModal = () => {
+    if (registeringEmployee) return;
     setShowNewEmployeeModal(false);
     setNewEmployee({ first_name: "", last_name: "", service_number: "", temporary: true });
   };
@@ -254,7 +313,8 @@ const EmployeeSelect = () => {
       const response = await axios.post(`${API}/employees/self-register`, newEmployee);
       const { employee, notification } = response.data;
       setEmployees((current) => [...current, employee]);
-      closeNewEmployeeModal();
+      setShowNewEmployeeModal(false);
+      setNewEmployee({ first_name: "", last_name: "", service_number: "", temporary: true });
       if (notification?.sent) {
         toast.success("Your card is ready. The committee has been emailed.");
       } else {
@@ -280,7 +340,8 @@ const EmployeeSelect = () => {
     try {
       const response = await axios.post(`${API}/feedback`, feedback);
       toast.success(response.data.message);
-      closeFeedbackModal();
+      setShowFeedbackModal(false);
+      setFeedback({ category: "suggestion", message: "", contact_details: "" });
     } catch (error) {
       toast.error(error.response?.data?.detail || "Your feedback could not be emailed. Please try again or tell a committee member.");
     } finally {
@@ -289,22 +350,17 @@ const EmployeeSelect = () => {
   };
 
   const sortedEmployees = useMemo(
-    () => [...employees].sort((a, b) => a.display_name.localeCompare(b.display_name, undefined, { sensitivity: "base" })),
+    () => [...employees].sort((a, b) => String(a.display_name || "").localeCompare(String(b.display_name || ""), undefined, { sensitivity: "base" })),
     [employees],
   );
 
   const filteredEmployees = useMemo(() => {
     const query = searchQuery.toLowerCase().trim();
-
     if (!query) return sortedEmployees;
 
-    return sortedEmployees.filter((employee) => {
-      return (
-        employee.display_name.toLowerCase().includes(query) ||
-        employee.first_name.toLowerCase().includes(query) ||
-        employee.last_name.toLowerCase().includes(query)
-      );
-    });
+    // Search intentionally matches the visible employee name only. The copy
+    // below must not suggest rank, service number, or any other field.
+    return sortedEmployees.filter((employee) => String(employee.display_name || "").toLowerCase().includes(query));
   }, [sortedEmployees, searchQuery]);
 
   const recentEmployees = useMemo(
@@ -314,12 +370,11 @@ const EmployeeSelect = () => {
     [employees, recentEmployeeIds],
   );
   const isSearching = Boolean(searchQuery.trim());
-  const alphabeticalEmployees = filteredEmployees;
   const employeeGroups = useMemo(() => {
     const groups = new Map();
 
-    alphabeticalEmployees.forEach((employee) => {
-      const firstCharacter = employee.display_name.trim().charAt(0).toUpperCase();
+    filteredEmployees.forEach((employee) => {
+      const firstCharacter = String(employee.display_name || "").trim().charAt(0).toUpperCase();
       const initial = /^[A-Z]$/.test(firstCharacter) ? firstCharacter : "#";
 
       if (!groups.has(initial)) groups.set(initial, []);
@@ -327,7 +382,7 @@ const EmployeeSelect = () => {
     });
 
     return [...groups.entries()].map(([initial, groupEmployees]) => ({ initial, employees: groupEmployees }));
-  }, [alphabeticalEmployees]);
+  }, [filteredEmployees]);
 
   const pieDayLifecycle = String(pieDayStatus?.status || pieDayStatus?.event_status || pieDayStatus?.event?.status || "").toLowerCase();
   const pieDaySetupVisible = pieDaySetupIsAvailable(pieDayStatus);
@@ -368,247 +423,307 @@ const EmployeeSelect = () => {
   };
 
   const LoadingCard = () => (
-    <div className="h-44 animate-pulse rounded-3xl border border-slate-200 bg-white p-5">
+    <div className="flex min-h-40 flex-col rounded-panel border border-border bg-surface p-5 shadow-panel" aria-hidden="true">
       <div className="flex items-center gap-4">
-        <div className="h-14 w-14 rounded-full bg-slate-200" />
-
-        <div className="flex-1">
-          <div className="h-5 w-36 rounded bg-slate-200" />
-          <div className="mt-3 h-4 w-24 rounded bg-slate-100" />
+        <div className="h-14 w-14 animate-pulse rounded-control bg-muted" />
+        <div className="flex-1 space-y-3">
+          <div className="h-5 w-36 animate-pulse rounded bg-muted" />
+          <div className="h-4 w-24 animate-pulse rounded bg-muted" />
         </div>
       </div>
-
-      <div className="my-5 border-t border-slate-100" />
-
-      <div className="h-8 w-28 rounded bg-slate-200" />
-    </div>
-  );
-
-  const EmptyState = () => (
-    <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-slate-300 bg-white py-24">
-      <Search className="mb-6 h-12 w-12 text-slate-300" />
-
-      <h2
-        className="text-2xl font-bold text-slate-900"
-        style={{ fontFamily: "Outfit" }}
-      >
-        No employees found
-      </h2>
-
-      <p className="mt-2 text-slate-500">
-        Try searching by your first or last name.
-      </p>
+      <div className="mt-5 border-t border-border pt-4">
+        <div className="h-5 w-32 animate-pulse rounded bg-muted" />
+      </div>
     </div>
   );
 
   return (
     <>
-      <PageContainer>
-        {/* Header */}
-
+      <PageContainer as="main" contentClassName="!max-w-[1280px]">
         <AppHeader
-          title="USER SELECTION"
-          actions={
-            <div className="flex items-center gap-2">
-              {pieDaySetupVisible || pieDayEventVisible ? <button type="button" data-testid="pie-day-top-btn" onClick={() => setShowPieDayDialog(true)} className="flex h-12 items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 font-bold text-amber-900 transition hover:bg-amber-100 active:scale-95"><Utensils size={18} /> {pieDayTopLabel}</button> : null}
-              <button
-                data-testid="committee-login-btn"
-                onClick={() => navigate("/committee-login")}
-                className="flex h-12 items-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 font-medium text-slate-700 transition hover:bg-slate-50 active:scale-95"
-              >
-                <Settings size={18} />
-                Committee
-              </button>
-            </div>
-          }
-        />
-
-        <div className="mb-6 flex flex-col gap-4 border-b border-slate-200 pb-5 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h1
-              className="text-3xl font-bold text-slate-900 sm:text-4xl"
-              style={{ fontFamily: "Outfit" }}
-            >
-              Welcome back
-            </h1>
-
-            <p
-              className="mt-2 text-base text-slate-500 sm:text-xl"
-              style={{ fontFamily: "DM Sans" }}
-            >
-              Choose your card to start an order.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap gap-3">
-            <button
-              data-testid="open-update-notes-btn"
-              type="button"
-              onClick={() => setShowUpdateNotes(true)}
-              className="flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-base font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-95"
-            >
-              <Newspaper className="h-6 w-6" />
-              What&apos;s changed
-            </button>
-            <button
-              data-testid="open-feedback-btn"
-              type="button"
-              onClick={() => setShowFeedbackModal(true)}
-              className="flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-base font-semibold text-slate-700 transition hover:bg-slate-50 active:scale-95"
-            >
-              <MessageSquareText className="h-6 w-6" />
-              Share feedback
-            </button>
-            <button
-              data-testid="new-employee-card-btn"
-              type="button"
-              onClick={() => setShowNewEmployeeModal(true)}
-              className="flex h-14 items-center justify-center gap-3 rounded-2xl bg-emerald-600 px-5 text-lg font-bold text-white shadow-sm transition hover:bg-emerald-700 active:scale-95"
-            >
-              <UserPlus className="h-6 w-6" />
-              New here? Add your card
-            </button>
-          </div>
-        </div>
-
-        {activeDiscountCount > 0 && (
-          <div
-            data-testid="active-discounts-banner"
-            role="status"
-            aria-live="polite"
-            className="mb-5 flex items-center gap-3 rounded-2xl border border-violet-300 bg-violet-50 px-4 py-3 text-violet-950 shadow-sm sm:mb-6"
-          >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-200 text-violet-800">
-              <Tag className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <p className="text-base font-bold sm:text-lg">
-              Discounts active — {activeDiscountCount} menu item{activeDiscountCount === 1 ? "" : "s"} have reduced prices. Choose your card to see them.
-            </p>
-          </div>
-        )}
-
-        {pieDayEventVisible && (
-          <button
-            type="button"
-            data-testid="pie-day-banner"
-            onClick={() => setShowPieDayDialog(true)}
-            aria-live="polite"
-            className={`mb-5 flex w-full items-center gap-3 rounded-2xl border px-4 py-3 text-left shadow-sm transition sm:mb-6 ${pieDayMode ? "border-amber-500 bg-amber-100 text-amber-950" : "border-amber-200 bg-amber-50 text-amber-950 hover:border-amber-300 hover:bg-amber-100"}`}
-          >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-200 text-amber-800"><Utensils className="h-5 w-5" /></span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-base font-bold sm:text-lg">{pieDayLifecycle === "finalized" ? "Pie Day is finalized" : pieDayLifecycle === "final_review" ? "Pie Day sheet is under review" : "Pie Day orders are open"}</span>
-              <span className="mt-0.5 block text-sm text-amber-800">{pieDayLifecycle === "finalized" ? "Existing orders are read-only. Choose a card below to view one." : pieDayLifecycle === "final_review" ? "Ordering is paused while the committee checks the totals." : pieDayMode ? "Pie Day mode selected — choose a card below." : "Tap here to view or edit an existing bakery order."}</span>
-            </span>
-            <span className="shrink-0 text-sm font-bold text-amber-800">{pieDayReadOnly ? "View details" : "Open Pie Day"}</span>
-          </button>
-        )}
-
-        {activeShouts.length > 0 && (
-          <button
-            type="button"
-            data-testid="active-beer-shouts-banner"
-            onClick={() => setShowBeerShoutDetails(true)}
-            className="mb-5 flex w-full items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-left text-amber-950 shadow-sm transition hover:border-amber-300 hover:bg-amber-100"
-          >
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-200 text-amber-800"><Beer className="h-5 w-5" /></span>
-            <span className="min-w-0 flex-1 text-base font-bold sm:text-lg">{getBeerShoutBannerText(activeShouts)}</span>
-            <span className="shrink-0 text-sm font-semibold text-amber-800">Details</span>
-          </button>
-        )}
-
-        <section className="mb-5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 sm:mb-6" aria-labelledby="beer-shout-help-title">
-          <p id="beer-shout-help-title" className="flex items-center gap-2 font-semibold text-slate-700"><Info className="h-4 w-4 text-slate-500" /> Beer Shouts let you share Alcoholic drinks.</p>
-          <p className="mt-1.5 text-slate-500"><strong className="font-semibold text-slate-700">Starting one?</strong> Start one from your order. <span className="mx-1 text-slate-300">·</span> <strong className="font-semibold text-slate-700">Using one?</strong> Choose it under Alcoholic drinks.</p>
-        </section>
-
-        {/* Search */}
-
-        <div className="sticky top-0 z-30 mb-6 rounded-3xl bg-slate-100 p-3 pb-3 sm:mb-7 sm:p-4 sm:pb-4">
-          {!isSearching && employeeGroups.length > 1 && (
-            <div className="mb-4 grid grid-cols-[repeat(auto-fit,minmax(3rem,1fr))] gap-2" aria-label="Jump to surname initial">
-              {employeeGroups.map(({ initial }) => (
-                <button
-                  key={initial}
+          title="EMPLOYEE SELECTION"
+          className="!mb-3"
+          actions={(
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {pieDaySetupVisible || pieDayEventVisible ? (
+                <Button
                   type="button"
-                  onClick={() => jumpToInitial(initial)}
-                  className="flex h-12 w-full items-center justify-center rounded-full border border-slate-300 bg-white px-2 text-lg font-bold text-slate-800 shadow-sm transition hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700 active:scale-95"
-                  aria-label={`Jump to ${initial}`}
+                  data-testid="pie-day-top-btn"
+                  variant="outline"
+                  onClick={openPieDayOptions}
+                  className="border-pie-day/40 bg-pie-day/10 text-pie-day hover:bg-pie-day/20"
                 >
-                  {initial}
-                </button>
-              ))}
+                  <Utensils className="h-4 w-4" aria-hidden="true" />
+                  {pieDayTopLabel}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                data-testid="committee-login-btn"
+                variant="outline"
+                onClick={() => navigate("/committee-login")}
+              >
+                <Settings className="h-4 w-4" aria-hidden="true" />
+                Committee
+              </Button>
             </div>
           )}
+        />
 
-          <div className="relative">
-            <Search
-              className="absolute left-6 top-1/2 -translate-y-1/2 text-slate-400"
-              size={24}
-            />
-
-            <input
-              data-testid="employee-search-input"
-              type="text"
-              placeholder="Can't find your card? Search by name or rank"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-16 w-full rounded-2xl border border-slate-300 bg-white pl-14 pr-16 text-lg font-medium text-slate-900 shadow-sm transition focus:border-emerald-500 focus:outline-none focus:ring-4 focus:ring-emerald-100 sm:pl-16 sm:pr-16 sm:text-xl"
-            />
-            {searchQuery && <button type="button" aria-label="Clear employee search" onClick={() => setSearchQuery("")} className="absolute right-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800"><X className="h-6 w-6" /></button>}
+        <div className="mb-4 flex flex-col gap-3 border-b border-border pb-4 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.14em] text-primary">Staff ordering</p>
+            <h2 className="mt-1 text-app-h1 font-bold text-ink">Welcome back</h2>
+            <p className="mt-1 text-base text-muted-foreground">Choose your card to start an order.</p>
           </div>
-
-          <div className="mt-3 flex items-center gap-3">
-            <p className="text-sm font-medium text-slate-500">
-              {isSearching
-                ? `${filteredEmployees.length} matching ${filteredEmployees.length === 1 ? "card" : "cards"}`
-                : "Or search by name or rank."}
-            </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              data-testid="open-update-notes-btn"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                rememberDialogTrigger();
+                setShowUpdateNotes(true);
+              }}
+            >
+              <Newspaper className="h-4 w-4" aria-hidden="true" />
+              What&apos;s changed
+            </Button>
+            <Button
+              type="button"
+              data-testid="open-feedback-btn"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                rememberDialogTrigger();
+                setShowFeedbackModal(true);
+              }}
+            >
+              <MessageSquareText className="h-4 w-4" aria-hidden="true" />
+              Share feedback
+            </Button>
+            <Button
+              type="button"
+              data-testid="new-employee-card-btn"
+              variant="primary"
+              onClick={() => {
+                rememberDialogTrigger();
+                setShowNewEmployeeModal(true);
+              }}
+            >
+              <UserPlus className="h-5 w-5" aria-hidden="true" />
+              New here? Add your card
+            </Button>
           </div>
         </div>
 
-        {loading ? (
-          <div className="grid grid-cols-1 gap-3 pb-6 sm:grid-cols-2 sm:gap-4 sm:pb-8 2xl:grid-cols-3">
-            {Array.from({ length: 8 }).map((_, index) => <LoadingCard key={index} />)}
-          </div>
-        ) : filteredEmployees.length === 0 ? (
-          <EmptyState />
-        ) : (
-          <div className="space-y-7 pb-8">
-            {!isSearching && recentEmployees.length > 0 && (
-              <section>
-                <div className="mb-3 flex items-center gap-2">
-                  <Clock3 className="h-5 w-5 text-indigo-600" />
-                <h2 className="text-xl font-bold text-slate-900">Recently used</h2>
+        {(activeDiscountCount > 0 || pieDayEventVisible || activeShouts.length > 0) ? (
+          <div className="mb-4 grid gap-3 lg:grid-cols-[1.2fr_1fr_1fr]">
+            {activeDiscountCount > 0 ? (
+              <div
+                data-testid="active-discounts-banner"
+                role="status"
+                aria-live="polite"
+                className="flex min-h-16 items-center gap-3 rounded-panel border border-primary/25 bg-primary/10 px-4 py-3 shadow-panel"
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-primary text-primary-foreground">
+                  <Tag className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <StatusBadge variant="primary">Discounts active</StatusBadge>
+                  <p className="mt-1 text-sm font-semibold text-ink">
+                    {activeDiscountCount} menu item{activeDiscountCount === 1 ? "" : "s"} {activeDiscountCount === 1 ? "has" : "have"} reduced prices.
+                  </p>
                 </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              </div>
+            ) : null}
+
+            {pieDayEventVisible ? (
+              <button
+                type="button"
+                data-testid="pie-day-banner"
+                onClick={openPieDayOptions}
+                aria-live="polite"
+                className={`flex min-h-16 items-center gap-3 rounded-panel border px-4 py-3 text-left shadow-panel motion-standard focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-pie-day/40 focus-visible:ring-offset-2 ${pieDayMode ? "border-pie-day bg-pie-day/20" : "border-pie-day/30 bg-pie-day/10 hover:border-pie-day/60 hover:bg-pie-day/20"}`}
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-pie-day text-pie-day-foreground">
+                  <Utensils className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-bold text-ink">
+                    {pieDayLifecycle === "finalized" ? "Pie Day is finalized" : pieDayLifecycle === "final_review" ? "Pie Day sheet is under review" : "Pie Day orders are open"}
+                  </span>
+                  <span className="mt-1 block text-xs leading-5 text-muted-foreground">
+                    {pieDayLifecycle === "finalized" ? "Existing orders are read-only. Choose a card below to view one." : pieDayLifecycle === "final_review" ? "Ordering is paused while the committee checks the totals." : pieDayMode ? "Pie Day mode selected. Choose a card below." : "Tap here to view or edit an existing bakery order."}
+                  </span>
+                </span>
+                <ArrowRight className="h-5 w-5 shrink-0 text-pie-day" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {activeShouts.length > 0 ? (
+              <button
+                type="button"
+                data-testid="active-beer-shouts-banner"
+                onClick={() => {
+                  rememberDialogTrigger();
+                  setShowBeerShoutDetails(true);
+                }}
+                className="flex min-h-16 items-center gap-3 rounded-panel border border-shout/30 bg-shout/10 px-4 py-3 text-left shadow-panel motion-standard hover:border-shout/60 hover:bg-shout/20 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-shout/40 focus-visible:ring-offset-2"
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-shout text-shout-foreground">
+                  <Beer className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <StatusBadge variant="shout">Beer Shout</StatusBadge>
+                  <span className="mt-1 block truncate text-sm font-semibold text-ink">{getBeerShoutBannerText(activeShouts)}</span>
+                </span>
+                <ArrowRight className="h-5 w-5 shrink-0 text-shout" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <section className="mb-4 flex items-start gap-3 rounded-control border border-border bg-muted px-4 py-3 text-sm text-muted-foreground" aria-labelledby="beer-shout-help-title">
+          <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div>
+            <p id="beer-shout-help-title" className="font-semibold text-ink">Beer Shouts share Alcoholic drinks.</p>
+            <p className="mt-1">Start one from your order. To use one, choose Alcoholic drinks after selecting your card.</p>
+          </div>
+        </section>
+
+        <section className="sticky top-0 z-sticky mb-4 rounded-panel border border-border bg-canvas/95 p-3 shadow-panel backdrop-blur-sm sm:p-4" aria-labelledby="employee-search-title">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
+            <div className="min-w-0 flex-1">
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <label id="employee-search-title" htmlFor="employee-search" className="text-sm font-bold text-ink">Find your card</label>
+                <span className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Name search only</span>
+              </div>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                <Input
+                  id="employee-search"
+                  data-testid="employee-search-input"
+                  type="search"
+                  placeholder="Search by employee name"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  aria-labelledby="employee-search-title"
+                  className="pr-16 pl-12"
+                />
+                {searchQuery ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Clear employee search"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-1 top-1/2 h-12 w-12 min-h-12 -translate-y-1/2"
+                  >
+                    <X className="h-5 w-5" aria-hidden="true" />
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+            <p className="shrink-0 text-sm font-semibold text-muted-foreground" aria-live="polite">
+              {isSearching ? `${filteredEmployees.length} matching ${filteredEmployees.length === 1 ? "card" : "cards"}` : `${sortedEmployees.length} active ${sortedEmployees.length === 1 ? "card" : "cards"}`}
+            </p>
+          </div>
+
+          {!isSearching && sortedEmployees.length > 1 ? (
+            <div className="mt-3 border-t border-border pt-3" aria-label="Jump to employee surname initial">
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <span className="text-sm font-bold text-ink">A-Z directory</span>
+                <span className="text-xs text-muted-foreground">Jump to a surname initial</span>
+              </div>
+              <div className="grid grid-cols-7 gap-2 sm:grid-cols-[repeat(13,minmax(0,1fr))]">
+                {ALPHABET.map((initial) => {
+                  const available = employeeGroups.some((group) => group.initial === initial);
+                  return (
+                    <button
+                      key={initial}
+                      type="button"
+                      disabled={!available}
+                      onClick={() => jumpToInitial(initial)}
+                      aria-label={`Jump to ${initial} employees`}
+                      className="flex min-h-14 items-center justify-center rounded-control border border-input bg-surface px-2 text-base font-bold text-ink shadow-control motion-standard hover:border-primary hover:bg-accent hover:text-primary active:scale-[0.985] disabled:cursor-not-allowed disabled:border-border disabled:bg-muted disabled:text-muted-foreground/50 disabled:shadow-none focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-primary/40 focus-visible:ring-offset-2"
+                    >
+                      {initial}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </section>
+
+        {loading ? (
+          <div className="grid grid-cols-1 gap-3 pb-6 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3" aria-busy="true" aria-label="Loading employee cards">
+            {Array.from({ length: 6 }).map((_, index) => <LoadingCard key={index} />)}
+          </div>
+        ) : employeeError ? (
+          <StatePanel
+            variant="error"
+            title="Employee directory unavailable"
+            description={employeeError}
+            action={(
+              <Button type="button" onClick={loadEmployees}>
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                Retry directory
+              </Button>
+            )}
+          />
+        ) : filteredEmployees.length === 0 ? (
+          <StatePanel
+            variant="empty"
+            title={isSearching ? "No employee names match" : "No active employee cards"}
+            description={isSearching ? "Try another part of the employee name or clear the search." : "Ask the committee to add an active card before ordering."}
+            action={isSearching ? <Button type="button" variant="outline" onClick={() => setSearchQuery("")}>Clear search</Button> : null}
+          />
+        ) : (
+          <div className="space-y-6 pb-8">
+            {!isSearching && recentEmployees.length > 0 ? (
+              <section aria-labelledby="recent-employees-title">
+                <div className="mb-3 flex items-end justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.12em] text-primary">Quick access</p>
+                    <h2 id="recent-employees-title" className="mt-1 text-app-h2 font-bold text-ink">Recently used</h2>
+                  </div>
+                  <Clock3 className="h-5 w-5 text-primary" aria-hidden="true" />
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                   {recentEmployees.map((employee) => (
                     <EmployeeCard key={employee.id} employee={employee} recent onClick={() => handleEmployeeSelect(employee)} />
                   ))}
                 </div>
               </section>
-            )}
+            ) : null}
 
-            <section>
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 className="text-xl font-bold text-slate-900">{isSearching ? "Search results" : "Employee directory"}</h2>
-                {!isSearching && <span className="text-sm text-slate-500">Alphabetical by surname</span>}
+            <section aria-labelledby="employee-directory-title">
+              <div className="mb-3 flex items-end justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.12em] text-primary">Directory</p>
+                  <h2 id="employee-directory-title" className="mt-1 text-app-h2 font-bold text-ink">{isSearching ? "Search results" : "Employee directory"}</h2>
+                </div>
+                {!isSearching ? <span className="text-sm text-muted-foreground">Alphabetical by surname</span> : null}
               </div>
+
               {isSearching ? (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                  {alphabeticalEmployees.map((employee) => (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {filteredEmployees.map((employee) => (
                     <EmployeeCard key={employee.id} employee={employee} onClick={() => handleEmployeeSelect(employee)} />
                   ))}
                 </div>
               ) : (
-                <div className="space-y-7">
+                <div className="space-y-6">
                   {employeeGroups.map(({ initial, employees: employeesForInitial }) => (
-                    <div key={initial} id={`employee-initial-${initial}`} className="scroll-mt-48">
+                    <div key={initial} id={`employee-initial-${initial}`} className="scroll-mt-56">
                       <div className="mb-3 flex items-center gap-3">
-                        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-lg font-bold text-white">{initial}</span>
-                        <span className="text-sm font-medium text-slate-500">{employeesForInitial.length} {employeesForInitial.length === 1 ? "employee" : "employees"}</span>
+                        <span className="flex h-10 w-10 items-center justify-center rounded-control bg-ink text-base font-bold text-surface">{initial}</span>
+                        <span className="text-sm font-semibold text-muted-foreground">{employeesForInitial.length} {employeesForInitial.length === 1 ? "employee" : "employees"}</span>
                       </div>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                         {employeesForInitial.map((employee) => (
                           <EmployeeCard key={employee.id} employee={employee} onClick={() => handleEmployeeSelect(employee)} />
                         ))}
@@ -622,281 +737,202 @@ const EmployeeSelect = () => {
         )}
       </PageContainer>
 
-      <SurfaceUpdateNotesDialog
-        open={showUpdateNotes}
-        onClose={() => setShowUpdateNotes(false)}
-      />
+      <SurfaceUpdateNotesDialog open={showUpdateNotes} onClose={() => setShowUpdateNotes(false)} />
 
-      {showPieDayDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
-          <div role="dialog" aria-modal="true" aria-label="Pie Day options" className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
-            <div className="flex items-start justify-between gap-4">
-              <div><div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800"><Utensils className="h-7 w-7" /></div><h2 className="text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>{pieDayLifecycle === "final_review" ? "Pie Day sheet is under review" : pieDayEventVisible ? "Pie Day is on" : "Set up Pie Day"}</h2><p className="mt-2 text-slate-600">{pieDayLifecycle === "final_review" ? "The committee is checking the order. New edits are paused for now." : pieDayEventVisible ? (pieDayStatus?.bakery_name ? `${pieDayStatus.bakery_name} orders are open.` : "Choose your card to order bakery food.") : "Use Manage Pie Day to choose a bakery and open the event for everyone."}</p></div>
-              <button type="button" onClick={() => { setShowPieDayDialog(false); setPieDayMode(false); }} aria-label="Close Pie Day options" className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"><X /></button>
-            </div>
-            <div className="mt-6 grid gap-3">
-              {pieDayEventVisible && <button type="button" onClick={openExistingPieDayOrders} className="min-h-14 rounded-2xl border-2 border-amber-300 bg-white px-5 text-left font-bold text-slate-800 hover:bg-amber-50"><span className="block">{pieDayReadOnly ? "View existing Pie Day orders" : "View or edit an existing order"}</span><span className="mt-1 block text-sm font-normal text-slate-600">{pieDayOrdersLoading ? "Loading current orders…" : pieDayOrderEmployees.length > 0 ? `${pieDayOrderEmployees.length} card${pieDayOrderEmployees.length === 1 ? "" : "s"} have a current order.` : "Only cards with a current Pie Day order will be listed."}</span></button>}
-              <button type="button" onClick={() => navigate("/pie-day-admin?return=employee-select")} className="min-h-14 rounded-2xl border-2 border-slate-300 px-5 text-left font-bold text-slate-800 hover:bg-slate-50"><span className="block">Manage Pie Day</span><span className="mt-1 block text-sm font-normal text-slate-600">{pieDayManageDescription}</span></button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Dialog open={showPieDayDialog} onOpenChange={(open) => { setShowPieDayDialog(open); if (!open) setPieDayMode(false); }}>
+        <DialogContent className="max-w-2xl" onCloseAutoFocus={restoreDialogFocus}>
+          <DialogHeader className="pr-12">
+            <DialogTitle className="flex items-center gap-3">
+              <span className="flex h-12 w-12 items-center justify-center rounded-control bg-pie-day text-pie-day-foreground"><Utensils className="h-6 w-6" aria-hidden="true" /></span>
+              {pieDayLifecycle === "final_review" ? "Pie Day sheet is under review" : pieDayEventVisible ? "Pie Day is on" : "Set up Pie Day"}
+            </DialogTitle>
+            <DialogDescription>
+              {pieDayLifecycle === "final_review" ? "The committee is checking the order. New edits are paused for now." : pieDayEventVisible ? (pieDayStatus?.bakery_name ? `${pieDayStatus.bakery_name} orders are open.` : "Choose your card to order bakery food.") : "Use Manage Pie Day to choose a bakery and open Pie Day for everyone."}
+            </DialogDescription>
+          </DialogHeader>
 
-      {showExistingPieDayOrders && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4">
-          <div role="dialog" aria-modal="true" aria-label="Existing Pie Day orders" className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
-            <div className="flex items-start justify-between gap-4">
-              <div><div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800"><Utensils className="h-7 w-7" /></div><h2 className="text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>Existing Pie Day orders</h2><p className="mt-2 text-slate-600">Choose a card to view its current order{pieDayReadOnly ? " (read-only while the event is closed)." : "."}</p></div>
-              <button type="button" onClick={() => setShowExistingPieDayOrders(false)} aria-label="Close existing Pie Day orders" className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"><X /></button>
-            </div>
-            <div className="mt-6 grid gap-3">
-              {pieDayOrdersLoading && <p role="status" className="rounded-2xl bg-amber-50 p-4 text-sm font-semibold text-amber-900">Loading the current Pie Day orders…</p>}
-              {!pieDayOrdersLoading && pieDayOrdersError && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p className="font-semibold">{pieDayOrdersError}</p><button type="button" onClick={() => { const eventId = pieDayStatus?.event?.id || pieDayStatus?.id || pieDayStatus?.event_id; loadPieDayOrders(eventId); }} className="mt-3 min-h-11 rounded-xl bg-red-700 px-4 font-bold text-white hover:bg-red-800">Try again</button></div>}
-              {!pieDayOrdersLoading && !pieDayOrdersError && pieDayOrderEmployees.length === 0 && <p className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5 text-sm text-slate-600">No current Pie Day orders have been placed.</p>}
-              {!pieDayOrdersLoading && !pieDayOrdersError && pieDayOrderEmployees.map(({ employee, order }) => <button key={employee.id} type="button" data-testid={`pie-day-existing-order-${employee.id}`} onClick={() => selectExistingPieDayEmployee(employee)} className="flex min-h-16 items-center justify-between gap-4 rounded-2xl border-2 border-slate-200 bg-white px-4 py-3 text-left shadow-sm transition hover:border-amber-400 hover:bg-amber-50 active:scale-[0.99]"><span className="min-w-0"><strong className="block truncate text-lg text-slate-900">{employee.display_name}</strong><span className="mt-1 block text-sm text-slate-600">{order.status || "Submitted"} · ${Number(order.total_amount ?? order.total ?? order.amount ?? 0).toFixed(2)}</span></span><ArrowRight className="h-6 w-6 shrink-0 text-amber-700" /></button>)}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showBeerShoutDetails && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-          <div role="dialog" aria-modal="true" aria-label="Active beer shouts" className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div><h2 className="text-2xl font-bold text-slate-900">Active beer shouts</h2><p className="mt-1 text-slate-600">Choose your card and Alcoholic drinks to use one.</p></div>
-              <button type="button" onClick={() => setShowBeerShoutDetails(false)} aria-label="Close active beer shouts" className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"><X /></button>
-            </div>
-            <div className="mt-5 space-y-3">
-              {activeShouts.map((shout) => <div key={shout.id} className="rounded-2xl border border-slate-200 bg-slate-50 p-4"><div className="font-bold text-slate-900">{shout.shouter_name}</div><div className="mt-1 text-slate-600">${Number(shout.remaining_amount).toFixed(2)} left · ends {formatBeerShoutExpiry(shout.expires_at)}</div></div>)}
-            </div>
-            <button type="button" onClick={() => setShowBeerShoutDetails(false)} className="mt-6 h-13 w-full rounded-2xl bg-slate-800 font-bold text-white hover:bg-slate-900">Close</button>
-          </div>
-        </div>
-      )}
-
-      {/* Blacklisted Modal */}
-      {blacklistedEmployee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 sm:p-6">
-          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
-            <div className="mb-6 flex justify-center">
-              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-red-100">
-                <AlertTriangle className="h-10 w-10 text-red-600" />
-              </div>
-            </div>
-
-            <h2
-              className="mb-4 text-center text-3xl font-bold text-slate-900"
-              style={{ fontFamily: "Outfit" }}
-            >
-              Account Suspended
-            </h2>
-
-            <p className="mb-8 text-center text-lg text-slate-600">
-              Your outstanding balance has exceeded the allowed threshold.
-              Please contact the committee once payment has been made.
-            </p>
-
-            <button
-              data-testid="close-blacklist-modal-btn"
-              onClick={() => setBlacklistedEmployee(null)}
-              className="h-14 w-full rounded-2xl bg-slate-800 font-semibold text-white transition hover:bg-slate-900 active:scale-95"
-            >
-              OK
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Warning Modal */}
-      {warningData && pendingEmployee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 sm:p-6">
-          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
-            <div className="mb-6 flex justify-center">
-              <div className="flex h-20 w-20 items-center justify-center rounded-full bg-amber-100">
-                <AlertTriangle className="h-10 w-10 text-amber-600" />
-              </div>
-            </div>
-
-            <h2
-              className="mb-4 text-center text-3xl font-bold text-slate-900"
-              style={{ fontFamily: "Outfit" }}
-            >
-              Balance Warning
-            </h2>
-
-            <p className="text-center text-lg text-slate-700">
-              Hi <strong>{pendingEmployee.first_name}</strong>,
-            </p>
-
-            <p className="mt-2 text-center text-lg text-slate-600">
-              Your outstanding balance is
-              <strong className="text-amber-600">
-                {" "}
-                ${warningData.balance.toFixed(2)}
-              </strong>
-              .
-            </p>
-
-            <p className="mt-4 text-center text-slate-500">
-              It has remained above ${warningData.threshold.toFixed(0)} for{" "}
-              {warningData.days_over_threshold} days.
-            </p>
-
-            <div className="mt-8 flex gap-4">
-              <button
-                data-testid="cancel-warning-btn"
-                onClick={() => {
-                  setWarningData(null);
-                  setPendingEmployee(null);
-                }}
-                className="h-14 flex-1 rounded-2xl border border-slate-300 bg-white font-semibold text-slate-700 transition hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-
-              <button
-                data-testid="acknowledge-warning-btn"
-                onClick={proceedWithWarning}
-                className="h-14 flex-1 rounded-2xl bg-emerald-600 font-semibold text-white transition hover:bg-emerald-700 active:scale-95"
-              >
-                Continue
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showFeedbackModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 sm:p-6">
-          <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
-            <div className="mb-5 flex items-start justify-between gap-4">
-              <div>
-                <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-100 text-indigo-700">
-                  <MessageSquareText className="h-7 w-7" />
-                </div>
-                <h2 className="text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>Help us improve JoeRoom</h2>
-                <p className="mt-2 text-slate-600">Send an idea, improvement, or problem directly to the committee.</p>
-              </div>
-              <button type="button" onClick={closeFeedbackModal} disabled={sendingFeedback} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50" aria-label="Close feedback form">
-                <X className="h-6 w-6" />
-              </button>
-            </div>
-
-            <form onSubmit={submitFeedback} className="space-y-5">
-              <fieldset>
-                <legend className="mb-2 block font-semibold text-slate-700">What would you like to share?</legend>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  {FEEDBACK_CATEGORIES.map(({ value, label, description, Icon }) => {
-                    const selected = feedback.category === value;
-                    return (
-                      <button
-                        key={value}
-                        data-testid={`feedback-category-${value}`}
-                        type="button"
-                        onClick={() => setFeedback({ ...feedback, category: value })}
-                        className={`min-h-28 rounded-2xl border-2 p-4 text-left transition active:scale-[0.98] ${
-                          selected
-                            ? "border-indigo-600 bg-indigo-50 text-indigo-950"
-                            : "border-slate-200 bg-white text-slate-700 hover:border-indigo-200 hover:bg-slate-50"
-                        }`}
-                      >
-                        <Icon className={`mb-3 h-6 w-6 ${selected ? "text-indigo-700" : "text-slate-500"}`} />
-                        <span className="block font-bold">{label}</span>
-                        <span className="mt-1 block text-sm leading-5 opacity-75">{description}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
-
-              <label className="block">
-                <span className="mb-2 block font-semibold text-slate-700">Your feedback</span>
-                <textarea
-                  data-testid="feedback-message"
-                  required
-                  maxLength={2000}
-                  value={feedback.message}
-                  onChange={(event) => setFeedback({ ...feedback, message: event.target.value })}
-                  placeholder="Tell us what happened or what you would like to see…"
-                  className="min-h-32 w-full resize-y rounded-2xl border-2 border-slate-300 px-4 py-3 text-base outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
-                />
-              </label>
-
-              <label className="block">
-                <span className="mb-2 block font-semibold text-slate-700">Your name or contact <span className="font-normal text-slate-500">(optional)</span></span>
-                <input
-                  data-testid="feedback-contact"
-                  maxLength={160}
-                  value={feedback.contact_details}
-                  onChange={(event) => setFeedback({ ...feedback, contact_details: event.target.value })}
-                  placeholder="Only if you would like a reply"
-                  className="h-14 w-full rounded-2xl border-2 border-slate-300 px-4 text-base outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100"
-                />
-              </label>
-
-              <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row">
-                <button type="button" onClick={closeFeedbackModal} disabled={sendingFeedback} className="h-14 flex-1 rounded-2xl border-2 border-slate-300 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                  Cancel
-                </button>
-                <button data-testid="submit-feedback" type="submit" disabled={sendingFeedback || !feedback.message.trim()} className="flex h-14 flex-1 items-center justify-center gap-3 rounded-2xl bg-indigo-600 font-bold text-white hover:bg-indigo-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50">
-                  <Send className="h-5 w-5" />
-                  {sendingFeedback ? "Sending…" : "Send to committee"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {showNewEmployeeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 sm:p-6">
-          <div className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
-            <div className="mb-5 flex items-start justify-between gap-4">
-              <div>
-                <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
-                  <UserPlus className="h-7 w-7" />
-                </div>
-                <h2 className="text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>Add your JoeRoom card</h2>
-                <p className="mt-2 text-slate-600">Create a card to order now. The committee will be notified by email.</p>
-              </div>
-              <button type="button" onClick={closeNewEmployeeModal} disabled={registeringEmployee} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-50" aria-label="Close add card form">
-                <X className="h-6 w-6" />
-              </button>
-            </div>
-
-            <form onSubmit={registerNewEmployee} className="space-y-5">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className="block">
-                  <span className="mb-2 block font-semibold text-slate-700">First name</span>
-                  <input data-testid="new-employee-first-name" required maxLength={80} value={newEmployee.first_name} onChange={(event) => setNewEmployee({ ...newEmployee, first_name: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 text-lg outline-none focus:border-emerald-500" autoComplete="given-name" />
-                </label>
-                <label className="block">
-                  <span className="mb-2 block font-semibold text-slate-700">Last name</span>
-                  <input data-testid="new-employee-last-name" required maxLength={80} value={newEmployee.last_name} onChange={(event) => setNewEmployee({ ...newEmployee, last_name: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 text-lg outline-none focus:border-emerald-500" autoComplete="family-name" />
-                </label>
-              </div>
-
-              <label className="block">
-                <span className="mb-2 block font-semibold text-slate-700">Service number <span className="font-normal text-slate-500">(optional)</span></span>
-                <input data-testid="new-employee-service-number" maxLength={80} value={newEmployee.service_number} onChange={(event) => setNewEmployee({ ...newEmployee, service_number: event.target.value })} className="h-14 w-full rounded-xl border-2 border-slate-300 px-4 text-lg outline-none focus:border-emerald-500" />
-              </label>
-
-              <label className="flex cursor-pointer items-start gap-4 rounded-2xl border-2 border-amber-200 bg-amber-50 p-4">
-                <input data-testid="new-employee-temporary" type="checkbox" checked={newEmployee.temporary} onChange={(event) => setNewEmployee({ ...newEmployee, temporary: event.target.checked })} className="mt-1 h-5 w-5 accent-emerald-600" />
-                <span>
-                  <span className="block text-lg font-bold text-amber-950">Temporary visitor card</span>
-                  <span className="mt-1 block text-sm text-amber-900">Leave this selected if you only need a card for today. It will be hidden automatically at midnight. Untick it to keep your card on the roster.</span>
+          <div className="grid gap-3">
+            {pieDayEventVisible ? (
+              <Button type="button" variant="outline" className="h-auto min-h-16 justify-start border-pie-day/30 bg-pie-day/5 px-5 py-3 text-left hover:border-pie-day/60 hover:bg-pie-day/10" onClick={openExistingPieDayOrders}>
+                <span className="min-w-0">
+                  <span className="block font-bold">{pieDayReadOnly ? "View existing Pie Day orders" : "View or edit an existing order"}</span>
+                  <span className="mt-1 block text-sm font-normal text-muted-foreground">{pieDayOrdersLoading ? "Loading current orders..." : pieDayOrderEmployees.length > 0 ? `${pieDayOrderEmployees.length} card${pieDayOrderEmployees.length === 1 ? "" : "s"} have a current order.` : "Only cards with a current Pie Day order will be listed."}</span>
                 </span>
-              </label>
-
-              <button data-testid="submit-new-employee-card" type="submit" disabled={registeringEmployee} className="flex h-16 w-full items-center justify-center gap-3 rounded-2xl bg-emerald-600 text-xl font-bold text-white transition hover:bg-emerald-700 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50">
-                <UserPlus className="h-6 w-6" />
-                {registeringEmployee ? "Creating your card..." : "Create card and start ordering"}
-              </button>
-            </form>
+              </Button>
+            ) : null}
+            <Button type="button" variant="outline" className="h-auto min-h-16 justify-start border-pie-day/30 bg-pie-day/5 px-5 py-3 text-left hover:border-pie-day/60 hover:bg-pie-day/10" onClick={() => navigate("/pie-day-admin?return=employee-select")}>
+              <span className="min-w-0">
+                <span className="block font-bold">Manage Pie Day</span>
+                <span className="mt-1 block text-sm font-normal text-muted-foreground">{pieDayManageDescription}</span>
+              </span>
+            </Button>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showExistingPieDayOrders} onOpenChange={setShowExistingPieDayOrders}>
+        <DialogContent className="max-w-2xl" onCloseAutoFocus={restoreDialogFocus}>
+          <DialogHeader className="pr-12">
+            <DialogTitle className="flex items-center gap-3">
+              <span className="flex h-12 w-12 items-center justify-center rounded-control bg-pie-day text-pie-day-foreground"><Utensils className="h-6 w-6" aria-hidden="true" /></span>
+              Existing Pie Day orders
+            </DialogTitle>
+            <DialogDescription>Choose a card to view its current order{pieDayReadOnly ? " (read-only while the event is closed)." : "."}</DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-3">
+            {pieDayOrdersLoading ? <p role="status" className="rounded-control border border-pie-day/25 bg-pie-day/10 p-4 text-sm font-semibold text-ink">Loading the current Pie Day orders...</p> : null}
+            {!pieDayOrdersLoading && pieDayOrdersError ? (
+              <div role="alert" className="rounded-control border border-overdue/25 bg-overdue/10 p-4 text-sm text-overdue">
+                <p className="font-semibold">{pieDayOrdersError}</p>
+                <Button type="button" variant="destructive" size="sm" className="mt-3" onClick={() => { const eventId = pieDayStatus?.event?.id || pieDayStatus?.id || pieDayStatus?.event_id; loadPieDayOrders(eventId); }}>Try again</Button>
+              </div>
+            ) : null}
+            {!pieDayOrdersLoading && !pieDayOrdersError && pieDayOrderEmployees.length === 0 ? <StatePanel variant="empty" title="No current Pie Day orders" description="No current Pie Day orders have been placed." className="min-h-36 shadow-none" /> : null}
+            {!pieDayOrdersLoading && !pieDayOrdersError ? pieDayOrderEmployees.map(({ employee, order }) => (
+              <button
+                key={employee.id}
+                type="button"
+                data-testid={`pie-day-existing-order-${employee.id}`}
+                onClick={() => selectExistingPieDayEmployee(employee)}
+                className="flex min-h-16 items-center justify-between gap-4 rounded-control border border-border bg-surface px-4 py-3 text-left shadow-control motion-standard hover:border-pie-day hover:bg-pie-day/10 active:scale-[0.985] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-pie-day/40 focus-visible:ring-offset-2"
+              >
+                <span className="min-w-0"><strong className="block truncate text-lg text-ink">{employee.display_name}</strong><span className="mt-1 block text-sm text-muted-foreground">{order.status || "Submitted"} · ${Number(order.total_amount ?? order.total ?? order.amount ?? 0).toFixed(2)}</span></span>
+                <ArrowRight className="h-5 w-5 shrink-0 text-pie-day" aria-hidden="true" />
+              </button>
+            )) : null}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showBeerShoutDetails} onOpenChange={setShowBeerShoutDetails}>
+        <DialogContent className="max-w-xl" onCloseAutoFocus={restoreDialogFocus}>
+          <DialogHeader className="pr-12">
+            <DialogTitle className="flex items-center gap-3"><span className="flex h-12 w-12 items-center justify-center rounded-control bg-shout text-shout-foreground"><Beer className="h-6 w-6" aria-hidden="true" /></span>Active Beer Shouts</DialogTitle>
+            <DialogDescription>Choose your card and Alcoholic drinks to use an active shout.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            {activeShouts.map((shout) => (
+              <div key={shout.id} className="rounded-control border border-border bg-muted p-4">
+                <div className="font-bold text-ink">{shout.shouter_name}</div>
+                <div className="mt-1 text-sm text-muted-foreground">${Number(shout.remaining_amount).toFixed(2)} left. Ends {formatBeerShoutExpiry(shout.expires_at)}</div>
+              </div>
+            ))}
+          </div>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setShowBeerShoutDetails(false)}>Close</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={Boolean(blacklistedEmployee)} onOpenChange={(open) => { if (!open) setBlacklistedEmployee(null); }}>
+        <AlertDialogContent className="max-w-xl" onCloseAutoFocus={restoreDialogFocus}>
+          <AlertDialogHeader className="items-center text-center sm:items-start sm:text-left">
+            <div className="flex h-16 w-16 items-center justify-center rounded-panel bg-overdue text-overdue-foreground"><AlertTriangle className="h-8 w-8" aria-hidden="true" /></div>
+            <AlertDialogTitle>Account suspended</AlertDialogTitle>
+            <AlertDialogDescription className="text-base leading-7">Your outstanding balance has exceeded the allowed threshold. Contact the committee once payment has been made so they can restore your card.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction type="button" data-testid="close-blacklist-modal-btn" onClick={() => setBlacklistedEmployee(null)}>OK</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={Boolean(warningData && pendingEmployee)} onOpenChange={(open) => { if (!open) { setWarningData(null); setPendingEmployee(null); } }}>
+        <AlertDialogContent className="max-w-xl" onCloseAutoFocus={restoreDialogFocus}>
+          <AlertDialogHeader className="items-center text-center sm:items-start sm:text-left">
+            <div className="flex h-16 w-16 items-center justify-center rounded-panel bg-warning text-warning-foreground"><AlertTriangle className="h-8 w-8" aria-hidden="true" /></div>
+            <AlertDialogTitle>Balance warning</AlertDialogTitle>
+            <AlertDialogDescription className="text-base leading-7">
+              Hi <strong className="text-ink">{pendingEmployee?.first_name}</strong>. Your outstanding balance is <strong className="text-warning">${Number(warningData?.balance || 0).toFixed(2)}</strong>. It has remained above ${Number(warningData?.threshold || 0).toFixed(0)} for {warningData?.days_over_threshold || 0} days.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel type="button" data-testid="cancel-warning-btn" onClick={() => { setWarningData(null); setPendingEmployee(null); }}>Cancel</AlertDialogCancel>
+            <AlertDialogAction type="button" data-testid="acknowledge-warning-btn" onClick={proceedWithWarning}>Continue to order</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <Dialog open={showFeedbackModal} onOpenChange={(open) => { if (!open) closeFeedbackModal(); }}>
+        <DialogContent className="max-w-2xl" onCloseAutoFocus={restoreDialogFocus}>
+          <DialogHeader className="pr-12">
+            <DialogTitle className="flex items-center gap-3"><span className="flex h-12 w-12 items-center justify-center rounded-control bg-primary text-primary-foreground"><MessageSquareText className="h-6 w-6" aria-hidden="true" /></span>Help us improve JoeRoom</DialogTitle>
+            <DialogDescription>Send an idea, improvement, or problem directly to the committee.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={submitFeedback} className="space-y-5">
+            <fieldset>
+              <legend className="mb-2 block font-semibold text-ink">What would you like to share?</legend>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {FEEDBACK_CATEGORIES.map(({ value, label, description, Icon }) => {
+                  const selected = feedback.category === value;
+                  return (
+                    <button
+                      key={value}
+                      data-testid={`feedback-category-${value}`}
+                      type="button"
+                      onClick={() => setFeedback({ ...feedback, category: value })}
+                      className={`min-h-28 rounded-control border p-4 text-left motion-standard active:scale-[0.985] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-primary/40 focus-visible:ring-offset-2 ${selected ? "border-primary bg-primary/10 text-primary" : "border-border bg-surface text-ink hover:border-primary/40 hover:bg-accent"}`}
+                    >
+                      <Icon className="mb-3 h-5 w-5" aria-hidden="true" />
+                      <span className="block font-bold">{label}</span>
+                      <span className="mt-1 block text-sm leading-5 text-muted-foreground">{description}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <label className="block">
+              <span className="mb-2 block font-semibold text-ink">Your feedback</span>
+              <textarea
+                data-testid="feedback-message"
+                required
+                maxLength={2000}
+                value={feedback.message}
+                onChange={(event) => setFeedback({ ...feedback, message: event.target.value })}
+                placeholder="Tell us what happened or what you would like to see..."
+                className="min-h-32 w-full resize-y rounded-control border border-input bg-surface px-4 py-3 text-base text-ink outline-none motion-color placeholder:text-muted-foreground focus:border-primary focus:ring-[3px] focus:ring-primary/25"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-2 block font-semibold text-ink">Your name or contact <span className="font-normal text-muted-foreground">(optional)</span></span>
+              <Input
+                data-testid="feedback-contact"
+                maxLength={160}
+                value={feedback.contact_details}
+                onChange={(event) => setFeedback({ ...feedback, contact_details: event.target.value })}
+                placeholder="Only if you would like a reply"
+              />
+            </label>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={closeFeedbackModal} disabled={sendingFeedback}>Cancel</Button>
+              <Button data-testid="submit-feedback" type="submit" loading={sendingFeedback} loadingLabel="Sending..." disabled={!feedback.message.trim()}>
+                <Send className="h-4 w-4" aria-hidden="true" />
+                Send to committee
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showNewEmployeeModal} onOpenChange={(open) => { if (!open) closeNewEmployeeModal(); }}>
+        <DialogContent className="max-w-xl" onCloseAutoFocus={restoreDialogFocus}>
+          <DialogHeader className="pr-12">
+            <DialogTitle className="flex items-center gap-3"><span className="flex h-12 w-12 items-center justify-center rounded-control bg-success text-success-foreground"><UserPlus className="h-6 w-6" aria-hidden="true" /></span>Add your JoeRoom card</DialogTitle>
+            <DialogDescription>Create a card to order now. The committee will be notified by email.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={registerNewEmployee} className="space-y-5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block"><span className="mb-2 block font-semibold text-ink">First name</span><Input data-testid="new-employee-first-name" required maxLength={80} value={newEmployee.first_name} onChange={(event) => setNewEmployee({ ...newEmployee, first_name: event.target.value })} autoComplete="given-name" /></label>
+              <label className="block"><span className="mb-2 block font-semibold text-ink">Last name</span><Input data-testid="new-employee-last-name" required maxLength={80} value={newEmployee.last_name} onChange={(event) => setNewEmployee({ ...newEmployee, last_name: event.target.value })} autoComplete="family-name" /></label>
+            </div>
+            <label className="block"><span className="mb-2 block font-semibold text-ink">Service number <span className="font-normal text-muted-foreground">(optional)</span></span><Input data-testid="new-employee-service-number" maxLength={80} value={newEmployee.service_number} onChange={(event) => setNewEmployee({ ...newEmployee, service_number: event.target.value })} /></label>
+            <label className="flex cursor-pointer items-start gap-3 rounded-control border border-warning/30 bg-warning/10 p-4 motion-standard hover:bg-warning/20">
+              <Input data-testid="new-employee-temporary" type="checkbox" checked={newEmployee.temporary} onChange={(event) => setNewEmployee({ ...newEmployee, temporary: event.target.checked })} className="mt-1 h-5 w-5" />
+              <span><span className="block font-bold text-ink">Temporary visitor card</span><span className="mt-1 block text-sm leading-5 text-muted-foreground">Leave this selected for a card needed today. It will be hidden automatically at midnight.</span></span>
+            </label>
+            <Button data-testid="submit-new-employee-card" type="submit" loading={registeringEmployee} loadingLabel="Creating your card..." className="w-full" size="lg"><UserPlus className="h-5 w-5" aria-hidden="true" />Create card and start ordering</Button>
+          </form>
+        </DialogContent>
+      </Dialog>
     </>
   );
 };

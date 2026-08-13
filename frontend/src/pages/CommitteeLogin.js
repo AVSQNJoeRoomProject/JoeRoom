@@ -1,142 +1,302 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Lock } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, CircleAlert, LockKeyhole, X } from 'lucide-react';
 import { toast } from 'sonner';
+
+import AppHeader from '../components/layout/AppHeader';
+import PageContainer from '../components/layout/PageContainer';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import StatusBadge from '../components/ui/StatusBadge';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
+const PIN_LENGTH = 4;
+const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Clear', '0', 'Back'];
 
 const CommitteeLogin = () => {
   const [pin, setPin] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
   const navigate = useNavigate();
+  const inputRef = useRef(null);
 
-  const handlePinInput = (digit) => {
-    if (pin.length < 4) {
-      const newPin = pin + digit;
-      setPin(newPin);
-      if (newPin.length === 4) {
-        handleLogin(newPin);
-      }
+  const handleLogin = useCallback(async (pinToVerify) => {
+    if (loading) {
+      return;
     }
-  };
 
-  const handleBackspace = () => {
-    setPin(pin.slice(0, -1));
-  };
+    if (pinToVerify.length !== PIN_LENGTH) {
+      setError('Enter a 4-digit PIN');
+      inputRef.current?.focus();
+      return;
+    }
 
-  const handleLogin = async (pinToVerify) => {
     setLoading(true);
+    setError('');
+
     try {
       await axios.post(`${API}/committee/login`, { pin: pinToVerify });
       navigate('/committee-dashboard');
-    } catch (error) {
+    } catch {
       toast.error('Invalid PIN');
+      setError('Invalid PIN. Try again.');
       setPin('');
+      inputRef.current?.focus();
     } finally {
       setLoading(false);
     }
+  }, [loading, navigate]);
+
+  const handlePinInput = useCallback((digit) => {
+    if (loading || pin.length >= PIN_LENGTH) {
+      return;
+    }
+
+    const nextPin = `${pin}${digit}`;
+    setPin(nextPin);
+    setError('');
+
+    if (nextPin.length === PIN_LENGTH) {
+      handleLogin(nextPin);
+    }
+  }, [handleLogin, loading, pin]);
+
+  const handlePinChange = (event) => {
+    const nextPin = event.target.value.replace(/\D/g, '').slice(0, PIN_LENGTH);
+    setPin(nextPin);
+    setError('');
+
+    if (nextPin.length === PIN_LENGTH) {
+      handleLogin(nextPin);
+    }
   };
 
-  const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Clear', '0', 'Back'];
+  const handleBackspace = useCallback(() => {
+    if (loading) {
+      return;
+    }
+
+    setPin((currentPin) => currentPin.slice(0, -1));
+    setError('');
+  }, [loading]);
+
+  const handleClear = () => {
+    if (loading) {
+      return;
+    }
+
+    setPin('');
+    setError('');
+    inputRef.current?.focus();
+  };
+
+  const handleSubmit = (event) => {
+    event.preventDefault();
+    handleLogin(pin);
+  };
+
+  useEffect(() => {
+    const handleHardwareKey = (event) => {
+      const isInputTarget = event.target?.tagName === 'INPUT';
+
+      if (isInputTarget) {
+        return;
+      }
+
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        handleLogin(pin);
+        return;
+      }
+
+      if (loading) {
+        return;
+      }
+
+      if (/^\d$/.test(event.key)) {
+        event.preventDefault();
+        handlePinInput(event.key);
+      } else if (event.key === 'Backspace' || event.key === 'Delete') {
+        event.preventDefault();
+        handleBackspace();
+      }
+    };
+
+    window.addEventListener('keydown', handleHardwareKey);
+    return () => window.removeEventListener('keydown', handleHardwareKey);
+  }, [handleBackspace, handleLogin, handlePinInput, loading, pin]);
 
   return (
-    <div className="h-dvh overflow-y-auto overscroll-contain bg-slate-100 px-4 py-3 touch-pan-y sm:px-6 sm:py-5" style={{ WebkitOverflowScrolling: 'touch' }}>
-      <div className="mx-auto flex h-full max-w-5xl flex-col">
-        <button
-          data-testid="back-to-employee-select-btn"
-          onClick={() => navigate('/employee-select')}
-          className="flex h-11 w-fit shrink-0 items-center gap-2 rounded-xl px-2 text-base font-semibold text-slate-600 transition hover:bg-white hover:text-slate-900 sm:text-lg"
-        >
-          <ArrowLeft className="h-5 w-5 sm:h-6 sm:w-6" />
-          Back to Employee Select
-        </button>
+    <PageContainer
+      as="main"
+      className="bg-canvas"
+      contentClassName="flex min-h-[100dvh] flex-col"
+    >
+      <AppHeader
+        title="Committee access"
+        showClock={false}
+        actions={(
+          <Button
+            data-testid="back-to-employee-select-btn"
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => navigate('/employee-select')}
+            className="px-3 text-sm text-muted-foreground hover:text-ink"
+          >
+            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+            Back to Employee Select
+          </Button>
+        )}
+      />
 
-        <main className="flex min-h-0 flex-1 items-center justify-center py-3 sm:py-5">
-          <section className="grid w-full max-w-4xl overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-xl shadow-slate-300/40 md:grid-cols-[0.9fr_1.1fr]">
-            <div className="flex min-h-[250px] flex-col justify-between bg-slate-900 p-6 text-white sm:p-8 md:min-h-[430px]">
-              <div>
-                <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/25 bg-white/10 sm:mb-7 sm:h-14 sm:w-14">
-                  <Lock className="h-6 w-6 sm:h-7 sm:w-7" strokeWidth={2.25} />
-                </div>
-                <p className="mb-2 text-sm font-bold uppercase tracking-[0.22em] text-blue-100">JoeRoom</p>
-                <h1 className="text-3xl font-bold leading-tight sm:text-4xl" style={{ fontFamily: 'Outfit' }}>
-                  Committee access
-                </h1>
-                <p className="mt-3 max-w-xs text-base leading-6 text-blue-100 sm:text-lg">
-                  Enter your PIN to manage the Joe Room.
-                </p>
-              </div>
+      <div className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-5 py-4 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-8 lg:py-7">
+        <section className="rounded-panel border border-primary/20 bg-primary/5 p-5 sm:p-7" aria-labelledby="committee-login-title">
+          <StatusBadge variant="primary">Committee access</StatusBadge>
+          <h2 id="committee-login-title" className="mt-4 text-app-h1 font-semibold tracking-tight text-ink">
+            Keep the room moving
+          </h2>
+          <p className="mt-3 max-w-md text-base leading-7 text-muted-foreground">
+            Enter the committee PIN to manage the menu, people, orders, and reports.
+          </p>
 
-              <div className="mt-7">
-                <p className="mb-3 text-sm font-semibold text-blue-100">4-digit committee PIN</p>
-                <div className="flex gap-2.5 sm:gap-3">
-                  {[0, 1, 2, 3].map((i) => (
-                    <div
-                      key={i}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/30 bg-white/10 sm:h-12 sm:w-12"
-                    >
-                      {pin[i] && <div className="h-3.5 w-3.5 rounded-full bg-white" />}
-                    </div>
-                  ))}
-                </div>
-              </div>
+          <div className="mt-8 flex items-start gap-3 border-t border-primary/15 pt-5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-surface text-primary shadow-control">
+              <LockKeyhole className="h-5 w-5" aria-hidden="true" />
             </div>
-
-            <div className="p-5 sm:p-7 md:p-8">
-              <div className="mb-5 flex items-start justify-between sm:mb-6">
-                <div>
-                  <p className="text-sm font-bold uppercase tracking-[0.18em] text-indigo-600">Secure login</p>
-                  <h2 className="mt-1 text-2xl font-bold text-slate-900 sm:text-3xl" style={{ fontFamily: 'Outfit' }}>
-                    Enter PIN
-                  </h2>
-                </div>
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-700">
-                  <Lock className="h-5 w-5" />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-                {digits.map((digit) => {
-                  const isClear = digit === 'Clear';
-                  const isBack = digit === 'Back';
-                  return (
-                    <button
-                      key={digit}
-                      data-testid={`numpad-btn-${digit}`}
-                      onClick={() => {
-                        if (isClear) {
-                          setPin('');
-                        } else if (isBack) {
-                          handleBackspace();
-                        } else {
-                          handlePinInput(digit);
-                        }
-                      }}
-                      disabled={loading}
-                      className={`h-14 rounded-2xl text-xl font-bold transition active:scale-95 disabled:opacity-50 sm:h-16 sm:text-2xl ${
-                        isClear
-                          ? 'bg-rose-50 text-rose-700 hover:bg-rose-100'
-                          : isBack
-                            ? 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                            : 'bg-slate-100 text-slate-900 hover:bg-indigo-50 hover:text-indigo-800'
-                      } ${isClear || isBack ? 'text-sm sm:text-base' : ''}`}
-                    >
-                      {digit}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <p className="mt-5 text-center text-sm text-slate-500">
-                Need to return? Use the button at the top left.
+            <div>
+              <p className="font-semibold text-ink">Private committee tools</p>
+              <p className="mt-1 text-sm leading-6 text-muted-foreground">
+                Your PIN stays on this local JoeRoom screen.
               </p>
             </div>
-          </section>
-        </main>
+          </div>
+        </section>
+
+        <form
+          className="rounded-panel border border-border bg-surface p-5 shadow-panel sm:p-7"
+          onSubmit={handleSubmit}
+          aria-busy={loading}
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <StatusBadge variant={loading ? 'primary' : 'neutral'}>
+                {loading ? 'Checking PIN' : 'Ready for PIN'}
+              </StatusBadge>
+              <h2 className="mt-3 text-app-h2 font-semibold text-ink">Enter your PIN</h2>
+            </div>
+            <CheckCircle2 className="mt-1 h-6 w-6 shrink-0 text-primary" aria-hidden="true" />
+          </div>
+
+          <div className="mt-5 space-y-2">
+            <label htmlFor="committee-pin" className="block text-sm font-semibold text-ink">
+              4-digit committee PIN
+            </label>
+            <Input
+              ref={inputRef}
+              id="committee-pin"
+              data-testid="committee-pin-input"
+              type="password"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete="one-time-code"
+              maxLength={PIN_LENGTH}
+              value={pin}
+              onChange={handlePinChange}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  handleLogin(pin);
+                } else if (/^\d$/.test(event.key)) {
+                  event.preventDefault();
+                  handlePinInput(event.key);
+                } else if (event.key === 'Backspace' || event.key === 'Delete') {
+                  event.preventDefault();
+                  handleBackspace();
+                }
+              }}
+              aria-describedby="committee-pin-helper committee-pin-status"
+              aria-invalid={Boolean(error)}
+              className="h-16 text-center text-2xl font-semibold tracking-[0.7em]"
+              autoFocus
+            />
+            <div className="flex items-center justify-between gap-3">
+              <p id="committee-pin-helper" className="text-sm text-muted-foreground">
+                Use the keypad or hardware number keys.
+              </p>
+              <p id="committee-pin-status" className="shrink-0 text-sm font-semibold tabular-nums text-primary" role="status" aria-live="polite">
+                {pin.length}/{PIN_LENGTH}
+              </p>
+            </div>
+          </div>
+
+          {error ? (
+            <div
+              className="mt-4 flex items-start gap-3 rounded-control border border-overdue/25 bg-overdue/5 px-4 py-3 text-sm text-overdue"
+              role="alert"
+            >
+              <CircleAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          ) : null}
+
+          <div className="mt-5 grid grid-cols-3 gap-2.5 sm:gap-3" role="group" aria-label="Committee PIN keypad">
+            {DIGITS.map((digit) => {
+              const isClear = digit === 'Clear';
+              const isBack = digit === 'Back';
+
+              return (
+                <Button
+                  key={digit}
+                  data-testid={`numpad-btn-${digit}`}
+                  type="button"
+                  variant={isClear || isBack ? 'outline' : 'secondary'}
+                  size="lg"
+                  disabled={loading}
+                  onClick={() => {
+                    if (isClear) {
+                      handleClear();
+                    } else if (isBack) {
+                      handleBackspace();
+                    } else {
+                      handlePinInput(digit);
+                    }
+                  }}
+                  aria-label={isBack ? 'Backspace' : digit}
+                  className={`h-16 min-h-16 rounded-control text-xl font-semibold tabular-nums ${
+                    isClear || isBack ? 'text-muted-foreground hover:text-ink' : 'text-ink'
+                  } ${isClear ? 'text-sm' : ''}`}
+                >
+                  {isClear ? <X className="h-5 w-5" aria-hidden="true" /> : null}
+                  {isBack ? <ArrowLeft className="h-5 w-5" aria-hidden="true" /> : null}
+                  <span>{isClear ? 'Clear' : isBack ? 'Backspace' : digit}</span>
+                </Button>
+              );
+            })}
+          </div>
+
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            loading={loading}
+            loadingLabel="Checking PIN"
+            disabled={pin.length !== PIN_LENGTH}
+            className="mt-4 w-full"
+          >
+            Continue
+          </Button>
+
+          {loading ? (
+            <p className="mt-3 text-center text-sm text-muted-foreground" role="status" aria-live="polite">
+              Checking your committee access...
+            </p>
+          ) : null}
+        </form>
       </div>
-    </div>
+    </PageContainer>
   );
 };
 

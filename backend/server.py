@@ -2647,6 +2647,7 @@ async def edit_order(order_id: str, edit: OrderEditRequest):
 
     # Reverse the saved order only after the replacement is known to be valid.
     await reverse_order_effects(order)
+    new_employee = await db.employees.find_one({"id": new_employee_id}, {"_id": 0})
 
     # Apply new order effects
     new_items = []

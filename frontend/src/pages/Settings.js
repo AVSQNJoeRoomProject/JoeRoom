@@ -1,30 +1,70 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Lock, Save, Info, AlertTriangle, Database, Download, ShieldCheck, Upload, Mail, Send } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Database,
+  Download,
+  Info,
+  Lock,
+  Mail,
+  RefreshCcw,
+  Save,
+  Send,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react';
 import { toast } from 'sonner';
-import TouchNumberInput from '../components/ui/TouchNumberInput';
 import RemoteUpdateCard from '../components/RemoteUpdateCard';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../components/ui/alert-dialog';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import StatePanel from '../components/ui/StatePanel';
+import StatusBadge from '../components/ui/StatusBadge';
+import TouchNumberInput from '../components/ui/TouchNumberInput';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
+
+const DEFAULT_THRESHOLDS = {
+  warning_balance_threshold: 40,
+  warning_days_threshold: 14,
+  blacklist_balance_threshold: 100,
+  blacklist_days_threshold: 28,
+  immediate_blacklist_balance_threshold: 200,
+};
+
+const SETTINGS_SECTION_OPTIONS = [
+  { value: 'alerts', label: 'Alerts' },
+  { value: 'rules', label: 'Rules' },
+  { value: 'data', label: 'Data' },
+  { value: 'security', label: 'Security' },
+];
 
 const Settings = () => {
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [settings, setSettings] = useState(null);
-  const [thresholds, setThresholds] = useState({
-    warning_balance_threshold: 40,
-    warning_days_threshold: 14,
-    blacklist_balance_threshold: 100,
-    blacklist_days_threshold: 28,
-    immediate_blacklist_balance_threshold: 200
-  });
+  const [thresholds, setThresholds] = useState(DEFAULT_THRESHOLDS);
   const [loading, setLoading] = useState(false);
+  const [settingsLoading, setSettingsLoading] = useState(true);
+  const [settingsLoadError, setSettingsLoadError] = useState('');
   const [savingThresholds, setSavingThresholds] = useState(false);
   const [backupBusy, setBackupBusy] = useState('');
   const [restoreFile, setRestoreFile] = useState(null);
   const [restoreConfirmation, setRestoreConfirmation] = useState('');
+  const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [notificationEmail, setNotificationEmail] = useState('');
   const [savingNotificationEmail, setSavingNotificationEmail] = useState(false);
@@ -32,6 +72,7 @@ const Settings = () => {
   const [gmailClientFile, setGmailClientFile] = useState(null);
   const [savingGmailClient, setSavingGmailClient] = useState(false);
   const [connectingGmail, setConnectingGmail] = useState(false);
+  const [activeSection, setActiveSection] = useState('alerts');
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -39,6 +80,8 @@ const Settings = () => {
   }, []);
 
   const loadSettings = async () => {
+    setSettingsLoading(true);
+    setSettingsLoadError('');
     try {
       const response = await axios.get(`${API}/settings`);
       setSettings(response.data);
@@ -48,15 +91,19 @@ const Settings = () => {
         warning_days_threshold: response.data.warning_days_threshold ?? 14,
         blacklist_balance_threshold: response.data.blacklist_balance_threshold ?? 100,
         blacklist_days_threshold: response.data.blacklist_days_threshold ?? 28,
-        immediate_blacklist_balance_threshold: response.data.immediate_blacklist_balance_threshold ?? 200
+        immediate_blacklist_balance_threshold: response.data.immediate_blacklist_balance_threshold ?? 200,
       });
     } catch (error) {
       console.error('Failed to load settings');
+      setSettingsLoadError('Settings could not be loaded. Check the local connection and try again.');
+    } finally {
+      setSettingsLoading(false);
     }
   };
 
   const handleNotificationEmailSave = async (event) => {
     event.preventDefault();
+    if (savingNotificationEmail) return;
     setSavingNotificationEmail(true);
     try {
       await axios.put(`${API}/settings`, { committee_notification_email: notificationEmail });
@@ -70,6 +117,7 @@ const Settings = () => {
   };
 
   const handleTestEmail = async () => {
+    if (testingEmail) return;
     setTestingEmail(true);
     try {
       const response = await axios.post(`${API}/settings/test-committee-email`);
@@ -86,13 +134,14 @@ const Settings = () => {
       toast.error('Choose the Google OAuth client JSON file first');
       return;
     }
+    if (savingGmailClient) return;
 
     setSavingGmailClient(true);
     try {
       const formData = new FormData();
       formData.append('file', gmailClientFile);
       const response = await axios.post(`${API}/settings/gmail/client-configuration`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        headers: { 'Content-Type': 'multipart/form-data' },
       });
       toast.success(response.data.message);
       setGmailClientFile(null);
@@ -105,6 +154,7 @@ const Settings = () => {
   };
 
   const handleGmailConnect = async () => {
+    if (connectingGmail) return;
     setConnectingGmail(true);
     try {
       const response = await axios.post(`${API}/settings/gmail/start-authorization`);
@@ -126,8 +176,8 @@ const Settings = () => {
     }
   };
 
-  const handlePinUpdate = async (e) => {
-    e.preventDefault();
+  const handlePinUpdate = async (event) => {
+    event.preventDefault();
     if (newPin.length !== 4) {
       toast.error('PIN must be 4 digits');
       return;
@@ -136,6 +186,7 @@ const Settings = () => {
       toast.error('PINs do not match');
       return;
     }
+    if (loading) return;
 
     setLoading(true);
     try {
@@ -150,8 +201,9 @@ const Settings = () => {
     }
   };
 
-  const handleThresholdsSave = async (e) => {
-    e.preventDefault();
+  const handleThresholdsSave = async (event) => {
+    event.preventDefault();
+    if (savingThresholds) return;
     setSavingThresholds(true);
     try {
       await axios.put(`${API}/settings`, {
@@ -159,7 +211,7 @@ const Settings = () => {
         warning_days_threshold: parseInt(thresholds.warning_days_threshold),
         blacklist_balance_threshold: parseFloat(thresholds.blacklist_balance_threshold),
         blacklist_days_threshold: parseInt(thresholds.blacklist_days_threshold),
-        immediate_blacklist_balance_threshold: parseFloat(thresholds.immediate_blacklist_balance_threshold)
+        immediate_blacklist_balance_threshold: parseFloat(thresholds.immediate_blacklist_balance_threshold),
       });
       toast.success('Thresholds updated successfully');
       loadSettings();
@@ -171,6 +223,7 @@ const Settings = () => {
   };
 
   const downloadDataFile = async (endpoint, fallbackName, busyKey) => {
+    if (backupBusy || restoring) return;
     setBackupBusy(busyKey);
     try {
       const response = await axios.get(`${API}${endpoint}`, { responseType: 'blob' });
@@ -196,8 +249,8 @@ const Settings = () => {
     }
   };
 
-  const handleRestore = async (e) => {
-    e.preventDefault();
+  const handleRestore = (event) => {
+    event.preventDefault();
     if (!restoreFile) {
       toast.error('Choose a JoeRoom backup ZIP or database file first.');
       return;
@@ -206,13 +259,20 @@ const Settings = () => {
       toast.error('Type RESTORE to confirm replacing the current app data.');
       return;
     }
+    if (restoring || backupBusy) return;
 
+    setRestoreDialogOpen(true);
+  };
+
+  const handleRestoreConfirmed = async () => {
+    if (restoring) return;
+    setRestoreDialogOpen(false);
     setRestoring(true);
     try {
       const formData = new FormData();
       formData.append('file', restoreFile);
       const response = await axios.post(`${API}/data/restore`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
+        headers: { 'Content-Type': 'multipart/form-data' },
       });
       toast.success(response.data.message);
       setRestoreFile(null);
@@ -224,384 +284,582 @@ const Settings = () => {
     }
   };
 
-  return (
-    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
-      <div className="max-w-4xl mx-auto">
-        <button
-          onClick={() => navigate('/committee-dashboard')}
-          className="mb-6 flex items-center gap-2 text-slate-600 hover:text-slate-900 text-lg font-semibold"
-        >
-          <ArrowLeft className="w-6 h-6" />
-          Back to Dashboard
-        </button>
+  const handleSectionChange = (section) => {
+    setActiveSection(section);
+    document.getElementById(`settings-${section}`)?.scrollIntoView({ block: 'start' });
+  };
 
-        <h1 className="mb-6 text-3xl font-bold text-slate-900 sm:mb-8 sm:text-5xl" style={{fontFamily: 'Outfit'}}>Settings</h1>
-
-        {/* Version Info */}
-        <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
-          <div className="flex items-center gap-3 mb-4">
-            <Info className="w-8 h-8 text-blue-600" />
-            <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Application Info</h2>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 sm:gap-6">
-            <div>
-              <div className="text-sm font-bold uppercase tracking-wide text-slate-500 mb-1">Version</div>
-              <div className="text-2xl font-bold text-slate-900" data-testid="app-version">
-                {settings?.app_version || '1.0.0'}
-              </div>
+  const pageHeader = (
+    <header className="flex flex-col gap-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => navigate('/committee-dashboard')}
+            className="-ml-2 justify-start px-2 text-muted-foreground"
+          >
+            <ArrowLeft aria-hidden="true" />
+            Back to dashboard
+          </Button>
+          <div className="mt-4 flex items-start gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-control bg-primary text-primary-foreground shadow-control">
+              <Info className="h-6 w-6" aria-hidden="true" />
             </div>
             <div>
-              <div className="text-sm font-bold uppercase tracking-wide text-slate-500 mb-1">Last Export</div>
-              <div className="text-lg font-semibold text-slate-700">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge variant={settings ? 'primary' : 'neutral'}>
+                  {settingsLoading && !settings ? 'Loading settings' : 'Committee settings'}
+                </StatusBadge>
+                {settingsLoading && settings ? <StatusBadge variant="primary">Refreshing</StatusBadge> : null}
+              </div>
+              <h1 className="mt-2 text-app-h1 font-semibold tracking-tight text-ink">Settings</h1>
+              <p className="mt-1 max-w-2xl text-app-body text-muted-foreground">
+                Keep notifications, account rules, data safety, and committee access ready for the next session.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div className="rounded-control border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary sm:max-w-xs">
+          <p className="font-semibold">Local-first workspace</p>
+          <p className="mt-1 leading-5 text-primary/80">Changes stay on this JoeRoom device unless you choose a backup or transfer download.</p>
+        </div>
+      </div>
+      {settingsLoadError && settings ? (
+        <div className="flex flex-col gap-3 rounded-panel border border-overdue/25 bg-overdue/5 p-4 sm:flex-row sm:items-center sm:justify-between" role="alert">
+          <div className="flex items-start gap-3">
+            <StatusBadge variant="overdue">Refresh failed</StatusBadge>
+            <p className="pt-1 text-sm leading-6 text-overdue">The last saved settings are still shown. {settingsLoadError}</p>
+          </div>
+          <Button type="button" variant="outline" onClick={loadSettings} disabled={settingsLoading} loading={settingsLoading} loadingLabel="Retrying…">
+            <RefreshCcw aria-hidden="true" />
+            Retry
+          </Button>
+        </div>
+      ) : null}
+    </header>
+  );
+
+  const pageStart = (content) => (
+    <div className="h-dvh overflow-y-auto overscroll-contain bg-canvas p-3 sm:p-5">
+      <main className="mx-auto max-w-5xl space-y-5 pb-10">
+        {pageHeader}
+        {content}
+      </main>
+    </div>
+  );
+
+  if (settingsLoading && !settings) {
+    return pageStart(
+      <StatePanel
+        variant="loading"
+        title="Loading settings"
+        description="Preparing application details, email alerts, account rules, and data safety controls."
+      />,
+    );
+  }
+
+  if (!settings) {
+    return pageStart(
+      <StatePanel
+        variant="error"
+        title="Settings could not load"
+        description={settingsLoadError || 'Check the local connection and try again.'}
+        actionLabel="Try again"
+        onAction={loadSettings}
+      />,
+    );
+  }
+
+  return pageStart(
+    <>
+      <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5" aria-labelledby="application-info-title">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-primary/10 text-primary">
+              <Info className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 id="application-info-title" className="text-app-h2 font-semibold text-ink">Application info</h2>
+                <StatusBadge variant="primary">JoeRoom</StatusBadge>
+              </div>
+              <p className="mt-1 text-sm leading-6 text-muted-foreground">Version and update controls for this installed workspace.</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:min-w-[19rem]">
+            <div className="rounded-control border border-border bg-canvas px-3 py-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Version</p>
+              <p className="mt-1 text-app-h2 font-semibold tabular-nums text-ink" data-testid="app-version">
+                {settings?.app_version || '1.0.0'}
+              </p>
+            </div>
+            <div className="rounded-control border border-border bg-canvas px-3 py-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Last export</p>
+              <p className="mt-1 text-sm font-semibold text-ink">
                 {settings?.last_billing_export_date
                   ? new Date(settings.last_billing_export_date).toLocaleDateString()
                   : 'Never'}
-              </div>
+              </p>
             </div>
           </div>
-          <RemoteUpdateCard />
+        </div>
+        <RemoteUpdateCard />
+      </section>
+
+      <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5" aria-label="Settings sections">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <p className="text-app-sm font-semibold uppercase tracking-[0.12em] text-primary">Jump to a section</p>
+            <p className="mt-1 text-sm text-muted-foreground">All controls remain on this page so the Surface has one scroll owner.</p>
+          </div>
+          <SegmentedControl
+            options={SETTINGS_SECTION_OPTIONS}
+            value={activeSection}
+            onValueChange={handleSectionChange}
+            ariaLabel="Settings sections"
+            className="lg:max-w-2xl"
+          />
+        </div>
+      </section>
+
+      <section id="settings-alerts" className="scroll-mt-4 rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5" aria-labelledby="committee-email-title">
+        <div className="flex items-start gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-credit/10 text-credit">
+            <Mail className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="committee-email-title" className="text-app-h2 font-semibold text-ink">Committee email alerts</h2>
+              <StatusBadge variant={settings?.email_notifications_ready ? 'success' : 'warning'}>
+                {settings?.email_notifications_ready ? 'Ready' : 'Setup needed'}
+              </StatusBadge>
+            </div>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">JoeRoom uses this address for new-card alerts, employee feedback, and the tick-transfer spreadsheet created for each billing export.</p>
+          </div>
         </div>
 
-        {/* Committee email alerts */}
-        <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
-          <div className="mb-3 flex items-center gap-3">
-            <Mail className="h-8 w-8 text-indigo-600" />
-            <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Committee email alerts</h2>
-          </div>
-          <p className="mb-5 text-slate-600">JoeRoom uses this address for new-card alerts, employee feedback, and the tick-transfer spreadsheet created for each billing export.</p>
-
-          <form onSubmit={handleNotificationEmailSave} className="space-y-4">
-            <label className="block">
-              <span className="mb-2 block text-sm font-semibold text-slate-700">Committee email address</span>
-              <input
-                data-testid="committee-notification-email"
-                type="text"
-                inputMode="email"
-                value={notificationEmail}
-                onChange={(event) => setNotificationEmail(event.target.value)}
-                placeholder="committee@example.com"
-                className="h-14 w-full rounded-xl border-2 border-slate-300 bg-white px-4 text-lg outline-none focus:border-emerald-500"
-              />
-              <span className="mt-2 block text-sm text-slate-500">Use commas to notify more than one committee member.</span>
-            </label>
-
-            <div className={`rounded-xl border p-4 text-sm ${settings?.email_notifications_ready ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
+        <div className={`mt-5 flex flex-col gap-3 rounded-control border p-4 sm:flex-row sm:items-start sm:justify-between ${settings?.email_notifications_ready ? 'border-success/25 bg-success/5' : 'border-warning/25 bg-warning/5'}`} role="status">
+          <div className="flex items-start gap-3">
+            <StatusBadge variant={settings?.email_notifications_ready ? 'success' : 'warning'}>
+              {settings?.email_notifications_ready ? 'Email alerts ready' : 'Email setup incomplete'}
+            </StatusBadge>
+            <p className={`pt-1 text-sm leading-6 ${settings?.email_notifications_ready ? 'text-success' : 'text-warning'}`}>
               {settings?.email_notifications_ready
                 ? `Email alerts are ready to send from this device${settings?.gmail_api_ready ? ` using Gmail (${settings.gmail_account_email}).` : '.'}`
                 : 'Set the committee address here, then complete the one-time Gmail connection below before alerts can be sent.'}
-            </div>
-
-            <div className="flex flex-col gap-3 sm:flex-row">
-              <button data-testid="save-committee-notification-email" type="submit" disabled={savingNotificationEmail} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
-                <Save className="h-5 w-5" />
-                {savingNotificationEmail ? 'Saving...' : 'Save email address'}
-              </button>
-              <button data-testid="test-committee-email" type="button" onClick={handleTestEmail} disabled={testingEmail || !settings?.email_notifications_ready} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-xl border-2 border-indigo-200 bg-white px-5 font-bold text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-50">
-                <Send className="h-5 w-5" />
-                {testingEmail ? 'Sending...' : 'Send test email'}
-              </button>
-            </div>
-          </form>
-
-          <div className="mt-6 rounded-xl border border-blue-200 bg-blue-50 p-4">
-            <h3 className="text-lg font-bold text-blue-950">Connect Gmail securely</h3>
-            <p className="mt-1 text-sm leading-6 text-blue-900">
-              This uses Gmail&apos;s normal HTTPS connection, so it works on networks that block the older SMTP email port. No Gmail app password is needed.
             </p>
-
-            {settings?.gmail_api_ready ? (
-              <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-medium text-emerald-900">
-                <p>Gmail is connected as {settings.gmail_account_email}. Committee alerts and billing exports will use this account.</p>
-                <button
-                  data-testid="reconnect-gmail"
-                  type="button"
-                  onClick={handleGmailConnect}
-                  disabled={connectingGmail}
-                  className="mt-3 h-11 rounded-lg border border-emerald-300 bg-white px-4 font-bold text-emerald-800 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {connectingGmail ? 'Opening Google...' : 'Reconnect Gmail'}
-                </button>
-              </div>
-            ) : (
-              <>
-                <ol className="mt-4 list-decimal space-y-1 pl-5 text-sm leading-6 text-blue-900">
-                  <li>Create a Google OAuth <strong>Web application</strong> client and add the redirect address shown in the manager guide.</li>
-                  <li>Download its JSON file, choose it below, then select <strong>Save Google client file</strong>.</li>
-                  <li>Select <strong>Connect Gmail</strong> and sign in as the Gmail account that should send alerts.</li>
-                </ol>
-
-                <div className="mt-4 flex flex-col gap-3 sm:flex-row">
-                  <label className="flex min-h-14 flex-1 items-center rounded-xl border-2 border-dashed border-blue-300 bg-white px-4 text-sm font-semibold text-blue-900 hover:bg-blue-100">
-                    <input
-                      data-testid="gmail-oauth-client-file"
-                      type="file"
-                      accept="application/json,.json"
-                      onChange={(event) => setGmailClientFile(event.target.files?.[0] || null)}
-                      className="sr-only"
-                    />
-                    {gmailClientFile ? gmailClientFile.name : 'Choose Google client JSON'}
-                  </label>
-                  <button
-                    data-testid="save-gmail-oauth-client"
-                    type="button"
-                    onClick={handleGmailClientSave}
-                    disabled={savingGmailClient || !gmailClientFile}
-                    className="h-14 rounded-xl bg-blue-700 px-5 font-bold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {savingGmailClient ? 'Saving...' : 'Save Google client file'}
-                  </button>
-                  <button
-                    data-testid="connect-gmail"
-                    type="button"
-                    onClick={handleGmailConnect}
-                    disabled={connectingGmail || !settings?.gmail_oauth_client_configured}
-                    title={!settings?.gmail_oauth_client_configured ? 'Save the Google OAuth client file first' : undefined}
-                    className="h-14 rounded-xl bg-emerald-600 px-5 font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {connectingGmail ? 'Opening Google...' : 'Connect Gmail'}
-                  </button>
-                </div>
-              </>
-            )}
           </div>
         </div>
 
-        {/* Thresholds */}
-        <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <AlertTriangle className="w-8 h-8 text-amber-600" />
-            <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>
-              Warning & Blacklist Rules
-            </h2>
+        <form onSubmit={handleNotificationEmailSave} className="mt-5 space-y-4" aria-busy={savingNotificationEmail || undefined}>
+          <label className="block">
+            <span className="mb-2 block text-sm font-semibold text-ink">Committee email address</span>
+            <Input
+              data-testid="committee-notification-email"
+              type="text"
+              inputMode="email"
+              value={notificationEmail}
+              onChange={(event) => setNotificationEmail(event.target.value)}
+              placeholder="committee@example.com"
+            />
+            <span className="mt-2 block text-sm text-muted-foreground">Use commas to notify more than one committee member.</span>
+          </label>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Button data-testid="save-committee-notification-email" type="submit" disabled={savingNotificationEmail} loading={savingNotificationEmail} loadingLabel="Saving..." className="w-full">
+              <Save aria-hidden="true" />
+              Save email address
+            </Button>
+            <Button
+              data-testid="test-committee-email"
+              type="button"
+              variant="outline"
+              onClick={handleTestEmail}
+              disabled={testingEmail || savingNotificationEmail || !settings?.email_notifications_ready}
+              loading={testingEmail}
+              loadingLabel="Sending..."
+              className="w-full"
+            >
+              <Send aria-hidden="true" />
+              Send test email
+            </Button>
+          </div>
+        </form>
+
+        <div className="mt-5 rounded-panel border border-primary/20 bg-primary/5 p-4" aria-labelledby="gmail-connection-title">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h3 id="gmail-connection-title" className="text-app-h3 font-semibold text-ink">Connect Gmail securely</h3>
+              <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">This uses Gmail&apos;s normal HTTPS connection, so it works on networks that block the older SMTP email port. No Gmail app password is needed.</p>
+            </div>
+            <StatusBadge variant={settings?.gmail_api_ready ? 'success' : 'neutral'}>
+              {settings?.gmail_api_ready ? 'Connected' : 'One-time setup'}
+            </StatusBadge>
           </div>
 
-          <form onSubmit={handleThresholdsSave} className="space-y-6">
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
-              <h3 className="font-bold text-amber-900 mb-2">Warning Threshold</h3>
-              <p className="text-sm text-amber-800 mb-4">
-                Users will see a warning at login when their balance exceeds this amount for longer than the set days.
-              </p>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-2">Balance ($)</label>
+          {settings?.gmail_api_ready ? (
+            <div className="mt-4 flex flex-col gap-3 rounded-control border border-success/25 bg-success/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm font-medium leading-6 text-success">Gmail is connected as {settings.gmail_account_email}. Committee alerts and billing exports will use this account.</p>
+              <Button
+                data-testid="reconnect-gmail"
+                type="button"
+                variant="outline"
+                onClick={handleGmailConnect}
+                disabled={connectingGmail}
+                loading={connectingGmail}
+                loadingLabel="Opening Google..."
+                className="shrink-0 border-success/30 text-success hover:border-success hover:bg-success/10"
+              >
+                Reconnect Gmail
+              </Button>
+            </div>
+          ) : (
+            <>
+              <ol className="mt-4 list-decimal space-y-1 pl-5 text-sm leading-6 text-muted-foreground">
+                <li>Create a Google OAuth <strong>Web application</strong> client and add the redirect address shown in the manager guide.</li>
+                <li>Download its JSON file, choose it below, then select <strong>Save Google client file</strong>.</li>
+                <li>Select <strong>Connect Gmail</strong> and sign in as the Gmail account that should send alerts.</li>
+              </ol>
+
+              <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:items-end">
+                <label className="block min-w-0">
+                  <span className="mb-2 block text-sm font-semibold text-ink">Google OAuth client JSON</span>
+                  <Input
+                    data-testid="gmail-oauth-client-file"
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={(event) => setGmailClientFile(event.target.files?.[0] || null)}
+                  />
+                  <span className="mt-2 block truncate text-sm text-muted-foreground">{gmailClientFile ? `Selected: ${gmailClientFile.name}` : 'Choose Google client JSON'}</span>
+                </label>
+                <Button
+                  data-testid="save-gmail-oauth-client"
+                  type="button"
+                  onClick={handleGmailClientSave}
+                  disabled={savingGmailClient || !gmailClientFile}
+                  loading={savingGmailClient}
+                  loadingLabel="Saving..."
+                  className="w-full lg:w-auto"
+                >
+                  Save Google client file
+                </Button>
+                <Button
+                  data-testid="connect-gmail"
+                  type="button"
+                  variant="outline"
+                  onClick={handleGmailConnect}
+                  disabled={connectingGmail || !settings?.gmail_oauth_client_configured}
+                  loading={connectingGmail}
+                  loadingLabel="Opening Google..."
+                  title={!settings?.gmail_oauth_client_configured ? 'Save the Google OAuth client file first' : undefined}
+                  className="w-full border-primary/25 text-primary hover:border-primary hover:bg-primary/5 lg:w-auto"
+                >
+                  Connect Gmail
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+
+      <section id="settings-rules" className="scroll-mt-4 rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5" aria-labelledby="thresholds-title">
+        <div className="flex items-start gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-warning/10 text-warning">
+            <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="thresholds-title" className="text-app-h2 font-semibold text-ink">Warning and blacklist rules</h2>
+              <StatusBadge variant="warning">Automatic account rules</StatusBadge>
+            </div>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Set the balance and timing points used when JoeRoom warns or automatically blacklists an account.</p>
+          </div>
+        </div>
+
+        <form onSubmit={handleThresholdsSave} className="mt-5 space-y-4" aria-busy={savingThresholds || undefined}>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="rounded-panel border border-warning/25 bg-warning/5 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-app-h3 font-semibold text-ink">Warning threshold</h3>
+                <StatusBadge variant="warning">Early warning</StatusBadge>
+              </div>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">Users will see a warning at login when their balance exceeds this amount for longer than the set days.</p>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-2 block text-sm font-semibold text-ink">Balance ($)</span>
                   <TouchNumberInput
                     data-testid="warning-balance-input"
                     value={thresholds.warning_balance_threshold}
-                    onChange={(warning_balance_threshold) => setThresholds({...thresholds, warning_balance_threshold})}
+                    onChange={(warning_balance_threshold) => setThresholds({ ...thresholds, warning_balance_threshold })}
                     step={1}
                     allowDecimal
                     ariaLabel="Warning balance"
+                    disabled={savingThresholds}
                   />
-                </div>
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-2">Days</label>
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-semibold text-ink">Days</span>
                   <TouchNumberInput
                     data-testid="warning-days-input"
                     value={thresholds.warning_days_threshold}
-                    onChange={(warning_days_threshold) => setThresholds({...thresholds, warning_days_threshold})}
+                    onChange={(warning_days_threshold) => setThresholds({ ...thresholds, warning_days_threshold })}
                     min={0}
                     ariaLabel="Warning days"
+                    disabled={savingThresholds}
                   />
-                </div>
+                </label>
               </div>
             </div>
 
-            <div className="bg-red-50 border border-red-200 rounded-xl p-4">
-              <h3 className="font-bold text-red-900 mb-2">Auto-Blacklist Threshold</h3>
-              <p className="text-sm text-red-800 mb-4">
-                Users will be automatically blacklisted when their balance exceeds this amount for longer than the set days.
-              </p>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-2">Balance ($)</label>
+            <div className="rounded-panel border border-overdue/25 bg-overdue/5 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-app-h3 font-semibold text-ink">Auto-blacklist threshold</h3>
+                <StatusBadge variant="overdue">Delayed action</StatusBadge>
+              </div>
+              <p className="mt-2 text-sm leading-6 text-muted-foreground">Users will be automatically blacklisted when their balance exceeds this amount for longer than the set days.</p>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-2 block text-sm font-semibold text-ink">Balance ($)</span>
                   <TouchNumberInput
                     data-testid="blacklist-balance-input"
                     value={thresholds.blacklist_balance_threshold}
-                    onChange={(blacklist_balance_threshold) => setThresholds({...thresholds, blacklist_balance_threshold})}
+                    onChange={(blacklist_balance_threshold) => setThresholds({ ...thresholds, blacklist_balance_threshold })}
                     step={1}
                     allowDecimal
                     ariaLabel="Delayed blacklist balance"
+                    disabled={savingThresholds}
                   />
-                </div>
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-2">Days</label>
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-semibold text-ink">Days</span>
                   <TouchNumberInput
                     data-testid="blacklist-days-input"
                     value={thresholds.blacklist_days_threshold}
-                    onChange={(blacklist_days_threshold) => setThresholds({...thresholds, blacklist_days_threshold})}
+                    onChange={(blacklist_days_threshold) => setThresholds({ ...thresholds, blacklist_days_threshold })}
                     min={0}
                     ariaLabel="Delayed blacklist days"
+                    disabled={savingThresholds}
                   />
-                </div>
+                </label>
               </div>
             </div>
 
-            <div className="bg-red-100 border border-red-300 rounded-xl p-4">
-              <h3 className="font-bold text-red-950 mb-2">Immediate Blacklist Threshold</h3>
-              <p className="text-sm text-red-900 mb-4">
-                Users are automatically blacklisted as soon as their balance exceeds this amount.
-              </p>
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">Balance ($)</label>
+            <div className="rounded-panel border border-overdue/35 bg-overdue/10 p-4 lg:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-app-h3 font-semibold text-ink">Immediate blacklist threshold</h3>
+                <StatusBadge variant="danger">Immediate action</StatusBadge>
+              </div>
+              <p className="mt-2 text-sm leading-6 text-overdue">Users are automatically blacklisted as soon as their balance exceeds this amount.</p>
+              <label className="mt-4 block max-w-sm">
+                <span className="mb-2 block text-sm font-semibold text-ink">Balance ($)</span>
                 <TouchNumberInput
                   data-testid="immediate-blacklist-balance-input"
                   value={thresholds.immediate_blacklist_balance_threshold}
-                  onChange={(immediate_blacklist_balance_threshold) => setThresholds({...thresholds, immediate_blacklist_balance_threshold})}
+                  onChange={(immediate_blacklist_balance_threshold) => setThresholds({ ...thresholds, immediate_blacklist_balance_threshold })}
                   step={1}
                   allowDecimal
                   ariaLabel="Immediate blacklist balance"
-                />
-              </div>
-            </div>
-
-            <button
-              data-testid="save-thresholds-btn"
-              type="submit"
-              disabled={savingThresholds}
-              className="w-full h-16 bg-emerald-600 hover:bg-emerald-700 text-white text-xl font-bold rounded-xl shadow-lg active:scale-95 transition-all disabled:opacity-50 flex items-center justify-center gap-3"
-            >
-              <Save className="w-6 h-6" />
-              {savingThresholds ? 'Saving...' : 'Save Thresholds'}
-            </button>
-          </form>
-        </div>
-
-        {/* Data backup and transfer */}
-        <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
-          <div className="flex items-center gap-3 mb-3">
-            <Database className="w-8 h-8 text-indigo-600" />
-            <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>
-              Data Backup & PC Transfer
-            </h2>
-          </div>
-          <p className="mb-6 text-slate-600">
-            Backups contain the roster, balances, orders, settings, and every billing-cycle history snapshot. They are created safely while JoeRoom is open.
-          </p>
-
-          <div className="grid gap-4 md:grid-cols-2 mb-6">
-            <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4">
-              <h3 className="font-bold text-indigo-950 mb-2">Regular data backup</h3>
-              <p className="text-sm text-indigo-900 mb-4">
-                Save this ZIP to a USB drive or cloud folder before updates or important billing work.
-              </p>
-              <button
-                type="button"
-                onClick={() => downloadDataFile('/data/backup', 'JoeRoom-data-backup.zip', 'backup')}
-                disabled={Boolean(backupBusy)}
-                className="w-full h-12 rounded-xl bg-indigo-600 text-white font-bold hover:bg-indigo-700 disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                <Download className="w-5 h-5" />
-                {backupBusy === 'backup' ? 'Preparing backup...' : 'Download data backup'}
-              </button>
-            </div>
-
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-              <h3 className="font-bold text-emerald-950 mb-2">Move to another PC</h3>
-              <p className="text-sm text-emerald-900 mb-4">
-                Downloads the data and a README. Add the current JoeRoom Setup EXE to the same transfer folder.
-              </p>
-              <button
-                type="button"
-                onClick={() => downloadDataFile('/data/transfer-kit', 'JoeRoom-data-transfer-kit.zip', 'transfer')}
-                disabled={Boolean(backupBusy)}
-                className="w-full h-12 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                <Download className="w-5 h-5" />
-                {backupBusy === 'transfer' ? 'Preparing transfer kit...' : 'Download data transfer kit'}
-              </button>
-            </div>
-          </div>
-
-          <form onSubmit={handleRestore} className="rounded-xl border border-amber-300 bg-amber-50 p-4">
-            <div className="flex gap-3">
-              <ShieldCheck className="w-6 h-6 shrink-0 text-amber-700" />
-              <div>
-                <h3 className="font-bold text-amber-950">Restore JoeRoom data</h3>
-                <p className="mt-1 text-sm text-amber-900">
-                  This replaces the current data. JoeRoom validates the backup first and automatically keeps a dated pre-restore safety copy.
-                </p>
-              </div>
-            </div>
-            <div className="mt-4 grid gap-3 md:grid-cols-2">
-              <label className="block">
-                <span className="mb-1 block text-sm font-semibold text-slate-700">Backup ZIP or JoeRoom.db</span>
-                <input
-                  type="file"
-                  accept=".zip,.db,application/zip,application/x-sqlite3"
-                  onChange={(e) => setRestoreFile(e.target.files?.[0] || null)}
-                  className="block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-sm font-semibold text-slate-700">Type RESTORE to confirm</span>
-                <input
-                  value={restoreConfirmation}
-                  onChange={(e) => setRestoreConfirmation(e.target.value)}
-                  placeholder="RESTORE"
-                  className="w-full h-10 rounded-lg border border-slate-300 bg-white px-3 font-semibold uppercase"
+                  disabled={savingThresholds}
                 />
               </label>
             </div>
-            <button
-              type="submit"
-              disabled={restoring || !restoreFile || restoreConfirmation !== 'RESTORE'}
-              className="mt-4 h-12 rounded-xl bg-amber-700 px-5 text-white font-bold hover:bg-amber-800 disabled:cursor-not-allowed disabled:opacity-50 flex items-center gap-2"
-            >
-              <Upload className="w-5 h-5" />
-              {restoring ? 'Restoring safely...' : 'Restore selected data'}
-            </button>
-          </form>
-        </div>
-
-        {/* PIN Update */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <Lock className="w-8 h-8 text-slate-700" />
-            <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Update Committee PIN</h2>
           </div>
 
-          <form onSubmit={handlePinUpdate} className="space-y-6">
+          <Button data-testid="save-thresholds-btn" type="submit" disabled={savingThresholds} loading={savingThresholds} loadingLabel="Saving..." className="w-full">
+            <Save aria-hidden="true" />
+            Save thresholds
+          </Button>
+        </form>
+      </section>
+
+      <section id="settings-data" className="scroll-mt-4 rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5" aria-labelledby="data-safety-title">
+        <div className="flex items-start gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-credit/10 text-credit">
+            <Database className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="data-safety-title" className="text-app-h2 font-semibold text-ink">Data backup and PC transfer</h2>
+              <StatusBadge variant="credit">Local data safety</StatusBadge>
+            </div>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Backups contain the roster, balances, orders, settings, and every billing-cycle history snapshot. They are created safely while JoeRoom is open.</p>
+          </div>
+        </div>
+
+        <div className="mt-5 grid gap-4 md:grid-cols-2">
+          <div className="rounded-panel border border-credit/20 bg-credit/5 p-4">
+            <h3 className="text-app-h3 font-semibold text-ink">Regular data backup</h3>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">Save this ZIP to a USB drive or cloud folder before updates or important billing work.</p>
+            <Button
+              type="button"
+              onClick={() => downloadDataFile('/data/backup', 'JoeRoom-data-backup.zip', 'backup')}
+              disabled={Boolean(backupBusy) || restoring}
+              loading={backupBusy === 'backup'}
+              loadingLabel="Preparing backup..."
+              className="mt-4 w-full"
+            >
+              <Download aria-hidden="true" />
+              Download data backup
+            </Button>
+          </div>
+
+          <div className="rounded-panel border border-success/20 bg-success/5 p-4">
+            <h3 className="text-app-h3 font-semibold text-ink">Move to another PC</h3>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">Downloads the data and a README. Add the current JoeRoom Setup EXE to the same transfer folder.</p>
+            <Button
+              type="button"
+              onClick={() => downloadDataFile('/data/transfer-kit', 'JoeRoom-data-transfer-kit.zip', 'transfer')}
+              disabled={Boolean(backupBusy) || restoring}
+              loading={backupBusy === 'transfer'}
+              loadingLabel="Preparing transfer kit..."
+              className="mt-4 w-full bg-success text-success-foreground hover:bg-success/90"
+            >
+              <Download aria-hidden="true" />
+              Download data transfer kit
+            </Button>
+          </div>
+        </div>
+
+        <form onSubmit={handleRestore} className="mt-5 rounded-panel border border-overdue/35 bg-overdue/5 p-4" aria-busy={restoring || undefined}>
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-overdue/10 text-overdue">
+              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+            </div>
             <div>
-              <label className="block text-lg font-semibold text-slate-700 mb-3">New PIN (4 digits)</label>
-              <input
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-app-h3 font-semibold text-ink">Restore JoeRoom data</h3>
+                <StatusBadge variant="danger">Replaces current data</StatusBadge>
+              </div>
+              <p className="mt-1 text-sm leading-6 text-overdue">This replaces the current data. JoeRoom validates the backup first and automatically keeps a dated pre-restore safety copy.</p>
+            </div>
+          </div>
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            <label className="block">
+              <span className="mb-2 block text-sm font-semibold text-ink">Backup ZIP or JoeRoom.db</span>
+              <Input
+                data-testid="restore-file-input"
+                type="file"
+                accept=".zip,.db,application/zip,application/x-sqlite3"
+                onChange={(event) => setRestoreFile(event.target.files?.[0] || null)}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-2 block text-sm font-semibold text-ink">Type RESTORE to confirm</span>
+              <Input
+                data-testid="restore-confirmation-input"
+                value={restoreConfirmation}
+                onChange={(event) => setRestoreConfirmation(event.target.value)}
+                placeholder="RESTORE"
+                className="font-semibold uppercase"
+              />
+            </label>
+          </div>
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm leading-6 text-muted-foreground">The confirmation dialog appears only after a file is selected and RESTORE is typed exactly.</p>
+            <Button
+              type="submit"
+              variant="destructive"
+              disabled={restoring || Boolean(backupBusy) || !restoreFile || restoreConfirmation !== 'RESTORE'}
+              loading={restoring}
+              loadingLabel="Restoring safely..."
+              className="w-full sm:w-auto"
+            >
+              <Upload aria-hidden="true" />
+              Restore selected data
+            </Button>
+          </div>
+        </form>
+      </section>
+
+      <section id="settings-security" className="scroll-mt-4 rounded-panel border border-overdue/25 bg-surface p-4 shadow-panel sm:p-5" aria-labelledby="pin-title">
+        <div className="flex items-start gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-overdue/10 text-overdue">
+            <Lock className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="pin-title" className="text-app-h2 font-semibold text-ink">Update committee PIN</h2>
+              <StatusBadge variant="danger">Protected action</StatusBadge>
+            </div>
+            <p className="mt-1 text-sm leading-6 text-muted-foreground">Changing the PIN affects committee access on this device. Both fields must contain the same four digits.</p>
+          </div>
+        </div>
+
+        <form onSubmit={handlePinUpdate} className="mt-5 space-y-4" aria-busy={loading || undefined}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-2 block text-sm font-semibold text-ink">New PIN (4 digits)</span>
+              <Input
                 data-testid="new-pin-input"
                 type="password"
                 inputMode="numeric"
                 maxLength={4}
                 value={newPin}
-                onChange={(e) => /^\d{0,4}$/.test(e.target.value) && setNewPin(e.target.value)}
-                className="w-full h-16 text-2xl text-center font-bold border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500 tracking-widest"
+                onChange={(event) => /^\d{0,4}$/.test(event.target.value) && setNewPin(event.target.value)}
+                className="text-center text-2xl font-bold tracking-widest"
                 placeholder="••••"
               />
-            </div>
+            </label>
 
-            <div>
-              <label className="block text-lg font-semibold text-slate-700 mb-3">Confirm New PIN</label>
-              <input
+            <label className="block">
+              <span className="mb-2 block text-sm font-semibold text-ink">Confirm new PIN</span>
+              <Input
                 data-testid="confirm-new-pin-input"
                 type="password"
                 inputMode="numeric"
                 maxLength={4}
                 value={confirmPin}
-                onChange={(e) => /^\d{0,4}$/.test(e.target.value) && setConfirmPin(e.target.value)}
-                className="w-full h-16 text-2xl text-center font-bold border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500 tracking-widest"
+                onChange={(event) => /^\d{0,4}$/.test(event.target.value) && setConfirmPin(event.target.value)}
+                className="text-center text-2xl font-bold tracking-widest"
                 placeholder="••••"
               />
-            </div>
+            </label>
+          </div>
 
-            <button
-              data-testid="update-pin-btn"
-              type="submit"
-              disabled={loading || newPin.length !== 4 || confirmPin.length !== 4}
-              className="w-full h-16 bg-emerald-600 hover:bg-emerald-700 text-white text-xl font-bold rounded-xl shadow-lg active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3"
+          <Button
+            data-testid="update-pin-btn"
+            type="submit"
+            disabled={loading || newPin.length !== 4 || confirmPin.length !== 4}
+            loading={loading}
+            loadingLabel="Updating..."
+            className="w-full bg-overdue text-overdue-foreground hover:bg-overdue/90"
+          >
+            <Save aria-hidden="true" />
+            Update PIN
+          </Button>
+        </form>
+      </section>
+
+      <AlertDialog
+        open={restoreDialogOpen}
+        onOpenChange={(open) => {
+          if (!restoring) setRestoreDialogOpen(open);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restore current JoeRoom data?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The selected backup will replace the current app data. JoeRoom validates it first and keeps a dated pre-restore safety copy.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-control border border-overdue/25 bg-overdue/5 p-4 text-sm leading-6 text-overdue">
+            Continue only if this is the intended backup. This action cannot be undone from the Settings screen.
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={restoring}>Keep current data</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleRestoreConfirmed}
+              disabled={restoring}
+              className="bg-overdue text-overdue-foreground hover:bg-overdue/90"
             >
-              <Save className="w-6 h-6" />
-              {loading ? 'Updating...' : 'Update PIN'}
-            </button>
-          </form>
-        </div>
-      </div>
-    </div>
+              {restoring ? 'Restoring safely...' : 'Restore selected data'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>,
   );
 };
 

@@ -1,7 +1,10 @@
-import React, { useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { CheckCircle } from 'lucide-react';
-import { useSession } from '../contexts/SessionContext';
+import React, { useEffect } from "react";
+import { CheckCircle2 } from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
+
+import { useSession } from "../contexts/SessionContext";
+import PageContainer from "../components/layout/PageContainer";
+import StatusBadge from "../components/ui/StatusBadge";
 
 const OrderConfirmation = () => {
   const { currentEmployee, resetSession } = useSession();
@@ -12,12 +15,13 @@ const OrderConfirmation = () => {
 
   useEffect(() => {
     if (!confirmationName) {
-      navigate('/employee-select', { replace: true });
+      navigate("/employee-select", { replace: true });
       return undefined;
     }
+
     const timer = setTimeout(() => {
       resetSession();
-      navigate('/employee-select');
+      navigate("/employee-select");
     }, 3000);
 
     return () => clearTimeout(timer);
@@ -26,19 +30,17 @@ const OrderConfirmation = () => {
   if (!confirmationName) return null;
 
   return (
-    <div className="flex h-dvh items-center justify-center overflow-y-auto bg-white p-4 sm:p-8">
-      <div className="text-center max-w-2xl">
-        <div className="flex items-center justify-center mb-8 animate-bounce">
-          <CheckCircle className="h-20 w-20 text-emerald-600 sm:h-32 sm:w-32" strokeWidth={2} />
+    <PageContainer as="main" className="!h-dvh" contentClassName="!min-h-full !items-center !justify-center">
+      <section data-testid="order-confirmation" className="flex w-full max-w-xl flex-col items-center justify-center rounded-panel border border-success/20 bg-surface p-8 text-center shadow-panel sm:p-12">
+        <div className="flex h-20 w-20 items-center justify-center rounded-panel bg-success text-success-foreground motion-standard sm:h-24 sm:w-24" aria-hidden="true">
+          <CheckCircle2 className="h-12 w-12 sm:h-14 sm:w-14" strokeWidth={2} />
         </div>
-        <h1 className="mb-4 text-4xl font-bold text-slate-900 sm:mb-6 sm:text-6xl" style={{fontFamily: 'Outfit'}}>
-          Thank you, {confirmationName}!
-        </h1>
-        <p className="text-xl text-slate-600 sm:text-3xl" style={{fontFamily: 'DM Sans'}}>
-          Your order has been successfully recorded.
-        </p>
-      </div>
-    </div>
+        <StatusBadge variant="success" className="mt-6">Order recorded</StatusBadge>
+        <h1 className="mt-4 text-app-h1 font-bold text-ink">Thank you, {confirmationName}!</h1>
+        <p className="mt-4 text-lg leading-7 text-muted-foreground sm:text-xl">Your order has been successfully recorded.</p>
+        <p data-testid="order-confirmation-next-step" className="mt-6 text-sm font-semibold text-primary">Returning to employee selection shortly.</p>
+      </section>
+    </PageContainer>
   );
 };
 

@@ -1,9 +1,35 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Plus, Minus, Package, AlertTriangle, Download, Printer, Check, X, ArrowRightLeft, Store, Warehouse, Search, SlidersHorizontal, ClipboardList } from 'lucide-react';
+import { ArrowLeft, Plus, Minus, Package, AlertTriangle, Download, Printer, Check, X, ArrowRightLeft, Warehouse, Search, SlidersHorizontal, ClipboardList } from 'lucide-react';
 import { toast } from 'sonner';
 import TouchNumberInput from '../components/ui/TouchNumberInput';
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import SearchableSelect from '../components/ui/SearchableSelect';
+import { StatePanel } from '../components/ui/StatePanel';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../components/ui/alert-dialog';
+import PageContainer from '../components/layout/PageContainer';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -19,8 +45,8 @@ const Inventory = () => {
   const [statusFilter, setStatusFilter] = useState('active');
   const [stockFilter, setStockFilter] = useState('all');
   const [inventorySort, setInventorySort] = useState('name');
-  // Track delta as string per item to allow easy typing including negative values
-  const [deltaInputs, setDeltaInputs] = useState({}); // itemId -> string like "-5" or "12"
+  // Track delta as string per item to allow easy typing including negative values.
+  const [deltaInputs, setDeltaInputs] = useState({});
   const [savingIds, setSavingIds] = useState(new Set());
   const [showReasonModal, setShowReasonModal] = useState(null);
   const [reasonInput, setReasonInput] = useState('');
@@ -33,6 +59,10 @@ const Inventory = () => {
   const [moveLinesLoaded, setMoveLinesLoaded] = useState(false);
   const [movingStock, setMovingStock] = useState(false);
   const [priceConflict, setPriceConflict] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [exportingShoppingList, setExportingShoppingList] = useState(false);
+  const [printingShoppingList, setPrintingShoppingList] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -40,17 +70,23 @@ const Inventory = () => {
   }, []);
 
   const loadData = async () => {
+    setLoading(true);
+    setLoadError(false);
     try {
       const [itemsRes, lowStockRes, shoppingRes] = await Promise.all([
         axios.get(`${API}/menu-items`),
         axios.get(`${API}/inventory/low-stock`),
-        axios.get(`${API}/inventory/shopping-list`)
+        axios.get(`${API}/inventory/shopping-list`),
       ]);
       setMenuItems(itemsRes.data);
       setLowStockItems(lowStockRes.data);
       setShoppingList(shoppingRes.data);
+      setLoadError(false);
     } catch (error) {
+      setLoadError(true);
       toast.error('Failed to load inventory');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -62,7 +98,7 @@ const Inventory = () => {
   };
 
   const setInputValue = (itemId, value) => {
-    setDeltaInputs(prev => ({ ...prev, [itemId]: value }));
+    setDeltaInputs((prev) => ({ ...prev, [itemId]: value }));
   };
 
   const incrementDelta = (itemId, amount) => {
@@ -75,16 +111,16 @@ const Inventory = () => {
     const delta = getDelta(itemId);
     if (delta === 0) return;
 
-    setSavingIds(prev => new Set(prev).add(itemId));
+    setSavingIds((prev) => new Set(prev).add(itemId));
     try {
       await axios.post(`${API}/inventory/adjust`, {
         menu_item_id: itemId,
         quantity_change: delta,
         stock_location: stockLocation,
-        reason: reason
+        reason: reason,
       });
       toast.success(`${stockLocation === 'ready' ? 'Ready-to-sell' : 'Storage'} stock ${delta > 0 ? 'added' : 'adjusted'}: ${delta > 0 ? '+' : ''}${delta}`);
-      setDeltaInputs(prev => {
+      setDeltaInputs((prev) => {
         const newState = { ...prev };
         delete newState[itemId];
         return newState;
@@ -93,7 +129,7 @@ const Inventory = () => {
     } catch (error) {
       toast.error('Failed to adjust stock');
     } finally {
-      setSavingIds(prev => {
+      setSavingIds((prev) => {
         const newSet = new Set(prev);
         newSet.delete(itemId);
         return newSet;
@@ -109,7 +145,7 @@ const Inventory = () => {
   };
 
   const cancelAdjustment = (itemId) => {
-    setDeltaInputs(prev => {
+    setDeltaInputs((prev) => {
       const newState = { ...prev };
       delete newState[itemId];
       return newState;
@@ -125,6 +161,17 @@ const Inventory = () => {
   const selectStockLocation = (location) => {
     setStockLocation(location);
     setDeltaInputs({});
+  };
+
+  const resetMove = () => {
+    if (movingStock) return;
+    setMoveItem(null);
+    setMoveQuantity('1');
+    setMoveLines([]);
+    setMoveLineId('');
+    setMovePriceAction('');
+    setMoveLinesLoaded(false);
+    setPriceConflict(null);
   };
 
   const openMoveModal = async (item) => {
@@ -208,9 +255,10 @@ const Inventory = () => {
   };
 
   const exportShoppingList = async () => {
+    setExportingShoppingList(true);
     try {
       const response = await axios.get(`${API}/inventory/shopping-list/export`, {
-        responseType: 'blob'
+        responseType: 'blob',
       });
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement('a');
@@ -223,69 +271,80 @@ const Inventory = () => {
       toast.success('Shopping list downloaded');
     } catch (error) {
       toast.error(error.response?.status === 404 ? 'No low stock items to export' : 'Export failed');
+    } finally {
+      setExportingShoppingList(false);
     }
   };
 
   const printShoppingList = () => {
-    const printWindow = window.open('', '_blank');
-    const now = new Date().toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' });
-    const rows = shoppingList.map(item => `
-      <tr>
-        <td>${item.name}</td>
-        <td style="text-align:center;">${item.current_stock}</td>
-        <td style="text-align:center;">${item.reorder_level}</td>
-        <td style="text-align:center;font-weight:bold;">${item.suggested_quantity}</td>
-      </tr>
-    `).join('');
+    setPrintingShoppingList(true);
+    try {
+      const printWindow = window.open('', '_blank');
+      const now = new Date().toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' });
+      const rows = shoppingList.map(item => `
+        <tr>
+          <td>${item.name}</td>
+          <td style="text-align:center;">${item.current_stock}</td>
+          <td style="text-align:center;">${item.reorder_level}</td>
+          <td style="text-align:center;font-weight:bold;">${item.suggested_quantity}</td>
+        </tr>
+      `).join('');
 
-    printWindow.document.write(`
-      <html>
-        <head>
-          <title>Joe Room Shopping List</title>
-          <style>
-            body { font-family: 'DM Sans', Arial, sans-serif; padding: 40px; max-width: 800px; margin: 0 auto; color: #0F172A; }
-            h1 { font-size: 28px; margin-bottom: 8px; border-bottom: 3px solid #059669; padding-bottom: 12px; }
-            p { color: #64748B; margin-bottom: 24px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 20px; }
-            th { background: #F1F5F9; padding: 12px; text-align: left; border-bottom: 2px solid #CBD5E1; }
-            td { padding: 12px; border-bottom: 1px solid #E2E8F0; }
-            .checkbox { display: inline-block; width: 20px; height: 20px; border: 2px solid #94A3B8; margin-right: 8px; vertical-align: middle; }
-            .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid #E2E8F0; color: #64748B; font-size: 12px; }
-          </style>
-        </head>
-        <body>
-          <h1>Joe Room Shopping List</h1>
-          <p>Generated on ${now} • ${shoppingList.length} items to restock</p>
-          <table>
-            <thead>
-              <tr>
-                <th style="width:40px;"></th>
-                <th>Item Name</th>
-                <th style="text-align:center;">Ready to sell</th>
-                <th style="text-align:center;">Low-stock trigger</th>
-                <th style="text-align:center;">Restock target</th>
-                <th style="text-align:center;">Buy Qty</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${shoppingList.map(item => `
+      printWindow.document.write(`
+        <html>
+          <head>
+            <title>Joe Room Shopping List</title>
+            <style>
+              body { font-family: 'DM Sans', Arial, sans-serif; padding: 40px; max-width: 800px; margin: 0 auto; color: #0F172A; }
+              h1 { font-size: 28px; margin-bottom: 8px; border-bottom: 3px solid #059669; padding-bottom: 12px; }
+              p { color: #64748B; margin-bottom: 24px; }
+              table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+              th { background: #F1F5F9; padding: 12px; text-align: left; border-bottom: 2px solid #CBD5E1; }
+              td { padding: 12px; border-bottom: 1px solid #E2E8F0; }
+              .checkbox { display: inline-block; width: 20px; height: 20px; border: 2px solid #94A3B8; margin-right: 8px; vertical-align: middle; }
+              .footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid #E2E8F0; color: #64748B; font-size: 12px; }
+            </style>
+          </head>
+          <body>
+            <h1>Joe Room Shopping List</h1>
+            <p>Generated on ${now} • ${shoppingList.length} items to restock</p>
+            <table>
+              <thead>
                 <tr>
-                  <td><span class="checkbox"></span></td>
-                  <td>${item.name}</td>
-                  <td style="text-align:center;">${item.current_stock}</td>
-                  <td style="text-align:center;">${item.reorder_trigger_level}</td>
-                  <td style="text-align:center;">${item.reorder_level}</td>
-                  <td style="text-align:center;font-weight:bold;">${item.suggested_quantity}</td>
+                  <th style="width:40px;"></th>
+                  <th>Item Name</th>
+                  <th style="text-align:center;">Ready to sell</th>
+                  <th style="text-align:center;">Low-stock trigger</th>
+                  <th style="text-align:center;">Restock target</th>
+                  <th style="text-align:center;">Buy Qty</th>
                 </tr>
-              `).join('')}
-            </tbody>
-          </table>
-          <div class="footer">Joe Room Manager • Print and take to the shops</div>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
-    setTimeout(() => printWindow.print(), 500);
+              </thead>
+              <tbody>
+                ${shoppingList.map(item => `
+                  <tr>
+                    <td><span class="checkbox"></span></td>
+                    <td>${item.name}</td>
+                    <td style="text-align:center;">${item.current_stock}</td>
+                    <td style="text-align:center;">${item.reorder_trigger_level}</td>
+                    <td style="text-align:center;">${item.reorder_level}</td>
+                    <td style="text-align:center;font-weight:bold;">${item.suggested_quantity}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+            <div class="footer">Joe Room Manager • Print and take to the shops</div>
+          </body>
+        </html>
+      `);
+      printWindow.document.close();
+      setTimeout(() => {
+        printWindow.print();
+        setPrintingShoppingList(false);
+      }, 500);
+    } catch (error) {
+      setPrintingShoppingList(false);
+      toast.error('Print failed');
+    }
   };
 
   const inventoryCategories = useMemo(
@@ -317,365 +376,127 @@ const Inventory = () => {
   // Render helpers deliberately return elements instead of nested components.
   // Nested component definitions are recreated on every Inventory render, which
   // remounts the adjustment input and causes it to lose focus after one digit.
-  const renderStockRow = (item) => {
+  const renderAdjustmentControls = (item) => {
     const inputValue = deltaInputs[item.id] ?? '';
+    const isSaving = savingIds.has(item.id);
+    return (
+      <div className="flex min-w-0 items-center gap-2">
+        <Button type="button" size="icon" data-testid={`stock-decrease-${item.id}`} aria-label={`Decrease ${item.name} stock`} onClick={() => incrementDelta(item.id, -1)} disabled={isSaving} className="bg-overdue/10 text-overdue hover:bg-overdue/15"><Minus className="h-5 w-5" strokeWidth={3} /></Button>
+        <Input data-testid={`stock-delta-input-${item.id}`} type="text" inputMode="numeric" pattern="-?[0-9]*" placeholder="0" value={inputValue} disabled={isSaving} onChange={(e) => { const val = e.target.value; if (val === '' || val === '-' || /^-?\d+$/.test(val)) setInputValue(item.id, val); }} className="min-h-14 w-24 px-2 text-center text-xl font-semibold" aria-label={`Stock adjustment for ${item.name}`} />
+        <Button type="button" size="icon" data-testid={`stock-increase-${item.id}`} aria-label={`Increase ${item.name} stock`} onClick={() => incrementDelta(item.id, 1)} disabled={isSaving} className="bg-success/10 text-success hover:bg-success/15"><Plus className="h-5 w-5" strokeWidth={3} /></Button>
+      </div>
+    );
+  };
+
+  const renderPendingActions = (item) => {
+    const hasPending = getDelta(item.id) !== 0;
+    const isSaving = savingIds.has(item.id);
+    return hasPending ? (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button type="button" size="icon" variant="secondary" data-testid={`stock-cancel-${item.id}`} aria-label={`Cancel pending adjustment for ${item.name}`} onClick={() => cancelAdjustment(item.id)} disabled={isSaving}><X className="h-5 w-5" /></Button>
+        <Button type="button" data-testid={`stock-save-quick-${item.id}`} onClick={() => commitAdjustment(item.id)} loading={isSaving} loadingLabel="Saving" className="bg-success text-white hover:bg-success/90"><Check className="h-5 w-5" /> Save</Button>
+        <Button type="button" variant="outline" data-testid={`stock-save-with-reason-${item.id}`} onClick={() => openReasonModal(item.id)} disabled={isSaving}>+ Note</Button>
+      </div>
+    ) : <StatusBadge variant="neutral">No changes</StatusBadge>;
+  };
+
+  const renderStockRow = (item) => {
     const delta = getDelta(item.id);
     const projectedStock = getLocationStock(item) + delta;
-    const isSaving = savingIds.has(item.id);
     const hasPending = delta !== 0;
     const isLow = stockLocation === 'ready' && item.current_stock <= getReorderTrigger(item);
-
+    const stockTone = hasPending
+      ? projectedStock <= getReorderTrigger(item) ? 'border-warning/20 bg-warning/10 text-warning' : 'border-success/20 bg-success/10 text-success'
+      : isLow ? 'border-overdue/20 bg-overdue/10 text-overdue' : 'border-border bg-muted text-ink';
     return (
-      <tr key={item.id} className={`hover:bg-slate-50 ${hasPending ? 'bg-emerald-50/50' : ''}`}>
-        <td className="px-6 py-4">
-          <div className="text-slate-900 font-medium">{item.name}</div>
-          <div className="text-sm text-slate-500">{item.category}</div>
-          <div className="mt-2 flex flex-wrap gap-2 text-xs font-semibold">
-            <span className="rounded-full bg-emerald-100 px-2 py-1 text-emerald-800">Ready: {item.current_stock}</span>
-            <span className="rounded-full bg-sky-100 px-2 py-1 text-sky-800">Storage: {item.storage_stock || 0}</span>
-          </div>
-        </td>
-        <td className="px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className={`min-w-[80px] text-center px-4 py-2 rounded-xl font-bold text-2xl ${
-              hasPending
-                ? projectedStock <= getReorderTrigger(item)
-                  ? 'bg-amber-100 text-amber-800'
-                  : 'bg-emerald-100 text-emerald-800'
-                : isLow ? 'bg-red-50 text-red-700' : 'bg-slate-50 text-slate-900'
-            }`}>
-              {projectedStock}
-              {hasPending && (
-                <div className="text-xs font-medium">
-                  ({delta > 0 ? '+' : ''}{delta})
-                </div>
-              )}
-            </div>
-            <button
-              data-testid={`stock-decrease-${item.id}`}
-              onClick={() => incrementDelta(item.id, -1)}
-              disabled={isSaving}
-              className="w-14 h-14 flex items-center justify-center bg-red-100 hover:bg-red-200 text-red-700 rounded-xl active:scale-95 transition-all disabled:opacity-50"
-            >
-              <Minus className="w-6 h-6" strokeWidth={3} />
-            </button>
-            <input
-              data-testid={`stock-delta-input-${item.id}`}
-              type="text"
-              inputMode="numeric"
-              pattern="-?[0-9]*"
-              placeholder="0"
-              value={inputValue}
-              onChange={(e) => {
-                const val = e.target.value;
-                // Allow empty, minus alone, or valid integer (with optional minus)
-                if (val === '' || val === '-' || /^-?\d+$/.test(val)) {
-                  setInputValue(item.id, val);
-                }
-              }}
-              className="w-24 h-14 px-2 text-center border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500 text-xl font-semibold"
-            />
-            <button
-              data-testid={`stock-increase-${item.id}`}
-              onClick={() => incrementDelta(item.id, 1)}
-              disabled={isSaving}
-              className="w-14 h-14 flex items-center justify-center bg-emerald-100 hover:bg-emerald-200 text-emerald-700 rounded-xl active:scale-95 transition-all disabled:opacity-50"
-            >
-              <Plus className="w-6 h-6" strokeWidth={3} />
-            </button>
-          </div>
-        </td>
-        <td className="px-6 py-4 text-slate-600"><div>Flag at <span className="font-semibold text-amber-700">{getReorderTrigger(item)}</span></div><div className="mt-1 text-sm">Target {item.reorder_level}</div></td>
-        <td className="px-6 py-4 text-right">
-          <div className="flex flex-col items-end gap-2">
-            <button
-              data-testid={`move-to-sale-${item.id}`}
-              onClick={() => openMoveModal(item)}
-              disabled={(item.storage_stock || 0) === 0}
-              className="flex h-10 items-center gap-2 rounded-lg border-2 border-sky-200 px-3 text-sm font-semibold text-sky-800 transition hover:border-sky-400 hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <ArrowRightLeft className="h-4 w-4" /> Move from storage
-            </button>
-            {hasPending ? (
-            <div className="flex items-center justify-end gap-2">
-              <button
-                data-testid={`stock-cancel-${item.id}`}
-                onClick={() => cancelAdjustment(item.id)}
-                className="w-11 h-11 flex items-center justify-center bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg active:scale-95"
-              >
-                <X className="w-5 h-5" />
-              </button>
-              <button
-                data-testid={`stock-save-quick-${item.id}`}
-                onClick={() => commitAdjustment(item.id)}
-                disabled={isSaving}
-                className="h-11 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg active:scale-95 flex items-center gap-2 disabled:opacity-50"
-              >
-                <Check className="w-5 h-5" />
-                Save
-              </button>
-              <button
-                data-testid={`stock-save-with-reason-${item.id}`}
-                onClick={() => openReasonModal(item.id)}
-                disabled={isSaving}
-                className="h-11 px-3 border-2 border-slate-300 hover:border-slate-400 text-slate-700 font-medium rounded-lg active:scale-95 text-sm disabled:opacity-50"
-              >
-                + Note
-              </button>
-            </div>
-          ) : (
-            <span className="text-slate-400 text-sm">No changes</span>
-          )}
-          </div>
-        </td>
-      </tr>
+      <TableRow key={item.id} className={hasPending ? 'bg-success/5' : ''}>
+        <TableCell className="min-w-[220px]"><div className="font-semibold text-ink">{item.name}</div><div className="text-sm text-muted-foreground">{item.category}</div><div className="mt-2 flex flex-wrap gap-2"><StatusBadge variant="success">Ready {item.current_stock}</StatusBadge><StatusBadge variant="credit">Storage {item.storage_stock || 0}</StatusBadge></div></TableCell>
+        <TableCell className="min-w-[330px]"><div className="flex items-center gap-3"><div className={`min-w-20 rounded-control border px-3 py-2 text-center text-xl font-bold tabular-nums ${stockTone}`}>{projectedStock}{hasPending && <div className="text-xs font-medium">({delta > 0 ? '+' : ''}{delta})</div>}</div>{renderAdjustmentControls(item)}</div></TableCell>
+        <TableCell className="min-w-[170px] text-muted-foreground"><div>Flag at <span className="font-semibold text-warning">{getReorderTrigger(item)}</span></div><div className="mt-1 text-sm">Target <span className="font-semibold text-ink">{item.reorder_level}</span></div></TableCell>
+        <TableCell className="min-w-[260px] text-right"><div className="flex flex-col items-end gap-2"><Button type="button" variant="outline" data-testid={`move-to-sale-${item.id}`} onClick={() => openMoveModal(item)} disabled={(item.storage_stock || 0) === 0} className="border-credit/30 text-credit hover:border-credit hover:bg-credit/10"><ArrowRightLeft className="h-4 w-4" /> Move from storage</Button>{renderPendingActions(item)}</div></TableCell>
+      </TableRow>
     );
   };
 
   const renderStockCard = (item) => {
-    const inputValue = deltaInputs[item.id] ?? '';
     const delta = getDelta(item.id);
     const projectedStock = getLocationStock(item) + delta;
-    const isSaving = savingIds.has(item.id);
     const hasPending = delta !== 0;
     const isLow = stockLocation === 'ready' && item.current_stock <= getReorderTrigger(item);
-
+    const stockTone = hasPending
+      ? projectedStock <= getReorderTrigger(item) ? 'border-warning/30 bg-warning/10 text-warning' : 'border-success/30 bg-success/10 text-success'
+      : isLow ? 'border-overdue/30 bg-overdue/10 text-overdue' : 'border-border bg-muted text-ink';
     return (
-      <div key={item.id} className={`rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ${hasPending ? 'ring-2 ring-emerald-200' : ''}`}>
-        <div className="flex items-start justify-between gap-3"><div><div className="font-bold text-slate-900">{item.name}</div><div className="text-sm text-slate-500">{item.category}</div></div><div className="text-right text-sm text-slate-500">Flag at <span className="font-bold text-amber-700">{getReorderTrigger(item)}</span><br />Target <span className="font-bold text-slate-900">{item.reorder_level}</span></div></div>
-        <div className="mt-3 grid grid-cols-2 gap-2 text-center text-sm font-semibold"><div className="rounded-xl bg-emerald-50 px-2 py-2 text-emerald-800"><div className="text-xs font-medium text-emerald-700">Ready to sell</div>{item.current_stock}</div><div className="rounded-xl bg-sky-50 px-2 py-2 text-sky-800"><div className="text-xs font-medium text-sky-700">Storage</div>{item.storage_stock || 0}</div></div>
-        <div className="mt-4 flex items-center justify-between gap-2"><div className={`min-w-[70px] rounded-xl px-3 py-2 text-center text-xl font-bold ${hasPending ? (stockLocation === 'ready' && projectedStock <= getReorderTrigger(item) ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800') : isLow ? 'bg-red-50 text-red-700' : 'bg-slate-50 text-slate-900'}`}>{projectedStock}{hasPending && <div className="text-xs font-medium">({delta > 0 ? '+' : ''}{delta})</div>}</div><button data-testid={`stock-decrease-${item.id}`} onClick={() => incrementDelta(item.id, -1)} disabled={isSaving} className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-100 text-red-700 disabled:opacity-50"><Minus className="h-5 w-5" strokeWidth={3} /></button><input data-testid={`stock-delta-input-${item.id}`} type="text" inputMode="numeric" pattern="-?[0-9]*" placeholder="0" value={inputValue} onChange={(e) => { const val = e.target.value; if (val === '' || val === '-' || /^-?\d+$/.test(val)) setInputValue(item.id, val); }} className="h-12 w-20 rounded-xl border-2 border-slate-300 text-center font-semibold focus:border-emerald-500 focus:outline-none" /><button data-testid={`stock-increase-${item.id}`} onClick={() => incrementDelta(item.id, 1)} disabled={isSaving} className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 disabled:opacity-50"><Plus className="h-5 w-5" strokeWidth={3} /></button></div>
-        <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3"><button data-testid={`move-to-sale-${item.id}`} onClick={() => openMoveModal(item)} disabled={(item.storage_stock || 0) === 0} className="flex h-10 items-center gap-2 rounded-lg border-2 border-sky-200 px-3 text-sm font-semibold text-sky-800 disabled:cursor-not-allowed disabled:opacity-50"><ArrowRightLeft className="h-4 w-4" />Move to shelf/fridge</button>{hasPending ? <><button data-testid={`stock-cancel-${item.id}`} onClick={() => cancelAdjustment(item.id)} className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-200 text-slate-700"><X className="h-5 w-5" /></button><button data-testid={`stock-save-quick-${item.id}`} onClick={() => commitAdjustment(item.id)} disabled={isSaving} className="flex h-10 items-center gap-2 rounded-lg bg-emerald-600 px-4 font-semibold text-white disabled:opacity-50"><Check className="h-5 w-5" />Save</button><button data-testid={`stock-save-with-reason-${item.id}`} onClick={() => openReasonModal(item.id)} disabled={isSaving} className="h-10 rounded-lg border-2 border-slate-300 px-3 text-sm font-medium text-slate-700 disabled:opacity-50">+ Note</button></> : <span className="self-center text-sm text-slate-400">No changes</span>}</div>
-      </div>
+      <article key={item.id} className={`rounded-panel border bg-surface p-4 shadow-panel ${hasPending ? 'ring-2 ring-success/20' : 'border-border'}`}>
+        <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate text-app-h3 font-semibold text-ink">{item.name}</h2><p className="text-sm text-muted-foreground">{item.category}</p></div><div className="shrink-0 text-right text-sm text-muted-foreground">Flag at <span className="font-bold text-warning">{getReorderTrigger(item)}</span><br />Target <span className="font-bold text-ink">{item.reorder_level}</span></div></div>
+        <div className="mt-3 grid grid-cols-2 gap-2"><StatusBadge variant="success" className="justify-center">Ready {item.current_stock}</StatusBadge><StatusBadge variant="credit" className="justify-center">Storage {item.storage_stock || 0}</StatusBadge></div>
+        <div className="mt-4 flex items-center justify-between gap-2"><div className={`min-w-16 rounded-control border px-3 py-2 text-center text-xl font-bold tabular-nums ${stockTone}`}>{projectedStock}{hasPending && <div className="text-xs font-medium">({delta > 0 ? '+' : ''}{delta})</div>}</div>{renderAdjustmentControls(item)}</div>
+        <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-border pt-3"><Button type="button" variant="outline" data-testid={`move-to-sale-${item.id}`} onClick={() => openMoveModal(item)} disabled={(item.storage_stock || 0) === 0} className="w-full border-credit/30 text-credit hover:border-credit hover:bg-credit/10"><ArrowRightLeft className="h-4 w-4" /> Move to shelf/fridge</Button>{renderPendingActions(item)}</div>
+      </article>
     );
   };
 
+  const selectedMoveLine = moveLines.find((line) => line.id === moveLineId);
+  const moveLineOptions = moveLines.map((line) => ({
+    value: line.id,
+    label: `${line.storage_quantity} available · ${line.is_legacy ? `legacy stock · keep current $${Number(moveItem?.price).toFixed(2)}` : `planned $${Number(line.future_sale_price).toFixed(2)} · ${line.receipt_description}`}`,
+  }));
+  const hasAnyData = menuItems.length > 0 || lowStockItems.length > 0 || shoppingList.length > 0;
+  const canRenderSnapshot = !loading && (!loadError || hasAnyData);
+
   return (
-    <div className="h-dvh overflow-y-auto overscroll-contain bg-slate-50 p-4 sm:p-8 [touch-action:pan-y]">
-      <div className="max-w-7xl mx-auto">
-        <button
-          onClick={() => navigate('/committee-dashboard')}
-          className="mb-6 flex items-center gap-2 text-slate-600 hover:text-slate-900 text-lg font-semibold"
-        >
-          <ArrowLeft className="w-6 h-6" />
-          Back to Dashboard
-        </button>
+    <PageContainer as="main" className="[touch-action:pan-y]" contentClassName="gap-5">
+      <div aria-busy={loading || undefined}>
+        <header className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
+          <div><button type="button" onClick={() => navigate('/committee-dashboard')} className="mb-3 inline-flex min-h-14 items-center gap-2 rounded-control px-2 text-sm font-semibold text-muted-foreground motion-color hover:bg-accent hover:text-accent-foreground"><ArrowLeft className="h-5 w-5" /> Back to Dashboard</button><p className="text-app-sm font-semibold uppercase tracking-[0.12em] text-primary">Stock control</p><h1 className="mt-1 text-app-h1 font-semibold tracking-tight text-ink">Inventory management</h1><p className="mt-2 max-w-2xl text-app-body text-muted-foreground">Keep shelf stock, storage stock, and pending adjustments visible in one touch-first workspace.</p></div>
+          <div className="grid grid-cols-2 gap-2 sm:flex"><Button type="button" variant="outline" onClick={() => navigate('/storage')} className="border-credit/30 text-credit hover:border-credit hover:bg-credit/10"><ClipboardList /> Restock history</Button><Button type="button" onClick={() => navigate('/restock')} className="bg-success text-white hover:bg-success/90"><Plus /> Record a restock</Button></div>
+        </header>
 
-        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:mb-8">
-          <h1 className="text-3xl font-bold text-slate-900 sm:text-5xl" style={{fontFamily: 'Outfit'}}>Inventory Management</h1>
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <button onClick={() => navigate('/storage')} className="min-h-12 rounded-xl border-2 border-sky-200 bg-white px-4 text-sm font-bold text-sky-800"><ClipboardList className="mr-1 inline h-5 w-5" />Restock history</button>
-            <button onClick={() => navigate('/restock')} className="min-h-12 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white"><Plus className="mr-1 inline h-5 w-5" />Record a restock</button>
-          </div>
-        </div>
+        <section className="grid gap-3 sm:grid-cols-3" aria-label="Inventory summary"><div className="rounded-panel border border-border bg-surface p-4 shadow-panel"><p className="text-app-sm font-semibold text-muted-foreground">Tracked items</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{menuItems.length}</p><p className="mt-1 text-sm text-muted-foreground">Ready and storage quantities</p></div><div className="rounded-panel border border-warning/20 bg-warning/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-warning">Low stock</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{lowStockItems.length}</p><p className="mt-1 text-sm text-muted-foreground">Items at or below their trigger</p></div><div className="rounded-panel border border-credit/20 bg-credit/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-credit">Shopping list</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{shoppingList.length}</p><p className="mt-1 text-sm text-muted-foreground">Suggested quantities ready to print</p></div></section>
 
-        {/* Tabs */}
-        <div className="mb-6 flex flex-wrap gap-2 sm:gap-4">
-          <button
-            data-testid="tab-all-items"
-            onClick={() => setActiveTab('all')}
-            className={`h-12 px-4 text-sm font-semibold rounded-xl transition-all sm:h-14 sm:px-8 sm:text-base ${activeTab === 'all' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
-          >
-            <Package className="w-5 h-5 inline-block mr-2" />
-            All Items ({menuItems.length})
-          </button>
-          <button
-            data-testid="tab-low-stock"
-            onClick={() => { setActiveTab('low-stock'); setStatusFilter('active'); }}
-            className={`h-12 px-4 text-sm font-semibold rounded-xl transition-all sm:h-14 sm:px-8 sm:text-base ${activeTab === 'low-stock' ? 'bg-amber-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
-          >
-            <AlertTriangle className="w-5 h-5 inline-block mr-2" />
-            Low Stock ({lowStockItems.length})
-          </button>
-          <button
-            data-testid="tab-shopping-list"
-            onClick={() => setActiveTab('shopping-list')}
-            className={`h-12 px-4 text-sm font-semibold rounded-xl transition-all sm:h-14 sm:px-8 sm:text-base ${activeTab === 'shopping-list' ? 'bg-blue-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
-          >
-            Shopping List ({shoppingList.length})
-          </button>
-        </div>
+        <Tabs value={activeTab} onValueChange={(value) => { setActiveTab(value); if (value === 'low-stock') setStatusFilter('active'); }}><TabsList className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto"><TabsTrigger value="all" data-testid="tab-all-items"><Package className="mr-2 h-4 w-4" />All items ({menuItems.length})</TabsTrigger><TabsTrigger value="low-stock" data-testid="tab-low-stock"><AlertTriangle className="mr-2 h-4 w-4" />Low stock ({lowStockItems.length})</TabsTrigger><TabsTrigger value="shopping-list" data-testid="tab-shopping-list">Shopping list ({shoppingList.length})</TabsTrigger></TabsList></Tabs>
 
-        {activeTab !== 'shopping-list' && (
-          <section className="mb-5 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sky-950">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        {loadError && hasAnyData ? <div className="rounded-panel border border-overdue/20 bg-overdue/5 px-4 py-3 text-sm text-overdue" role="alert">The latest refresh failed. Showing the last inventory snapshot.</div> : null}
+        {loading && !hasAnyData ? <StatePanel variant="loading" title="Loading inventory" description="Preparing stock levels, low-stock flags, and the shopping list." /> : null}
+        {loading && hasAnyData ? <div className="rounded-panel border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary" role="status">Refreshing inventory snapshot…</div> : null}
+        {!loading && loadError && !hasAnyData ? <StatePanel variant="error" title="Inventory could not load" description="Check the local connection and try again." actionLabel="Try again" onAction={loadData} /> : null}
+
+        {canRenderSnapshot && activeTab !== 'shopping-list' ? <>
+          <section className="rounded-panel border border-credit/20 bg-credit/5 p-4 shadow-panel"><div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between"><div><div className="flex items-center gap-2"><Warehouse className="h-5 w-5 text-credit" /><h2 className="text-app-h3 font-semibold text-ink">Separate storage from sale stock</h2></div><p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Only <strong className="text-ink">Ready to sell</strong> stock on the shelf or in the fridge can be ordered. Receive deliveries into Storage, then use <strong className="text-ink">Move from storage</strong> when items are physically put out.</p></div><div className="w-full shrink-0 lg:max-w-sm"><p className="mb-2 text-app-sm font-semibold text-muted-foreground">Adjusting location</p><SegmentedControl ariaLabel="Stock location to adjust" value={stockLocation} onValueChange={selectStockLocation} options={[{ value: 'ready', label: 'Ready to sell' }, { value: 'storage', label: 'Storage stock' }]} /></div></div></section>
+          <section className="rounded-panel border border-border bg-surface p-4 shadow-panel" aria-label="Inventory filters">
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(220px,0.65fr)_minmax(220px,0.55fr)] xl:items-end">
+              <label className="block min-w-0"><span className="mb-2 block text-app-sm font-semibold text-muted-foreground">Search items</span><div className="relative"><Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input data-testid="inventory-search-input" type="search" value={inventoryQuery} onChange={(event) => setInventoryQuery(event.target.value)} placeholder="Find by name or category" className="pl-12 pr-14" />{inventoryQuery && <button type="button" aria-label="Clear inventory search" onClick={() => setInventoryQuery('')} className="absolute right-1 top-1/2 flex min-h-14 min-w-14 -translate-y-1/2 items-center justify-center rounded-control text-muted-foreground hover:bg-accent hover:text-accent-foreground"><X className="h-5 w-5" /></button>}</div></label>
+              <SearchableSelect label="Category" ariaLabel="Filter inventory by category" options={[{ value: 'all', label: 'All categories' }, ...inventoryCategories.map((option) => ({ value: option, label: option }))]} value={categoryFilter} onValueChange={setCategoryFilter} searchPlaceholder="Search categories" />
               <div>
-                <h2 className="font-bold">Keep storage separate from sale stock</h2>
-                <p className="mt-1 text-sm leading-6 text-sky-900">Only <strong>Ready to sell</strong> stock on the shelf or in the fridge can be ordered. Receive deliveries into Storage, then use <strong>Move from storage</strong> when items are physically put out.</p>
-              </div>
-              <div className="flex shrink-0 rounded-xl bg-white p-1 shadow-sm" role="group" aria-label="Stock location to adjust">
-                <button type="button" onClick={() => selectStockLocation('ready')} className={`flex h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold transition ${stockLocation === 'ready' ? 'bg-emerald-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}><Store className="h-4 w-4" />Ready to sell</button>
-                <button type="button" onClick={() => selectStockLocation('storage')} className={`flex h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold transition ${stockLocation === 'storage' ? 'bg-sky-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}><Warehouse className="h-4 w-4" />Storage stock</button>
+                <div className="mb-2 text-app-sm font-semibold text-muted-foreground">Sort items</div>
+                <SegmentedControl
+                  ariaLabel="Sort inventory items"
+                  value={inventorySort}
+                  onValueChange={setInventorySort}
+                  options={[
+                    { value: 'name', label: 'Name' },
+                    { value: 'ready-low', label: 'Ready stock (low first)' },
+                    { value: 'storage-high', label: 'Storage (high first)' },
+                    { value: 'category', label: 'Category' },
+                  ]}
+                />
               </div>
             </div>
+            <div className="mt-4 grid gap-4 border-t border-border pt-4 lg:grid-cols-2"><div><div className="mb-2 flex items-center gap-2 text-app-sm font-semibold text-muted-foreground"><SlidersHorizontal className="h-4 w-4" />Status</div><SegmentedControl ariaLabel="Inventory status filter" value={statusFilter} onValueChange={setStatusFilter} options={[{ value: 'active', label: 'Active' }, { value: 'all', label: 'All' }, { value: 'archived', label: 'Archived' }]} /></div><div><div className="mb-2 text-app-sm font-semibold text-muted-foreground">Stock view</div><SegmentedControl ariaLabel="Inventory stock filter" value={stockFilter} onValueChange={setStockFilter} options={[{ value: 'all', label: 'All stock' }, { value: 'storage', label: 'Has storage' }, { value: 'not-ready', label: 'Needs moving' }]} /></div></div><p className="mt-3 text-sm text-muted-foreground">Showing <strong className="text-ink">{displayItems.length}</strong> of {sourceItems.length} item{sourceItems.length === 1 ? '' : 's'}.</p>
           </section>
-        )}
+        </> : null}
 
-        {activeTab !== 'shopping-list' && (
-          <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-              <label className="relative min-w-0 flex-1 xl:max-w-lg">
-                <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
-                <input data-testid="inventory-search-input" type="search" value={inventoryQuery} onChange={(event) => setInventoryQuery(event.target.value)} placeholder="Find an item by name or category" className="h-12 w-full rounded-xl border border-slate-300 bg-white pl-11 pr-12 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100" />
-                {inventoryQuery && <button type="button" aria-label="Clear inventory search" onClick={() => setInventoryQuery("")} className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"><X className="h-5 w-5" /></button>}
-              </label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} aria-label="Filter inventory by category" className="touch-select h-12 rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 outline-none focus:border-emerald-500"><option value="all">All categories</option>{inventoryCategories.map((category) => <option key={category} value={category}>{category}</option>)}</select>
-                <select value={inventorySort} onChange={(event) => setInventorySort(event.target.value)} aria-label="Sort inventory items" className="touch-select h-12 rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 outline-none focus:border-emerald-500"><option value="name">Sort: Name</option><option value="ready-low">Sort: Ready stock (low first)</option><option value="storage-high">Sort: Storage (high first)</option><option value="category">Sort: Category</option></select>
-              </div>
-            </div>
-            <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-600"><SlidersHorizontal className="h-4 w-4" />Show</div>
-              <div className="flex flex-wrap gap-2">
-                {[['active', 'Active'], ['all', 'All'], ['archived', 'Archived']].map(([filter, label]) => <button key={filter} type="button" onClick={() => setStatusFilter(filter)} className={`rounded-full px-3 py-2 text-sm font-semibold transition ${statusFilter === filter ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{label}</button>)}
-                <span className="mx-1 hidden h-9 w-px bg-slate-200 sm:block" />
-                {[['all', 'All stock'], ['storage', 'Has storage'], ['not-ready', 'Needs moving']].map(([filter, label]) => <button key={filter} type="button" onClick={() => setStockFilter(filter)} className={`rounded-full px-3 py-2 text-sm font-semibold transition ${stockFilter === filter ? 'bg-sky-600 text-white' : 'bg-sky-50 text-sky-800 hover:bg-sky-100'}`}>{label}</button>)}
-              </div>
-            </div>
-            <p className="mt-3 text-sm text-slate-500">Showing {displayItems.length} of {sourceItems.length} item{sourceItems.length === 1 ? '' : 's'}.</p>
-          </section>
-        )}
+        {canRenderSnapshot && activeTab === 'shopping-list' ? <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5"><div className="flex flex-col gap-4 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-app-sm font-semibold uppercase tracking-[0.12em] text-credit">Purchase planning</p><h2 className="mt-1 text-app-h2 font-semibold text-ink">Shopping list</h2><p className="mt-1 text-sm text-muted-foreground">Print or export the current low-stock suggestions for the next shop.</p></div><div className="grid grid-cols-2 gap-2"><Button type="button" variant="outline" data-testid="print-shopping-list-btn" onClick={printShoppingList} disabled={shoppingList.length === 0} loading={printingShoppingList} loadingLabel="Preparing"><Printer /> Print</Button><Button type="button" data-testid="export-shopping-list-btn" onClick={exportShoppingList} disabled={shoppingList.length === 0} loading={exportingShoppingList} loadingLabel="Exporting" className="bg-success text-white hover:bg-success/90"><Download /> Export Excel</Button></div></div>{shoppingList.length === 0 ? <StatePanel variant="empty" title="No items need restocking" description="Items at or below their low-stock trigger will appear here." className="mt-4 min-h-40 border-0 shadow-none" /> : <div className="mt-4 space-y-2">{shoppingList.map((item, index) => <article key={index} className="flex flex-col gap-3 rounded-control border border-border bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between"><div><h3 className="text-app-h3 font-semibold text-ink">{item.name}</h3><p className="mt-1 text-sm text-muted-foreground">Ready {item.current_stock} · Flag at {item.reorder_trigger_level} · Target {item.reorder_level}</p></div><StatusBadge variant="success" className="self-start sm:self-auto">Buy {item.suggested_quantity}</StatusBadge></article>)}</div>}</section> : null}
 
-        {/* Content */}
-        {activeTab === 'shopping-list' ? (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8">
-            <div className="flex items-center justify-between mb-6 flex-wrap gap-4">
-              <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Shopping List</h2>
-              <div className="flex gap-3">
-                <button
-                  data-testid="print-shopping-list-btn"
-                  onClick={printShoppingList}
-                  disabled={shoppingList.length === 0}
-                  className="h-12 px-6 bg-slate-700 hover:bg-slate-800 text-white font-semibold rounded-xl active:scale-95 transition-all flex items-center gap-2 disabled:opacity-50"
-                >
-                  <Printer className="w-5 h-5" />
-                  Print
-                </button>
-                <button
-                  data-testid="export-shopping-list-btn"
-                  onClick={exportShoppingList}
-                  disabled={shoppingList.length === 0}
-                  className="h-12 px-6 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl active:scale-95 transition-all flex items-center gap-2 disabled:opacity-50"
-                >
-                  <Download className="w-5 h-5" />
-                  Export Excel
-                </button>
-              </div>
-            </div>
-            {shoppingList.length === 0 ? (
-              <p className="text-xl text-slate-500 text-center py-12">No items need restocking</p>
-            ) : (
-              <div className="space-y-3">
-                {shoppingList.map((item, index) => (
-                  <div key={index} className="flex items-center justify-between p-4 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="flex-1">
-                      <div className="text-xl font-semibold text-slate-900">{item.name}</div>
-                      <div className="text-slate-600 text-sm">Ready: {item.current_stock} • Flag at: {item.reorder_trigger_level} • Target: {item.reorder_level}</div>
-                    </div>
-                    <div className="text-2xl font-bold text-emerald-600">
-                      Buy {item.suggested_quantity}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : (
-          <>
-          {displayItems.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center text-slate-500">No inventory items match those filters.</div>
-          ) : <>
-          <div className="space-y-3 md:hidden">
-            <div className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800"><strong>Adjusting {stockLocation === 'ready' ? 'ready-to-sell shelf/fridge' : 'storage'} stock:</strong> Enter a positive or negative number, then tap Save.</div>
-            {displayItems.map(renderStockCard)}
-          </div>
-          <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
-            <div className="p-4 bg-blue-50 border-b border-blue-100 text-sm text-blue-800">
-              <strong>Adjusting {stockLocation === 'ready' ? 'ready-to-sell shelf/fridge' : 'storage'} stock:</strong> Type the amount to add (e.g., <code className="bg-white px-2 py-0.5 rounded">12</code>) or remove (e.g., <code className="bg-white px-2 py-0.5 rounded">-30</code>) directly, or use +/− buttons for one-at-a-time changes. Click Save to commit.
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-slate-50 border-b border-slate-200">
-                  <tr>
-                    <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Item</th>
-                    <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">{stockLocation === 'ready' ? 'Ready-to-sell' : 'Storage'} adjustment</th>
-                    <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Low-stock trigger / target</th>
-                    <th className="px-6 py-4 text-right text-sm font-bold text-slate-700 uppercase">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {displayItems.map(renderStockRow)}
-                </tbody>
-              </table>
-            </div>
-          </div>
-          </>}
-          </>
-        )}
+        {canRenderSnapshot && activeTab !== 'shopping-list' ? displayItems.length === 0 ? <StatePanel variant="empty" title="No inventory items match" description="Try clearing a filter or searching for another item." /> : <><div className="space-y-3 md:hidden"><div className="rounded-control border border-primary/20 bg-primary/5 p-3 text-sm text-primary"><strong>Adjusting {stockLocation === 'ready' ? 'ready-to-sell shelf/fridge' : 'storage'} stock:</strong> Enter a positive or negative number, then tap Save.</div>{displayItems.map(renderStockCard)}</div><section className="hidden overflow-hidden rounded-panel border border-border bg-surface shadow-panel md:block" aria-label="Inventory table"><div className="border-b border-primary/20 bg-primary/5 p-4 text-sm text-primary"><strong>Adjusting {stockLocation === 'ready' ? 'ready-to-sell shelf/fridge' : 'storage'} stock:</strong> Type the amount to add (for example, <code className="rounded bg-surface px-2 py-0.5">12</code>) or remove (for example, <code className="rounded bg-surface px-2 py-0.5">-30</code>) directly, or use +/− for one-at-a-time changes. Save commits the adjustment.</div><Table><TableHeader className="bg-muted/60"><TableRow><TableHead>Item</TableHead><TableHead>{stockLocation === 'ready' ? 'Ready-to-sell' : 'Storage'} adjustment</TableHead><TableHead>Low-stock trigger / target</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{displayItems.map(renderStockRow)}</TableBody></Table></section></> : null}
       </div>
 
-      {/* Reason Modal (Optional) */}
-      {showReasonModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-8 z-50">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-8">
-            <h2 className="text-2xl font-bold text-slate-900 mb-4" style={{fontFamily: 'Outfit'}}>
-              Add a Note (Optional)
-            </h2>
-            <p className="text-slate-600 mb-6">
-              Add a reason for this adjustment (e.g., "Damaged", "Correction after audit"). You can leave it blank.
-            </p>
-            <input
-              data-testid="reason-modal-input"
-              type="text"
-              placeholder="Reason (optional)"
-              value={reasonInput}
-              onChange={(e) => setReasonInput(e.target.value)}
-              autoFocus
-              className="w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500 mb-6"
-            />
-            <div className="flex gap-3">
-              <button
-                data-escape-close
-                onClick={() => { setShowReasonModal(null); setReasonInput(''); }}
-                className="flex-1 h-14 border-2 border-slate-300 text-slate-700 font-semibold rounded-xl active:scale-95"
-              >
-                Cancel
-              </button>
-              <button
-                data-testid="reason-modal-save-btn"
-                onClick={() => commitAdjustment(showReasonModal, reasonInput)}
-                className="flex-1 h-14 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl active:scale-95"
-              >
-                Save Adjustment
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Dialog open={showReasonModal !== null} onOpenChange={(open) => { if (!open && !savingIds.has(showReasonModal)) { setShowReasonModal(null); setReasonInput(''); } }}><DialogContent onEscapeKeyDown={(event) => { if (savingIds.has(showReasonModal)) event.preventDefault(); }} onPointerDownOutside={(event) => { if (savingIds.has(showReasonModal)) event.preventDefault(); }}><DialogHeader><DialogTitle>Add a note (optional)</DialogTitle><DialogDescription>Add a reason for this adjustment, such as “Damaged” or “Correction after audit”. You can leave it blank.</DialogDescription></DialogHeader><Input data-testid="reason-modal-input" type="text" placeholder="Reason (optional)" value={reasonInput} onChange={(e) => setReasonInput(e.target.value)} autoFocus /><DialogFooter><Button type="button" variant="outline" data-escape-close onClick={() => { setShowReasonModal(null); setReasonInput(''); }} disabled={savingIds.has(showReasonModal)}>Cancel</Button><Button type="button" data-testid="reason-modal-save-btn" onClick={() => commitAdjustment(showReasonModal, reasonInput)} loading={savingIds.has(showReasonModal)} loadingLabel="Saving" className="bg-success text-white hover:bg-success/90">Save adjustment</Button></DialogFooter></DialogContent></Dialog>
 
-      {moveItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 sm:p-8">
-          <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl sm:p-8">
-            <div className="flex items-start gap-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-sky-100 text-sky-700"><ArrowRightLeft className="h-6 w-6" /></div>
-              <div>
-                <h2 className="text-2xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Move stock to shelf/fridge</h2>
-                <p className="mt-1 text-slate-600">{moveItem.name}</p>
-              </div>
-            </div>
-            <div className="mt-6 grid grid-cols-2 gap-3 text-center text-sm font-semibold"><div className="rounded-2xl bg-sky-50 p-4 text-sky-800"><div className="text-xs font-medium text-sky-700">In storage now</div><div className="mt-1 text-2xl font-bold">{moveItem.storage_stock || 0}</div></div><div className="rounded-2xl bg-emerald-50 p-4 text-emerald-800"><div className="text-xs font-medium text-emerald-700">Ready to sell now</div><div className="mt-1 text-2xl font-bold">{moveItem.current_stock}</div></div></div>
-            <section className="mt-4 rounded-2xl bg-amber-50 p-4 text-amber-950"><p className="font-bold">Price outcome</p><div className="mt-3 grid grid-cols-2 gap-3 text-sm"><div><span className="block text-amber-800">Current fridge price</span><strong className="text-lg">${Number(moveItem.price).toFixed(2)}</strong></div><div><span className="block text-amber-800">Selected stock price</span><strong className="text-lg">{moveLines.find((line) => line.id === moveLineId)?.is_legacy || movePriceAction === 'keep_current_price' ? 'Current price remains' : moveLineId ? `$${Number(moveLines.find((line) => line.id === moveLineId)?.future_sale_price).toFixed(2)}` : moveLinesLoaded ? 'Choose stock' : 'Loading…'}</strong></div></div></section>
-            {loadingMoveLines ? <p className="mt-4 text-sm text-slate-500">Loading storage price records…</p> : moveLines.length ? <label className="mt-4 block text-sm font-semibold text-slate-800">Which storage stock are you physically moving?<select value={moveLineId} onChange={(event) => { const nextId = event.target.value; const nextLine = moveLines.find((line) => line.id === nextId); setMoveLineId(nextId); setMovePriceAction(nextLine?.is_legacy ? 'keep_current_price' : ''); setMoveQuantity('1'); }} className="touch-select mt-1 h-12 w-full rounded-xl border border-slate-300 bg-white px-3 font-normal">{moveLines.map((line) => <option key={line.id} value={line.id}>{line.storage_quantity} available · {line.is_legacy ? `legacy stock · keep current $${Number(moveItem.price).toFixed(2)}` : `planned $${Number(line.future_sale_price).toFixed(2)} · ${line.receipt_description}`}</option>)}</select></label> : moveLinesLoaded ? <p className="mt-4 rounded-xl bg-slate-100 p-3 text-sm text-slate-700">No movable Storage stock was found for this item.</p> : <p className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">Could not load this item’s storage records. Try again before moving stock.</p>}
-            {moveLines.find((line) => line.id === moveLineId) && !moveLines.find((line) => line.id === moveLineId)?.is_legacy && <fieldset className="mt-4"><legend className="text-sm font-bold text-slate-800">What should happen to the JoeRoom sale price?</legend><div className="mt-2 grid gap-2 sm:grid-cols-2"><button type="button" onClick={() => setMovePriceAction('keep_current_price')} className={`min-h-16 rounded-xl border-2 p-3 text-left text-sm ${movePriceAction === 'keep_current_price' ? 'border-emerald-500 bg-emerald-50 text-emerald-950' : 'border-slate-200 bg-white text-slate-700'}`}><strong>Keep current ${Number(moveItem.price).toFixed(2)}</strong><span className="mt-1 block font-normal">Do not queue a later price change.</span></button><button type="button" onClick={() => setMovePriceAction('use_batch_price')} className={`min-h-16 rounded-xl border-2 p-3 text-left text-sm ${movePriceAction === 'use_batch_price' ? 'border-blue-500 bg-blue-50 text-blue-950' : 'border-slate-200 bg-white text-slate-700'}`}><strong>Use batch price ${Number(moveLines.find((line) => line.id === moveLineId)?.future_sale_price).toFixed(2)}</strong><span className="mt-1 block font-normal">Policy 2 delays it until mixed stock sells out.</span></button></div></fieldset>}
-            <label className="mt-6 block text-lg font-semibold text-slate-800">How many are you putting on the shelf or in the fridge?</label>
-            <TouchNumberInput data-testid="move-to-sale-quantity-input" min={1} max={moveLines.find((line) => line.id === moveLineId)?.storage_quantity || moveItem.storage_stock || 0} value={moveQuantity} onChange={setMoveQuantity} ariaLabel="Move quantity" autoFocus className="mt-2" />
-            <p className="mt-3 text-sm leading-6 text-slate-500">These items will become available for employees to order immediately. Storage stock stays unavailable until moved.</p>
-            <div className="mt-6 flex gap-3"><button data-escape-close type="button" onClick={() => { setMoveItem(null); setMoveQuantity('1'); setMoveLines([]); setMoveLineId(''); setMovePriceAction(''); setMoveLinesLoaded(false); }} disabled={movingStock} className="h-14 flex-1 rounded-xl border-2 border-slate-300 font-semibold text-slate-700 disabled:opacity-50">Cancel</button><button data-testid="confirm-move-to-sale-btn" type="button" onClick={() => moveToSale()} disabled={movingStock || loadingMoveLines || !moveLinesLoaded || (moveLines.length > 0 && !moveLineId) || Boolean(moveLines.find((line) => line.id === moveLineId) && !moveLines.find((line) => line.id === moveLineId)?.is_legacy && !movePriceAction)} className="h-14 flex-1 rounded-xl bg-emerald-600 font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50">{movingStock ? 'Moving…' : 'Move to shelf/fridge'}</button></div>
-          </div>
-        </div>
-      )}
-      {priceConflict && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 sm:p-8"><div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl"><p className="text-sm font-bold uppercase tracking-wide text-amber-700">Price decision required</p><h2 className="mt-1 text-2xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Choose the next {priceConflict.item_name} price</h2><p className="mt-3 text-slate-600">The fridge remains at <strong>${Number(priceConflict.current_sale_price ?? priceConflict.current_price).toFixed(2)}</strong> until it is empty. These batches will be mixed, so choose one next price.</p><div className="mt-4 grid gap-3 sm:grid-cols-2"><div className="rounded-2xl bg-sky-50 p-4"><p className="text-sm font-bold text-sky-800">Already queued</p><p className="mt-2 text-lg font-bold text-sky-950">${Number(priceConflict.queued.future_sale_price).toFixed(2)}</p><p className="text-sm text-slate-600">{priceConflict.queued.received_quantity || 'Unknown'} received on {priceConflict.queued.restock_date || 'an earlier restock'}</p></div><div className="rounded-2xl bg-amber-50 p-4"><p className="text-sm font-bold text-amber-800">Incoming batch</p><p className="mt-2 text-lg font-bold text-amber-950">${Number(priceConflict.incoming.future_sale_price).toFixed(2)}</p><p className="text-sm text-slate-600">{priceConflict.incoming.received_quantity} received on {priceConflict.incoming.restock_date}</p></div></div><div className="mt-5 grid gap-3 sm:grid-cols-2"><button onClick={() => moveToSale('keep_queued')} disabled={movingStock} className="min-h-14 rounded-xl border-2 border-sky-300 font-bold text-sky-900 disabled:opacity-60">Keep ${Number(priceConflict.queued.future_sale_price).toFixed(2)} next</button><button onClick={() => moveToSale('use_incoming')} disabled={movingStock} className="min-h-14 rounded-xl bg-emerald-600 font-bold text-white disabled:opacity-60">Use ${Number(priceConflict.incoming.future_sale_price).toFixed(2)} next</button></div><button data-escape-close onClick={() => setPriceConflict(null)} disabled={movingStock} className="mt-3 min-h-12 w-full rounded-xl text-sm font-semibold text-slate-600">Cancel</button></div></div>}
-    </div>
+      <Dialog open={Boolean(moveItem)} onOpenChange={(open) => { if (!open) resetMove(); }}><DialogContent className="max-w-2xl" onEscapeKeyDown={(event) => { if (movingStock) event.preventDefault(); }} onPointerDownOutside={(event) => { if (movingStock) event.preventDefault(); }}>{moveItem ? <><DialogHeader><div className="flex items-start gap-3"><div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-control bg-credit/10 text-credit"><ArrowRightLeft className="h-6 w-6" /></div><div><DialogTitle>Move stock to shelf/fridge</DialogTitle><DialogDescription>{moveItem.name}</DialogDescription></div></div></DialogHeader><div className="grid grid-cols-2 gap-3 text-center"><div className="rounded-control border border-credit/20 bg-credit/5 p-4 text-credit"><div className="text-app-sm font-semibold">In storage now</div><div className="mt-1 text-2xl font-semibold tabular-nums">{moveItem.storage_stock || 0}</div></div><div className="rounded-control border border-success/20 bg-success/5 p-4 text-success"><div className="text-app-sm font-semibold">Ready to sell now</div><div className="mt-1 text-2xl font-semibold tabular-nums">{moveItem.current_stock}</div></div></div><section className="rounded-control border border-warning/20 bg-warning/5 p-4 text-ink"><p className="font-semibold text-warning">Price outcome</p><div className="mt-3 grid grid-cols-2 gap-3 text-sm"><div><span className="block text-muted-foreground">Current fridge price</span><strong className="text-lg">${Number(moveItem.price).toFixed(2)}</strong></div><div><span className="block text-muted-foreground">Selected stock price</span><strong className="text-lg">{selectedMoveLine?.is_legacy || movePriceAction === 'keep_current_price' ? 'Current price remains' : moveLineId ? `$${Number(selectedMoveLine?.future_sale_price).toFixed(2)}` : moveLinesLoaded ? 'Choose stock' : 'Loading…'}</strong></div></div></section>{loadingMoveLines ? <StatePanel variant="loading" title="Loading storage price records" description="Preparing the available batch choices for this item." className="min-h-32 border-0 p-3 shadow-none" /> : moveLines.length ? <SearchableSelect label="Which storage stock are you physically moving?" options={moveLineOptions} value={moveLineId} onValueChange={(nextId) => { const nextLine = moveLines.find((line) => line.id === nextId); setMoveLineId(nextId); setMovePriceAction(nextLine?.is_legacy ? 'keep_current_price' : ''); setMoveQuantity('1'); }} searchPlaceholder="Search storage records" /> : moveLinesLoaded ? <div className="rounded-control bg-muted p-4 text-sm text-muted-foreground">No movable Storage stock was found for this item.</div> : <div className="rounded-control border border-overdue/20 bg-overdue/5 p-4 text-sm text-overdue">Could not load this item’s storage records. Try again before moving stock.</div>}{selectedMoveLine && !selectedMoveLine.is_legacy ? <fieldset><legend className="text-app-sm font-semibold text-ink">What should happen to the JoeRoom sale price?</legend><div className="mt-2 grid gap-2 sm:grid-cols-2"><Button type="button" variant={movePriceAction === 'keep_current_price' ? 'secondary' : 'outline'} onClick={() => setMovePriceAction('keep_current_price')} className={movePriceAction === 'keep_current_price' ? 'border-success/40 bg-success/10 text-success' : ''}><span className="text-left"><strong>Keep current ${Number(moveItem.price).toFixed(2)}</strong><span className="mt-1 block whitespace-normal text-sm font-normal">Do not queue a later price change.</span></span></Button><Button type="button" variant={movePriceAction === 'use_batch_price' ? 'secondary' : 'outline'} onClick={() => setMovePriceAction('use_batch_price')} className={movePriceAction === 'use_batch_price' ? 'border-primary/40 bg-primary/10 text-primary' : ''}><span className="text-left"><strong>Use batch price ${Number(selectedMoveLine.future_sale_price).toFixed(2)}</strong><span className="mt-1 block whitespace-normal text-sm font-normal">Policy 2 delays it until mixed stock sells out.</span></span></Button></div></fieldset> : null}<div><label className="text-app-lg font-semibold text-ink" htmlFor="move-to-sale-quantity-input">How many are you putting on the shelf or in the fridge?</label><TouchNumberInput data-testid="move-to-sale-quantity-input" id="move-to-sale-quantity-input" min={1} max={selectedMoveLine?.storage_quantity || moveItem.storage_stock || 0} value={moveQuantity} onChange={setMoveQuantity} ariaLabel="Move quantity" autoFocus className="mt-2" /><p className="mt-3 text-sm leading-6 text-muted-foreground">These items will become available for employees to order immediately. Storage stock stays unavailable until moved.</p></div><DialogFooter className="grid grid-cols-2"><Button type="button" variant="outline" data-escape-close onClick={resetMove} disabled={movingStock}>Cancel</Button><Button type="button" data-testid="confirm-move-to-sale-btn" onClick={() => moveToSale()} loading={movingStock} loadingLabel="Moving" disabled={loadingMoveLines || !moveLinesLoaded || (moveLines.length > 0 && !moveLineId) || Boolean(selectedMoveLine && !selectedMoveLine.is_legacy && !movePriceAction)} className="bg-success text-white hover:bg-success/90">Move to shelf/fridge</Button></DialogFooter></> : null}</DialogContent></Dialog>
+
+      <AlertDialog open={Boolean(priceConflict)} onOpenChange={(open) => { if (!open && !movingStock) setPriceConflict(null); }}><AlertDialogContent onEscapeKeyDown={(event) => { if (movingStock) event.preventDefault(); }} onPointerDownOutside={(event) => { if (movingStock) event.preventDefault(); }}>{priceConflict ? <><AlertDialogHeader><AlertDialogTitle>Choose the next {priceConflict.item_name} price</AlertDialogTitle><AlertDialogDescription>The fridge remains at <strong>${Number(priceConflict.current_sale_price ?? priceConflict.current_price).toFixed(2)}</strong> until it is empty. These batches will be mixed, so choose one next price.</AlertDialogDescription></AlertDialogHeader><div className="grid gap-3 sm:grid-cols-2"><div className="rounded-control border border-credit/20 bg-credit/5 p-4"><p className="text-app-sm font-semibold text-credit">Already queued</p><p className="mt-2 text-lg font-semibold text-ink">${Number(priceConflict.queued.future_sale_price).toFixed(2)}</p><p className="text-sm text-muted-foreground">{priceConflict.queued.received_quantity || 'Unknown'} received on {priceConflict.queued.restock_date || 'an earlier restock'}</p></div><div className="rounded-control border border-warning/20 bg-warning/5 p-4"><p className="text-app-sm font-semibold text-warning">Incoming batch</p><p className="mt-2 text-lg font-semibold text-ink">${Number(priceConflict.incoming.future_sale_price).toFixed(2)}</p><p className="text-sm text-muted-foreground">{priceConflict.incoming.received_quantity} received on {priceConflict.incoming.restock_date}</p></div></div><AlertDialogFooter className="grid grid-cols-2"><Button type="button" variant="outline" onClick={() => moveToSale('keep_queued')} loading={movingStock} loadingLabel="Saving">Keep ${Number(priceConflict.queued.future_sale_price).toFixed(2)} next</Button><Button type="button" onClick={() => moveToSale('use_incoming')} loading={movingStock} loadingLabel="Saving" className="bg-success text-white hover:bg-success/90">Use ${Number(priceConflict.incoming.future_sale_price).toFixed(2)} next</Button><AlertDialogCancel data-escape-close disabled={movingStock} className="col-span-2">Cancel</AlertDialogCancel></AlertDialogFooter></> : null}</AlertDialogContent></AlertDialog>
+    </PageContainer>
   );
 };
 

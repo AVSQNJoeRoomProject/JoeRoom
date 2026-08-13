@@ -1,39 +1,97 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import axios from 'axios';
-import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Trash2, Edit, X, Plus, Minus, User } from 'lucide-react';
-import { toast } from 'sonner';
-import { format } from 'date-fns';
+import React, { useEffect, useRef, useState, useCallback } from "react";
+import axios from "axios";
+import { useNavigate } from "react-router-dom";
+import { ArrowLeft, Edit, Minus, Plus, ShoppingBag, Trash2, User, X } from "lucide-react";
+import { toast } from "sonner";
+import { format } from "date-fns";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../components/ui/alert-dialog";
+import { Button } from "../components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
+import SearchableSelect from "../components/ui/SearchableSelect";
+import SegmentedControl from "../components/ui/SegmentedControl";
+import StatePanel from "../components/ui/StatePanel";
+import StatusBadge from "../components/ui/StatusBadge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://127.0.0.1:8000";
 const API = `${BACKEND_URL}/api`;
+
+const SearchableSelectWithTestId = ({ testId, "data-testid": dataTestId, ...props }) => {
+  const rootRef = useRef(null);
+  const resolvedTestId = testId || dataTestId;
+
+  useEffect(() => {
+    const trigger = rootRef.current?.querySelector('button[aria-haspopup="dialog"]');
+    if (trigger && resolvedTestId) {
+      trigger.setAttribute("data-testid", resolvedTestId);
+      rootRef.current?.removeAttribute("data-testid");
+    }
+  }, [props.open, props.options, props.value, resolvedTestId]);
+
+  return <SearchableSelect ref={rootRef} data-testid={resolvedTestId} {...props} />;
+};
+
+const OrderConfirmation = ({ open, busy, onOpenChange, onConfirm }) => (
+  <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialogContent className="max-w-xl">
+      <AlertDialogHeader>
+        <AlertDialogTitle>Delete this order?</AlertDialogTitle>
+        <AlertDialogDescription>This will refund the balance and restore inventory.</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+        <AlertDialogAction onClick={onConfirm} disabled={busy} className="bg-overdue text-overdue-foreground hover:bg-overdue/90">
+          {busy ? "Deleting…" : "Delete order"}
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
+);
+
+const FilterLabel = ({ children, ...props }) => <span {...props}>{children}</span>;
 
 const OrderManagement = () => {
   const [orders, setOrders] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState('unexported');
+  const [loadError, setLoadError] = useState("");
+  const [filter, setFilter] = useState("unexported");
   const [editingOrder, setEditingOrder] = useState(null);
   const [editedItems, setEditedItems] = useState([]);
-  const [editedEmployeeId, setEditedEmployeeId] = useState('');
+  const [editedEmployeeId, setEditedEmployeeId] = useState("");
   const [showAddItem, setShowAddItem] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [successMessage, setSuccessMessage] = useState("");
   const navigate = useNavigate();
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setLoadError("");
     try {
-      const params = filter === 'unexported' ? '?exported=false' : filter === 'exported' ? '?exported=true' : '';
+      const params = filter === "unexported" ? "?exported=false" : filter === "exported" ? "?exported=true" : "";
       const [ordersRes, employeesRes, menuRes] = await Promise.all([
         axios.get(`${API}/orders${params}`),
         axios.get(`${API}/employees`),
-        axios.get(`${API}/menu-items`)
+        axios.get(`${API}/menu-items`),
       ]);
       setOrders(ordersRes.data);
       setEmployees(employeesRes.data);
       setMenuItems(menuRes.data);
     } catch (error) {
-      toast.error('Failed to load orders');
+      setLoadError("Failed to load orders");
+      toast.error("Failed to load orders");
     } finally {
       setLoading(false);
     }
@@ -43,21 +101,31 @@ const OrderManagement = () => {
     loadData();
   }, [loadData]);
 
-  const handleDelete = async (orderId) => {
-    if (!window.confirm('Delete this order? This will refund the balance and restore inventory.')) return;
+  const handleDelete = (orderId) => {
+    if (deleting) return;
+    setDeleteTarget(orders.find((order) => order.id === orderId) || { id: orderId });
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
     try {
-      await axios.delete(`${API}/orders/${orderId}`);
-      toast.success('Order deleted successfully');
-      loadData();
+      await axios.delete(`${API}/orders/${deleteTarget.id}`);
+      toast.success("Order deleted successfully");
+      setSuccessMessage("Order deleted and inventory restored");
+      setDeleteTarget(null);
+      await loadData();
     } catch (error) {
-      toast.error(error.response?.data?.detail || 'Failed to delete order');
+      toast.error(error.response?.data?.detail || "Failed to delete order");
+    } finally {
+      setDeleting(false);
     }
   };
 
   const openEditModal = (order) => {
     setEditingOrder(order);
     setEditedEmployeeId(order.employee_id);
-    setEditedItems(order.items.map(i => ({ ...i })));
+    setEditedItems(order.items.map((item) => ({ ...item })));
     setShowAddItem(false);
   };
 
@@ -68,11 +136,11 @@ const OrderManagement = () => {
   };
 
   const removeItem = (index) => {
-    setEditedItems(editedItems.filter((_, i) => i !== index));
+    setEditedItems(editedItems.filter((_, itemIndex) => itemIndex !== index));
   };
 
   const addNewItem = (menuItem) => {
-    const existing = editedItems.findIndex(i => i.menu_item_id === menuItem.id);
+    const existing = editedItems.findIndex((item) => item.menu_item_id === menuItem.id);
     if (existing >= 0) {
       updateItemQuantity(existing, 1);
     } else {
@@ -80,7 +148,7 @@ const OrderManagement = () => {
         menu_item_id: menuItem.id,
         menu_item_name: menuItem.name,
         quantity: 1,
-        price_at_time: menuItem.price
+        price_at_time: menuItem.price,
       }]);
     }
     setShowAddItem(false);
@@ -88,232 +156,138 @@ const OrderManagement = () => {
 
   const saveEdit = async () => {
     if (editedItems.length === 0) {
-      toast.error('Order must have at least one item');
+      toast.error("Order must have at least one item");
       return;
     }
+    if (saving) return;
+    setSaving(true);
     try {
       await axios.put(`${API}/orders/${editingOrder.id}`, {
         employee_id: editedEmployeeId,
-        items: editedItems.map(i => ({ menu_item_id: i.menu_item_id, quantity: i.quantity }))
+        items: editedItems.map((item) => ({ menu_item_id: item.menu_item_id, quantity: item.quantity })),
       });
-      toast.success('Order updated successfully');
+      toast.success("Order updated successfully");
+      setSuccessMessage("Order updated");
       setEditingOrder(null);
       loadData();
     } catch (error) {
-      toast.error(error.response?.data?.detail || 'Failed to update order');
+      toast.error(error.response?.data?.detail || "Failed to update order");
+    } finally {
+      setSaving(false);
     }
   };
 
-  const totalAmount = editedItems.reduce((sum, i) => sum + i.price_at_time * i.quantity, 0);
+  const totalAmount = editedItems.reduce((sum, item) => sum + item.price_at_time * item.quantity, 0);
+  const activeMenuItems = menuItems.filter((item) => item.active);
 
   return (
-    <div className="h-dvh overflow-y-auto overscroll-contain bg-slate-50 p-4 sm:p-8 [touch-action:pan-y]">
-      <div className="max-w-7xl mx-auto">
-        <button
-          onClick={() => navigate('/committee-dashboard')}
-          className="mb-6 flex items-center gap-2 text-slate-600 hover:text-slate-900 text-lg font-semibold"
-        >
-          <ArrowLeft className="w-6 h-6" />
-          Back to Dashboard
-        </button>
+    <div className="page-scroll-root">
+      <main className="mx-auto w-full max-w-[var(--surface-width)] px-4 pb-8 pt-4 sm:px-6 lg:px-8">
+        <header className="mb-5 flex flex-col gap-4 border-b border-border pb-5 lg:flex-row lg:items-end lg:justify-between">
+          <div className="min-w-0">
+            <Button variant="ghost" size="sm" onClick={() => navigate("/committee-dashboard")} className="-ml-3 mb-4 text-muted-foreground">
+              <ArrowLeft aria-hidden="true" />
+              Back to Dashboard
+            </Button>
+            <p className="mb-1 text-xs font-bold uppercase tracking-[0.16em] text-primary">Committee operations</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-app-h1 font-heading font-bold tracking-tight text-ink">Order management</h1>
+              {successMessage ? <StatusBadge variant="success">{successMessage}</StatusBadge> : null}
+            </div>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">Review current orders, correct the employee or line items, and remove accidental orders only after confirmation.</p>
+          </div>
+          <div className="flex items-center gap-3 rounded-panel border border-border bg-surface px-4 py-3 shadow-panel"><ShoppingBag className="h-5 w-5 text-primary" aria-hidden="true" /><span className="text-sm font-semibold text-muted-foreground">{orders.length} orders in this view</span></div>
+        </header>
 
-        <h1 className="text-5xl font-bold text-slate-900 mb-8" style={{fontFamily: 'Outfit'}}>Order Management</h1>
+        <section className="sticky top-0 z-sticky -mx-4 mb-5 border-b border-border bg-canvas/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8" aria-label="Order filters">
+          <div className="rounded-panel border border-border bg-surface p-4 shadow-panel">
+            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-muted-foreground"><ShoppingBag className="h-4 w-4" aria-hidden="true" />Order view</div>
+            <SegmentedControl
+              ariaLabel="Order view"
+              value={filter}
+              onValueChange={setFilter}
+              options={[
+                { value: "unexported", label: <FilterLabel data-testid="filter-unexported">Current Period ({orders.filter((order) => !order.exported).length})</FilterLabel> },
+                { value: "exported", label: <FilterLabel data-testid="filter-exported">Exported</FilterLabel> },
+                { value: "all", label: <FilterLabel data-testid="filter-all">All Orders</FilterLabel> },
+              ]}
+            />
+          </div>
+        </section>
 
-        {/* Filter Tabs */}
-        <div className="flex gap-4 mb-6">
-          <button
-            data-testid="filter-unexported"
-            onClick={() => setFilter('unexported')}
-            className={`h-14 px-8 font-semibold rounded-xl transition-all ${filter === 'unexported' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
-          >
-            Current Period ({orders.filter(o => !o.exported).length})
-          </button>
-          <button
-            data-testid="filter-exported"
-            onClick={() => setFilter('exported')}
-            className={`h-14 px-8 font-semibold rounded-xl transition-all ${filter === 'exported' ? 'bg-slate-700 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
-          >
-            Exported
-          </button>
-          <button
-            data-testid="filter-all"
-            onClick={() => setFilter('all')}
-            className={`h-14 px-8 font-semibold rounded-xl transition-all ${filter === 'all' ? 'bg-blue-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
-          >
-            All Orders
-          </button>
-        </div>
+        {loadError && orders.length > 0 ? <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-panel border border-overdue/25 bg-overdue/5 p-4" role="alert"><p className="text-sm font-semibold text-overdue">{loadError}. The list below may be stale.</p><Button variant="outline" size="sm" onClick={loadData}>Try again</Button></div> : null}
 
         {loading ? (
-          <div className="text-center py-20 text-xl text-slate-500">Loading orders...</div>
+          <StatePanel variant="loading" title="Loading orders" description="Fetching orders, employee names, and active catalog items." />
+        ) : loadError && orders.length === 0 ? (
+          <StatePanel variant="error" title="Orders unavailable" description="Orders could not be loaded from the local committee service." actionLabel="Try again" onAction={loadData} />
         ) : orders.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
-            <p className="text-xl text-slate-500">No orders found</p>
-          </div>
+          <StatePanel variant="empty" title="No orders found" description="There are no orders in this view." />
         ) : (
-          <div className="space-y-4">
-            {orders.map(order => (
-              <div key={order.id} data-testid={`order-card-${order.id}`} className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
-                <div className="flex items-start justify-between mb-4">
-                  <div>
-                    <div className="flex items-center gap-3 mb-2">
-                      <User className="w-6 h-6 text-slate-500" />
-                      <span className="text-xl font-bold text-slate-900">{order.employee_name}</span>
-                      {order.exported && (
-                        <span className="px-3 py-1 rounded-full text-xs font-medium bg-slate-200 text-slate-700">EXPORTED</span>
-                      )}
+          <section className="space-y-3" aria-label="Orders">
+            {orders.map((order) => (
+              <article key={order.id} data-testid={`order-card-${order.id}`} className="rounded-panel border border-border bg-surface p-4 shadow-panel motion-standard hover:border-primary/45 hover:shadow-floating sm:p-5">
+                <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="flex min-w-0 items-center gap-2"><span className="flex h-10 w-10 items-center justify-center rounded-control bg-primary/10 text-primary"><User className="h-5 w-5" aria-hidden="true" /></span><span className="truncate text-app-h3 font-heading font-bold text-ink">{order.employee_name}</span></div>
+                      {order.exported ? <StatusBadge variant="neutral">EXPORTED</StatusBadge> : <StatusBadge variant="primary">CURRENT</StatusBadge>}
                     </div>
-                    <div className="text-sm text-slate-500">
-                      {format(new Date(order.order_date), 'MMM d, yyyy • h:mm a')}
-                    </div>
+                    <p className="mt-2 text-sm text-muted-foreground">{format(new Date(order.order_date), "MMM d, yyyy • h:mm a")}</p>
                   </div>
-                  <div className="text-right">
-                    <div className="text-3xl font-bold text-emerald-600">${order.total_amount.toFixed(2)}</div>
-                    {!order.exported && (
-                      <div className="flex gap-2 mt-2">
-                        <button
-                          data-testid={`edit-order-${order.id}`}
-                          onClick={() => openEditModal(order)}
-                          className="h-10 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg active:scale-95 transition-all flex items-center gap-2"
-                        >
-                          <Edit className="w-4 h-4" />
-                          Edit
-                        </button>
-                        <button
-                          data-testid={`delete-order-${order.id}`}
-                          onClick={() => handleDelete(order.id)}
-                          className="h-10 px-4 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg active:scale-95 transition-all flex items-center gap-2"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                          Delete
-                        </button>
-                      </div>
-                    )}
+                  <div className="flex flex-wrap items-center gap-3 lg:justify-end">
+                    <div className="money text-2xl font-bold text-primary">${order.total_amount.toFixed(2)}</div>
+                    {!order.exported ? <div className="flex flex-wrap gap-2"><Button data-testid={`edit-order-${order.id}`} variant="outline" size="sm" onClick={() => openEditModal(order)}><Edit aria-hidden="true" />Edit</Button><Button data-testid={`delete-order-${order.id}`} variant="destructive" size="sm" disabled={deleting} loading={deleting && deleteTarget?.id === order.id} loadingLabel="Deleting…" onClick={() => handleDelete(order.id)}><Trash2 aria-hidden="true" />Delete</Button></div> : null}
                   </div>
                 </div>
-                <div className="border-t border-slate-200 pt-4">
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                    {order.items.map((item, idx) => (
-                      <div key={idx} className="flex items-center justify-between bg-slate-50 rounded-lg px-4 py-2">
-                        <span className="text-slate-700">{item.quantity}× {item.menu_item_name}</span>
-                        <span className="font-semibold text-slate-900">${(item.price_at_time * item.quantity).toFixed(2)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
+
+                <div className="mt-4 overflow-hidden rounded-control border border-border"><Table className="min-w-[520px]"><caption className="sr-only">Line items for {order.employee_name}</caption><TableHeader className="bg-muted/60"><TableRow><TableHead>Item</TableHead><TableHead className="text-right">Line total</TableHead></TableRow></TableHeader><TableBody>{order.items.map((item, index) => <TableRow key={index}><TableCell className="font-medium text-ink">{item.quantity}× {item.menu_item_name}<span className="ml-2 text-sm font-normal text-muted-foreground">${item.price_at_time.toFixed(2)} each</span></TableCell><TableCell className="money text-right font-semibold text-ink">${(item.price_at_time * item.quantity).toFixed(2)}</TableCell></TableRow>)}</TableBody></Table></div>
+              </article>
             ))}
-          </div>
+          </section>
         )}
-      </div>
+      </main>
 
-      {/* Edit Modal */}
-      {editingOrder && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-8 z-50">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-3xl w-full p-8 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-6">
-              <h2 className="text-3xl font-bold text-slate-900" style={{fontFamily: 'Outfit'}}>Edit Order</h2>
-              <button onClick={() => setEditingOrder(null)} className="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-slate-100">
-                <X className="w-6 h-6" />
-              </button>
-            </div>
-
-            <div className="mb-6">
-              <label className="block text-lg font-semibold text-slate-700 mb-2">Assign to Employee</label>
-              <select
+      <Dialog open={Boolean(editingOrder)} onOpenChange={(open) => { if (!open && !saving) { setEditingOrder(null); setShowAddItem(false); } }}>
+        <DialogContent className="max-w-3xl overflow-hidden p-0" onInteractOutside={(event) => { if (saving) event.preventDefault(); }}>
+          <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
+            <DialogHeader className="border-b border-border px-6 pb-4 pt-6 pr-20 sm:px-8"><DialogTitle>Edit order</DialogTitle><DialogDescription>Change the employee or line items. Saving uses the same order update operation and recalculates the total.</DialogDescription></DialogHeader>
+            <div className="space-y-6 px-6 py-6 sm:px-8">
+              <SearchableSelectWithTestId
                 data-testid="edit-order-employee-select"
-                value={editedEmployeeId}
-                onChange={(e) => setEditedEmployeeId(e.target.value)}
-                className="touch-select w-full h-14 px-4 border-2 border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
-              >
-                {employees.map(emp => (
-                  <option key={emp.id} value={emp.id}>{emp.display_name} ({emp.service_number})</option>
-                ))}
-              </select>
-            </div>
+                label="Assign to employee"
+                value={editedEmployeeId == null ? "" : String(editedEmployeeId)}
+                onValueChange={setEditedEmployeeId}
+                options={employees}
+                getOptionValue={(employee) => String(employee.id)}
+                getOptionLabel={(employee) => `${employee.display_name} (${employee.service_number})`}
+                getOptionKeywords={(employee) => `${employee.display_name} ${employee.service_number} ${employee.first_name} ${employee.last_name}`}
+                placeholder="Choose an employee"
+                searchPlaceholder="Search employees"
+                emptyMessage="No employees match this search."
+              />
 
-            <div className="mb-6">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xl font-bold text-slate-900">Items</h3>
-                <button
-                  data-testid="add-item-to-order-btn"
-                  onClick={() => setShowAddItem(!showAddItem)}
-                  className="h-10 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg active:scale-95 transition-all flex items-center gap-2"
-                >
-                  <Plus className="w-4 h-4" />
-                  Add Item
-                </button>
-              </div>
+              <section aria-labelledby="order-items-heading">
+                <div className="mb-3 flex flex-wrap items-end justify-between gap-3"><div><h3 id="order-items-heading" className="text-app-h3 font-heading font-bold text-ink">Items</h3><p className="mt-1 text-sm text-muted-foreground">Adjust quantity or add another active catalog item.</p></div><SearchableSelectWithTestId data-testid="add-item-to-order-btn" label="Add item" value="" onValueChange={(value) => { const item = activeMenuItems.find((menuItem) => String(menuItem.id) === String(value)); if (item) addNewItem(item); }} open={showAddItem} onOpenChange={setShowAddItem} options={activeMenuItems} getOptionValue={(item) => String(item.id)} getOptionLabel={(item) => `${item.name} · $${item.price.toFixed(2)}`} getOptionKeywords={(item) => `${item.name} ${item.category}`} placeholder="Add active item" searchPlaceholder="Search active menu items" emptyMessage="No active menu items found." triggerClassName="w-auto min-w-[12rem]" /></div>
 
-              {showAddItem && (
-                <div className="mb-4 max-h-64 overflow-y-auto border border-slate-200 rounded-xl">
-                  {menuItems.filter(m => m.active).map(item => (
-                    <button
-                      key={item.id}
-                      onClick={() => addNewItem(item)}
-                      className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-50 border-b border-slate-100 last:border-0 text-left"
-                    >
-                      <span>{item.name}</span>
-                      <span className="font-semibold">${item.price.toFixed(2)}</span>
-                    </button>
+                <div className="space-y-2">
+                  {editedItems.map((item, index) => (
+                    <div key={index} className="grid gap-3 rounded-control border border-border bg-muted/40 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                      <div className="min-w-0"><div className="truncate font-semibold text-ink">{item.menu_item_name}</div><div className="money text-sm text-muted-foreground">${item.price_at_time.toFixed(2)} each</div></div>
+                      <div className="flex items-center justify-end gap-2"><Button type="button" variant="outline" size="icon" onClick={() => updateItemQuantity(index, -1)} aria-label={`Decrease ${item.menu_item_name}`}><Minus aria-hidden="true" /></Button><span className="money min-w-10 text-center text-lg font-bold text-ink" aria-label={`${item.quantity} items`}>{item.quantity}</span><Button type="button" variant="outline" size="icon" onClick={() => updateItemQuantity(index, 1)} aria-label={`Increase ${item.menu_item_name}`}><Plus aria-hidden="true" /></Button><Button type="button" variant="ghost" size="icon" onClick={() => removeItem(index)} aria-label={`Remove ${item.menu_item_name}`} className="text-overdue"><X aria-hidden="true" /></Button></div>
+                    </div>
                   ))}
                 </div>
-              )}
+              </section>
 
-              <div className="space-y-2">
-                {editedItems.map((item, idx) => (
-                  <div key={idx} className="flex items-center gap-3 bg-slate-50 rounded-xl p-3">
-                    <div className="flex-1">
-                      <div className="font-semibold text-slate-900">{item.menu_item_name}</div>
-                      <div className="text-sm text-slate-600">${item.price_at_time.toFixed(2)} each</div>
-                    </div>
-                    <button
-                      onClick={() => updateItemQuantity(idx, -1)}
-                      className="w-10 h-10 flex items-center justify-center bg-slate-200 hover:bg-slate-300 rounded-lg active:scale-95"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </button>
-                    <div className="w-12 text-center font-bold">{item.quantity}</div>
-                    <button
-                      onClick={() => updateItemQuantity(idx, 1)}
-                      className="w-10 h-10 flex items-center justify-center bg-emerald-600 text-white rounded-lg active:scale-95"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => removeItem(idx)}
-                      className="w-10 h-10 flex items-center justify-center bg-red-100 text-red-600 rounded-lg active:scale-95"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between mb-6 p-4 bg-emerald-50 rounded-xl">
-              <span className="text-lg font-semibold text-slate-700">New Total:</span>
-              <span className="text-2xl font-bold text-emerald-600">${totalAmount.toFixed(2)}</span>
-            </div>
-
-            <div className="flex gap-4">
-              <button
-                onClick={() => setEditingOrder(null)}
-                className="flex-1 h-14 border-2 border-slate-300 text-slate-700 font-semibold rounded-xl active:scale-95"
-              >
-                Cancel
-              </button>
-              <button
-                data-testid="save-edit-order-btn"
-                onClick={saveEdit}
-                className="flex-1 h-14 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl active:scale-95"
-              >
-                Save Changes
-              </button>
+              <div className="flex items-center justify-between gap-4 rounded-panel border border-primary/20 bg-primary/5 p-4"><span className="text-sm font-semibold text-muted-foreground">New total</span><span className="money text-2xl font-bold text-primary">${totalAmount.toFixed(2)}</span></div>
+              <DialogFooter className="sticky bottom-0 -mx-6 border-t border-border bg-surface/95 px-6 pb-1 pt-4 backdrop-blur sm:-mx-8 sm:px-8"><Button type="button" variant="outline" onClick={() => { if (!saving) { setEditingOrder(null); setShowAddItem(false); } }} disabled={saving}>Cancel</Button><Button data-testid="save-edit-order-btn" onClick={saveEdit} loading={saving} loadingLabel="Saving…">Save changes</Button></DialogFooter>
             </div>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
+
+      <OrderConfirmation open={Boolean(deleteTarget)} busy={deleting} onOpenChange={(open) => { if (!open && !deleting) setDeleteTarget(null); }} onConfirm={confirmDelete} />
     </div>
   );
 };

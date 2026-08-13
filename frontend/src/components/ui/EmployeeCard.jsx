@@ -1,89 +1,129 @@
 import React from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, CreditCard, LockKeyhole } from "lucide-react";
+
+import StatusBadge from "./StatusBadge";
+
+const AVATAR_PALETTES = [
+  "bg-emerald-600",
+  "bg-sky-600",
+  "bg-violet-600",
+  "bg-rose-600",
+  "bg-orange-600",
+  "bg-cyan-600",
+  "bg-indigo-600",
+  "bg-teal-600",
+];
 
 const getAvatarColor = (name) => {
-  const palettes = [
-    "bg-emerald-600",
-    "bg-sky-600",
-    "bg-violet-600",
-    "bg-rose-600",
-    "bg-orange-600",
-    "bg-cyan-600",
-    "bg-indigo-600",
-    "bg-teal-600",
-  ];
   const hash = name.split("").reduce((total, character) => total + character.charCodeAt(0), 0);
-  return palettes[Math.abs(hash) % palettes.length];
+  return AVATAR_PALETTES[Math.abs(hash) % AVATAR_PALETTES.length];
 };
 
-const getBalanceColor = (balance) => {
-  if (balance < 0) return "text-blue-700";
-  if (balance > 100) return "text-red-600";
-  if (balance > 20) return "text-amber-600";
-  return "text-emerald-700";
-};
+const formatAmount = (balance) => `$${Math.abs(balance).toFixed(2)}`;
 
 const getBalanceStatus = (balance) => {
-  if (balance < 0) return { label: "In credit", className: "bg-blue-100 text-blue-700" };
-  if (balance === 0) return { label: "Clear", className: "bg-emerald-100 text-emerald-700" };
-  if (balance > 100) return { label: "Overdue", className: "bg-red-100 text-red-700" };
-  return { label: "Balance owing", className: "bg-amber-100 text-amber-700" };
+  if (balance < 0) {
+    return {
+      label: "In credit",
+      variant: "credit",
+      amountLabel: `${formatAmount(balance)} credit`,
+      icon: CreditCard,
+    };
+  }
+
+  if (balance === 0) {
+    return {
+      label: "Clear",
+      variant: "success",
+      amountLabel: "$0.00 clear",
+    };
+  }
+
+  if (balance > 100) {
+    return {
+      label: "Overdue",
+      variant: "overdue",
+      amountLabel: `${formatAmount(balance)} overdue`,
+    };
+  }
+
+  return {
+    label: "Balance owing",
+    variant: "warning",
+    amountLabel: `${formatAmount(balance)} owing`,
+  };
 };
 
 const EmployeeCard = ({ employee, onClick, recent = false }) => {
+  const displayName = employee.display_name || `${employee.first_name || ""} ${employee.last_name || ""}`.trim() || "Employee";
   const initials = `${employee.first_name?.[0] || ""}${employee.last_name?.[0] || ""}`.toUpperCase() || "?";
-  const balanceStatus = getBalanceStatus(employee.balance);
+  const balance = Number(employee.balance || 0);
+  const balanceStatus = getBalanceStatus(balance);
+  const isSuspended = Boolean(employee.blacklisted);
+  const accessibleLabel = isSuspended
+    ? `View account message for ${displayName}. Account suspended.`
+    : `Start an order for ${displayName}. ${balanceStatus.amountLabel}.`;
 
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`group min-h-36 w-full rounded-2xl border bg-white p-4 text-left shadow-sm transition-[border-color,box-shadow,transform] hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${
-        employee.blacklisted
-          ? "border-red-300 bg-red-50"
-          : "border-slate-200 hover:border-emerald-400"
+      aria-label={accessibleLabel}
+      className={`group flex min-h-40 w-full flex-col rounded-panel border bg-surface p-4 text-left shadow-panel motion-standard hover:-translate-y-0.5 hover:shadow-floating active:scale-[0.985] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-primary/40 focus-visible:ring-offset-2 sm:p-5 ${
+        isSuspended
+          ? "border-overdue/45 bg-overdue/5 hover:border-overdue"
+          : "border-border hover:border-primary/60"
       }`}
     >
-      <div className="flex h-full flex-col">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            {employee.photo ? (
-              <img
-                src={employee.photo}
-                alt={employee.display_name}
-                className="h-12 w-12 shrink-0 rounded-2xl object-cover ring-2 ring-white shadow-sm"
-              />
-            ) : (
-              <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-base font-bold text-white ${getAvatarColor(employee.display_name)}`}>
-                {initials}
-              </div>
-            )}
-
-            <div className="min-w-0">
-              <h2 className="truncate text-xl font-bold text-slate-900 sm:text-2xl" style={{ fontFamily: "Outfit" }}>
-                {employee.display_name}
-              </h2>
-              <p className={`mt-1 truncate text-base ${employee.blacklisted ? "font-medium text-red-700" : "text-slate-500"}`}>
-                {employee.blacklisted ? "Account suspended - contact the committee" : "Ready to order"}
-              </p>
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          {employee.photo ? (
+            <img
+              src={employee.photo}
+              alt={`${displayName} profile`}
+              className="h-14 w-14 shrink-0 rounded-control object-cover ring-2 ring-surface shadow-control"
+            />
+          ) : (
+            <div
+              className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-control text-lg font-bold text-white shadow-control ${getAvatarColor(displayName)}`}
+              aria-hidden="true"
+            >
+              {initials}
             </div>
-          </div>
+          )}
 
-          <div className="flex shrink-0 flex-col items-end gap-1.5 text-right">
-            {recent && !employee.blacklisted && <span className="rounded-full bg-indigo-100 px-2.5 py-1 text-sm font-semibold text-indigo-700">Recent</span>}
-            <span className={`inline-flex rounded-full px-2.5 py-1 text-sm font-semibold ${balanceStatus.className}`}>
-              {employee.blacklisted ? "Suspended" : balanceStatus.label}
-            </span>
-            <p className={`text-xl font-bold sm:text-2xl ${getBalanceColor(employee.balance)}`}>
-              ${Math.abs(employee.balance).toFixed(2)}
+          <div className="min-w-0">
+            <h2 className="truncate text-app-h3 font-bold text-ink">
+              {displayName}
+            </h2>
+            <p className={`mt-1 truncate text-sm font-medium sm:text-base ${isSuspended ? "text-overdue" : "text-muted-foreground"}`}>
+              {isSuspended ? "Account suspended. Contact the committee." : "Ready to order"}
             </p>
           </div>
         </div>
 
-        <div className={`mt-auto flex items-center justify-between border-t pt-3 text-base font-bold ${employee.blacklisted ? "border-red-200 text-red-700" : "border-slate-100 text-emerald-700"}`}>
-          <span>{employee.blacklisted ? "View account message" : "Start order"}</span>
-          <ArrowRight className="h-5 w-5 transition-transform group-hover:translate-x-0.5" />
+        <div className="flex shrink-0 flex-col items-end gap-2 text-right">
+          {recent && !isSuspended ? <StatusBadge variant="primary">Recent</StatusBadge> : null}
+          <StatusBadge variant={isSuspended ? "danger" : balanceStatus.variant}>
+            {isSuspended ? "Suspended" : balanceStatus.label}
+          </StatusBadge>
         </div>
+      </div>
+
+      <div className="mt-4 flex items-end justify-between gap-3 border-t border-border pt-3">
+        <div>
+          <span className="block text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+            {isSuspended ? "Account status" : "Current balance"}
+          </span>
+          <span className={`money mt-1 block text-xl font-bold sm:text-2xl ${isSuspended ? "text-overdue" : balance < 0 ? "text-credit" : balance > 100 ? "text-overdue" : "text-ink"}`}>
+            {isSuspended ? "Suspended" : balanceStatus.amountLabel}
+          </span>
+        </div>
+
+        <span className={`flex min-h-12 items-center gap-2 rounded-control px-3 text-sm font-bold motion-color ${isSuspended ? "bg-overdue text-overdue-foreground" : "bg-primary text-primary-foreground"}`}>
+          {isSuspended ? <LockKeyhole className="h-4 w-4" aria-hidden="true" /> : <ArrowRight className="h-4 w-4 motion-transform group-hover:translate-x-0.5" aria-hidden="true" />}
+          <span>{isSuspended ? "View message" : "Start order"}</span>
+        </span>
       </div>
     </button>
   );

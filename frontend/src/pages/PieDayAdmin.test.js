@@ -127,11 +127,18 @@ test("shows JSON aggregate and individual review tabs without workbook downloads
   expect(container.textContent).toContain("Check the combined item quantities and prices above.");
   expect(container.textContent).toContain("09 555 0100");
   const aggregateSnapshot = container.querySelector('[data-testid="pie-day-review-aggregate"]');
+  expect(aggregateSnapshot).not.toBeNull();
   expect(aggregateSnapshot.textContent).toContain("Combined total");
   expect(aggregateSnapshot.textContent).not.toContain("Employees");
   expect(aggregateSnapshot.textContent).not.toContain("Orders");
-  act(() => container.querySelector('[data-testid="pie-day-review-individual-tab"]').click());
+  expect(container.querySelector('[data-testid="pie-day-review-individual"]')).toBeNull();
+  await act(async () => {
+    container.querySelector('[data-testid="pie-day-review-individual-tab"]').click();
+    await Promise.resolve();
+  });
   const individualSnapshot = container.querySelector('[data-testid="pie-day-review-individual"]');
+  expect(container.querySelector('[data-testid="pie-day-review-aggregate"]')).toBeNull();
+  expect(individualSnapshot).not.toBeNull();
   expect(individualSnapshot.textContent).toContain("Pat Tester");
   expect(individualSnapshot.textContent).toContain("2 × Apple pie");
   expect(individualSnapshot.textContent).toContain("$12.00");
@@ -187,10 +194,35 @@ test("opens the item-level correction panel for the newest finalized order", asy
   act(() => historyButton.click());
   const adjustButton = Array.from(container.querySelectorAll("button")).find((button) => button.textContent.includes("Refund or adjust this order"));
   act(() => adjustButton.click());
-  expect(container.textContent).toContain("Refund or adjust Pat Tester");
-  expect(container.textContent).toContain("Quantity supplied");
-  expect(container.textContent).toContain("Price each");
-  expect(container.querySelector('input[inputmode="numeric"]')).not.toBeNull();
-  expect(container.querySelector('input[inputmode="decimal"]')).not.toBeNull();
+  expect(document.body.textContent).toContain("Refund or adjust Pat Tester");
+  expect(document.body.textContent).toContain("Quantity supplied");
+  expect(document.body.textContent).toContain("Price each");
+  expect(document.body.querySelector('input[inputmode="numeric"]')).not.toBeNull();
+  expect(document.body.querySelector('input[inputmode="decimal"]')).not.toBeNull();
+  act(() => root.unmount());
+});
+
+test("requires confirmation before cancelling an in-progress review", async () => {
+  pieDayApi.getPieDayStatus.mockResolvedValue({
+    id: "event-4",
+    status: "final_review",
+    bakery_name: "Central Bakery",
+    review: { gross_total: 12, order_count: 1, item_totals: [], employee_totals: [], orders: [] },
+  });
+  pieDayApi.cancelPieDayReview.mockResolvedValue({});
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+
+  const cancelButton = Array.from(container.querySelectorAll("button")).find((button) => button.textContent === "Cancel review");
+  act(() => cancelButton.click());
+  expect(pieDayApi.cancelPieDayReview).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain("Cancel the current Pie Day review?");
+
+  const confirmButton = Array.from(document.body.querySelectorAll('[role="alertdialog"] button')).find((button) => button.textContent === "Cancel review");
+  act(() => confirmButton.click());
+  await settleLoad();
+  expect(pieDayApi.cancelPieDayReview).toHaveBeenCalledWith("event-4");
+
   act(() => root.unmount());
 });

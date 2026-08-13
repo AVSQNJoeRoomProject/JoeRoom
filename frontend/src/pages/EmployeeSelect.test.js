@@ -33,10 +33,10 @@ const employee = {
   blacklisted: false,
 };
 
-const setGetResponses = ({ menuItems = [], menuFailure = false, pieDayStatus = null, pieDayOrders = [] } = {}) => {
+const setGetResponses = ({ employees = [employee], employeesFailure = false, menuItems = [], menuFailure = false, pieDayStatus = null, pieDayOrders = [] } = {}) => {
   axios.get.mockImplementation((url) => {
     if (url.includes("/employees?active_only=true")) {
-      return Promise.resolve({ data: [employee] });
+      return employeesFailure ? Promise.reject(new Error("employee directory unavailable")) : Promise.resolve({ data: employees });
     }
     if (url.includes("/beer-shouts/active")) {
       return Promise.resolve({ data: [] });
@@ -89,6 +89,25 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
+test("uses a main landmark and the correct page heading hierarchy", async () => {
+  setGetResponses();
+  const { container, root } = renderEmployeeSelect();
+
+  await settleEffects();
+
+  const pageHeadings = container.querySelectorAll("h1");
+  expect(pageHeadings).toHaveLength(1);
+  expect(pageHeadings[0].textContent.trim()).toBe("EMPLOYEE SELECTION");
+  expect(container.querySelector("main")).not.toBeNull();
+
+  const welcomeHeading = [...container.querySelectorAll("h1, h2, h3, h4, h5, h6")]
+    .find((heading) => heading.textContent.trim() === "Welcome back");
+  expect(welcomeHeading).not.toBeUndefined();
+  expect(welcomeHeading.tagName).toBe("H2");
+
+  act(() => root.unmount());
+});
+
 test("shows the active-discounts banner with a useful count", async () => {
   setGetResponses({
     menuItems: [
@@ -104,7 +123,20 @@ test("shows the active-discounts banner with a useful count", async () => {
   const banner = container.querySelector('[data-testid="active-discounts-banner"]');
   expect(banner).toBeTruthy();
   expect(banner.getAttribute("role")).toBe("status");
-  expect(banner.textContent).toContain("2 menu items");
+  expect(banner.textContent).toContain("2 menu items have reduced prices.");
+  act(() => root.unmount());
+});
+
+test("uses singular grammar for one active discount", async () => {
+  setGetResponses({
+    menuItems: [{ id: "item-1", discount_active: true }],
+  });
+  const { container, root } = renderEmployeeSelect();
+
+  await settleEffects();
+
+  const banner = container.querySelector('[data-testid="active-discounts-banner"]');
+  expect(banner.textContent).toContain("1 menu item has reduced prices.");
   act(() => root.unmount());
 });
 
@@ -132,12 +164,12 @@ test("keeps Pie Day setup available while closed without showing order options",
   expect(container.querySelector('[data-testid="pie-day-banner"]')).toBeNull();
 
   act(() => topButton.click());
-  expect(container.textContent).toContain("Use Manage Pie Day to choose a bakery and open the event for everyone.");
-  expect(container.textContent).toContain("Manage Pie Day");
-  expect(container.textContent).not.toContain("View or edit an existing order");
-  expect(container.textContent).not.toContain("View existing Pie Day orders");
+  expect(document.body.textContent).toContain("Use Manage Pie Day to choose a bakery and open Pie Day for everyone.");
+  expect(document.body.textContent).toContain("Manage Pie Day");
+  expect(document.body.textContent).not.toContain("View or edit an existing order");
+  expect(document.body.textContent).not.toContain("View existing Pie Day orders");
 
-  const manageButton = [...container.querySelectorAll("button")].find((button) => button.textContent.includes("Manage Pie Day"));
+  const manageButton = [...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("Manage Pie Day"));
   act(() => manageButton.click());
   expect(mockNavigate).toHaveBeenCalledWith("/pie-day-admin?return=employee-select");
   act(() => root.unmount());
@@ -162,9 +194,9 @@ test("hides finalized Pie Day until the next Tuesday, then offers setup only", a
   const topButton = nextTuesday.container.querySelector('[data-testid="pie-day-top-btn"]');
   expect(topButton.textContent).toContain("Set up Pie Day");
   act(() => topButton.click());
-  expect(nextTuesday.container.textContent).toContain("Set up Pie Day");
-  expect(nextTuesday.container.textContent).not.toContain("View existing Pie Day orders");
-  expect(nextTuesday.container.textContent).toContain("Choose a bakery and open Pie Day for everyone");
+  expect(document.body.textContent).toContain("Set up Pie Day");
+  expect(document.body.textContent).not.toContain("View existing Pie Day orders");
+  expect(document.body.textContent).toContain("Choose a bakery and open Pie Day for everyone");
   act(() => nextTuesday.root.unmount());
 });
 
@@ -201,10 +233,10 @@ test("existing Pie Day picker deduplicates employees and routes to Pie Day", asy
 
   await settleEffects();
   act(() => container.querySelector('[data-testid="pie-day-top-btn"]').click());
-  const existingOrdersButton = [...container.querySelectorAll("button")].find((button) => button.textContent.includes("View or edit an existing order"));
+  const existingOrdersButton = [...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("View or edit an existing order"));
   expect(existingOrdersButton).toBeTruthy();
-  expect([...container.querySelectorAll("button")].find((button) => button.textContent.includes("Place a new Pie Day order"))).toBeUndefined();
-  const managePieDayButton = [...container.querySelectorAll("button")].find((button) => button.textContent.includes("Manage Pie Day"));
+  expect([...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("Place a new Pie Day order"))).toBeUndefined();
+  const managePieDayButton = [...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("Manage Pie Day"));
   expect(managePieDayButton).toBeTruthy();
   expect(container.textContent).not.toContain("Set bakery");
   expect(container.textContent).not.toContain("Generate Pie Day sheet");
@@ -213,7 +245,7 @@ test("existing Pie Day picker deduplicates employees and routes to Pie Day", asy
   act(() => existingOrdersButton.click());
   await settleEffects();
 
-  const orderCards = container.querySelectorAll('[data-testid^="pie-day-existing-order-"]');
+  const orderCards = document.body.querySelectorAll('[data-testid^="pie-day-existing-order-"]');
   expect(orderCards).toHaveLength(1);
   await act(async () => {
     orderCards[0].click();
@@ -235,8 +267,46 @@ test("final-review Pie Day picker keeps personal editing read-only", async () =>
   await settleEffects();
   act(() => container.querySelector('[data-testid="pie-day-banner"]').click());
   await settleEffects();
-  const newOrderButton = [...container.querySelectorAll("button")].find((button) => button.textContent.includes("Place a new Pie Day order"));
+  const newOrderButton = [...document.body.querySelectorAll("button")].find((button) => button.textContent.includes("Place a new Pie Day order"));
   expect(newOrderButton).toBeUndefined();
-  expect(container.textContent).toContain("View existing Pie Day orders");
+  expect(document.body.textContent).toContain("View existing Pie Day orders");
+  act(() => root.unmount());
+});
+
+test("search copy and filtering use the visible employee name only", async () => {
+  setGetResponses({
+    employees: [
+      employee,
+      { ...employee, id: "employee-2", first_name: "Sam", last_name: "Taylor", display_name: "Taylor, Sam", rank: "Alex" },
+    ],
+  });
+  const { container, root } = renderEmployeeSelect();
+
+  await settleEffects();
+
+  const input = container.querySelector('[data-testid="employee-search-input"]');
+  expect(input.placeholder).toBe("Search by employee name");
+  expect(input.getAttribute("aria-labelledby")).toBe("employee-search-title");
+  act(() => {
+    const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    valueSetter.call(input, "Alex");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+  expect(container.textContent).toContain("Tester, Alex");
+  expect(container.textContent).not.toContain("Taylor, Sam");
+  act(() => root.unmount());
+});
+
+test("employee directory exposes a retry state when the employee API fails", async () => {
+  const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+  setGetResponses({ employeesFailure: true });
+  const { container, root } = renderEmployeeSelect();
+
+  await settleEffects();
+
+  expect(container.querySelector('[data-state="error"]')).toBeTruthy();
+  expect(container.textContent).toContain("Retry directory");
+  consoleError.mockRestore();
   act(() => root.unmount());
 });

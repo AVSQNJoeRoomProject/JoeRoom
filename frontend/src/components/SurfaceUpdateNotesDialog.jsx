@@ -1,4 +1,14 @@
-import { X } from "lucide-react";
+import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "./ui/dialog";
+import StatusBadge from "./ui/StatusBadge";
 import { JOE_ROOM_UPDATES } from "../data/joeRoomUpdates";
 
 const formatReleaseDate = (releasedOn) => new Intl.DateTimeFormat("en-NZ", {
@@ -7,70 +17,57 @@ const formatReleaseDate = (releasedOn) => new Intl.DateTimeFormat("en-NZ", {
   year: "numeric",
 }).format(new Date(`${releasedOn}T12:00:00`));
 
-const SurfaceUpdateNotesDialog = ({ open, onClose }) => {
-  if (!open) return null;
+const SurfaceUpdateNotesDialog = ({ open, onClose }) => (
+  <Dialog open={open} onOpenChange={(nextOpen) => {
+    if (!nextOpen) onClose?.();
+  }}>
+    <DialogContent className="max-w-2xl p-5 sm:p-7">
+      <DialogHeader className="pr-10">
+        <StatusBadge variant="primary" className="w-fit">JoeRoom updates</StatusBadge>
+        <DialogTitle className="mt-2">What&apos;s changed</DialogTitle>
+        <DialogDescription>
+          Review the current archived release notes for this JoeRoom installation.
+        </DialogDescription>
+      </DialogHeader>
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 sm:p-6">
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="surface-update-notes-title"
-        className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl sm:p-8"
-      >
-        <div className="mb-6 flex items-start justify-between gap-4">
-          <div>
-            <p className="text-sm font-bold uppercase tracking-wide text-blue-700">JoeRoom</p>
-            <h2 id="surface-update-notes-title" className="mt-1 text-3xl font-bold text-slate-900" style={{ fontFamily: "Outfit" }}>
-              What&apos;s changed
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close update notes"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 active:scale-95"
-          >
-            <X className="h-6 w-6" />
-          </button>
-        </div>
+      <div className="space-y-4">
+        {JOE_ROOM_UPDATES.map((release) => {
+          const majorNotes = release.major || [];
+          const minorNotes = release.minor || [];
 
-        <div className="space-y-5">
-          {JOE_ROOM_UPDATES.map((release) => (
-            <article key={`${release.version}-${release.releasedOn}`} className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
-              <p className="text-sm font-bold text-blue-700">
-                {formatReleaseDate(release.releasedOn)} <span className="text-slate-500">· {release.version}</span>
-              </p>
-              {release.major.map((note, index) => (
-                <div key={note.title} className={index === 0 ? "" : "mt-5 border-t border-slate-200 pt-5"}>
-                  <h3 className="mt-2 text-xl font-bold text-slate-900">{note.title}</h3>
-                  <ul className="mt-3 list-disc space-y-2 pl-5 text-base leading-6 text-slate-700">
+          return (
+            <article key={`${release.version}-${release.releasedOn}`} className="rounded-panel border border-border bg-canvas p-4 sm:p-5">
+              <StatusBadge variant="primary">
+                {formatReleaseDate(release.releasedOn)} <span className="text-primary/70">· {release.version}</span>
+              </StatusBadge>
+              {majorNotes.map((note, index) => (
+                <div key={note.title} className={index === 0 ? "mt-4" : "mt-5 border-t border-border pt-5"}>
+                  <h3 className="text-app-h3 font-semibold text-ink">{note.title}</h3>
+                  <ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-6 text-muted-foreground">
                     {note.bullets.map((bullet) => <li key={bullet}>{bullet}</li>)}
                   </ul>
                 </div>
               ))}
-              {release.minor.length > 0 && (
-                <section className="mt-5 border-t border-slate-200 pt-5">
-                  <h3 className="text-sm font-bold uppercase tracking-wide text-slate-600">Other changes</h3>
-                  <ul data-testid="joe-room-update-minor-notes" className="mt-3 space-y-2 text-base leading-6 text-slate-700">
-                    {release.minor.map((note) => <li key={note}>{note}</li>)}
+              {minorNotes.length > 0 ? (
+                <section className={majorNotes.length > 0 ? "mt-5 border-t border-border pt-5" : "mt-4"}>
+                  <h3 className="text-sm font-semibold uppercase tracking-[0.12em] text-muted-foreground">Other changes</h3>
+                  <ul data-testid="joe-room-update-minor-notes" className="mt-3 space-y-2 text-sm leading-6 text-muted-foreground">
+                    {minorNotes.map((note) => <li key={note}>{note}</li>)}
                   </ul>
                 </section>
-              )}
+              ) : null}
             </article>
-          ))}
-        </div>
+          );
+        })}
+      </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="mt-8 h-14 w-full rounded-2xl bg-slate-800 text-lg font-bold text-white transition hover:bg-slate-900 active:scale-95"
-        >
-          Close
-        </button>
-      </section>
-    </div>
-  );
-};
+      <DialogFooter>
+        <DialogClose asChild>
+          <Button type="button" className="w-full sm:w-auto">Close</Button>
+        </DialogClose>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+);
 
 export default SurfaceUpdateNotesDialog;

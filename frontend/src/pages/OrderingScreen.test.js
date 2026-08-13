@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import axios from "axios";
+import EscapeNavigation from "../components/EscapeNavigation";
 import OrderingScreen from "./OrderingScreen";
 
 const mockNavigate = jest.fn();
@@ -33,6 +34,7 @@ jest.mock("axios", () => ({
 
 jest.mock("react-router-dom", () => ({
   useNavigate: () => mockNavigate,
+  useLocation: () => ({ pathname: "/ordering", search: "" }),
 }), { virtual: true });
 
 jest.mock("../contexts/SessionContext", () => ({
@@ -41,24 +43,24 @@ jest.mock("../contexts/SessionContext", () => ({
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-const setGetResponses = ({ pieDayStatus = null, pieDayOrder = null } = {}) => {
+const setGetResponses = ({ pieDayStatus = null, pieDayOrder = null, activeShouts = [] } = {}) => {
   axios.get.mockImplementation((url) => {
     if (url.includes("/menu-items?active_only=true")) {
       return Promise.resolve({ data: [{ id: "item-1", name: "Chips", category: "Misc", price: 2.5, current_stock: 5 }] });
     }
     if (url.includes("/menu-items/popular")) return Promise.resolve({ data: [] });
-    if (url.includes("/beer-shouts/active")) return Promise.resolve({ data: [] });
+    if (url.includes("/beer-shouts/active")) return Promise.resolve({ data: activeShouts });
     if (url.includes("/pie-day/status")) return Promise.resolve({ data: pieDayStatus });
     if (url.includes("/pie-day/event-1/orders/employee-1")) return Promise.resolve({ data: pieDayOrder });
     return Promise.reject(new Error(`Unexpected GET ${url}`));
   });
 };
 
-const renderOrderingScreen = () => {
+const renderOrderingScreen = ({ withEscapeNavigation = false } = {}) => {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  act(() => root.render(<OrderingScreen />));
+  act(() => root.render(withEscapeNavigation ? <><EscapeNavigation /><OrderingScreen /></> : <OrderingScreen />));
   return { container, root };
 };
 
@@ -74,6 +76,8 @@ beforeEach(() => {
   axios.get.mockReset();
   axios.post.mockReset();
   mockNavigate.mockReset();
+  mockSession.cart = [];
+  mockSession.cartTotal = 0;
   Object.values(mockSession).forEach((value) => {
     if (typeof value?.mockReset === "function") value.mockReset();
   });
@@ -92,8 +96,12 @@ test("removes the Pie Day sidebar category and exposes the compact active action
   expect(container.querySelector('[data-testid="category-btn-pie-day"]')).toBeNull();
   const action = container.querySelector('[data-testid="open-pie-day-btn"]');
   expect(action).toBeTruthy();
+  expect(action.className).toContain("bg-pie-day");
   expect(action.textContent).toContain("Order Pie Day");
-  expect(container.querySelector('[data-testid="pie-day-active-banner"]').textContent).toContain("Central Bakery");
+  const banner = container.querySelector('[data-testid="pie-day-active-banner"]');
+  expect(banner.className).toContain("bg-pie-day/10");
+  expect(banner.textContent).toContain("Central Bakery");
+  expect(container.querySelector('[data-testid="start-beer-shout-btn"]').className).toContain("bg-shout");
   act(() => action.click());
   expect(mockNavigate).toHaveBeenCalledWith("/pie-day");
 
@@ -112,5 +120,93 @@ test("uses View/edit wording when the selected employee already has a Pie Day or
   expect(container.querySelector('[data-testid="open-pie-day-btn"]').textContent).toContain("View/edit Pie Day");
   expect(container.querySelector('[data-testid="pie-day-active-banner"]').textContent).toContain("View/edit Pie Day");
 
+  act(() => root.unmount());
+});
+
+test("uses labelled menu controls and a segmented sort control", async () => {
+  setGetResponses();
+  const { container, root } = renderOrderingScreen();
+
+  await settleEffects();
+
+  const search = container.querySelector('[data-testid="menu-search-input-desktop"]');
+  expect(search.getAttribute("aria-label")).toBe("Search menu items");
+  expect(container.querySelector('[data-testid="menu-sort-select-desktop"] [role="radiogroup"]')).toBeTruthy();
+  expect(container.querySelector('select[data-testid="menu-sort-select-desktop"]')).toBeNull();
+
+  act(() => root.unmount());
+});
+
+test("Escape closes the open Browse drawer before route-level navigation", async () => {
+  setGetResponses();
+  const { container, root } = renderOrderingScreen({ withEscapeNavigation: true });
+
+  await settleEffects();
+
+  act(() => Array.from(container.querySelectorAll("button")).find((button) => button.textContent.includes("Categories")).click());
+
+  const browseDrawer = container.querySelector('aside[role="dialog"]');
+  expect(browseDrawer).toBeTruthy();
+  expect(browseDrawer.getAttribute("aria-modal")).toBe("true");
+
+  act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
+
+  expect(browseDrawer.getAttribute("aria-modal")).toBeNull();
+  expect(mockNavigate).not.toHaveBeenCalled();
+
+  act(() => root.unmount());
+});
+
+test("keeps the longstanding Beer Shout choice hooks when Alcoholic drinks opens", async () => {
+  setGetResponses({
+    activeShouts: [{
+      id: "shout-1",
+      shouter_name: "Sam",
+      remaining_amount: 20,
+      expires_at: "2026-08-12T12:00:00.000Z",
+    }],
+  });
+  const { container, root } = renderOrderingScreen();
+
+  await settleEffects();
+
+  act(() => container.querySelector('[data-testid="category-btn-drinks--alcoholic-"]').click());
+
+  expect(document.body.querySelector('[data-testid="use-beer-shout-choice"]')).toBeTruthy();
+  expect(document.body.querySelector('[data-testid="use-beer-shout-choice"]').className).toContain("bg-shout");
+  expect(document.body.querySelector('[data-testid="buy-normally-choice"]')).toBeTruthy();
+
+  act(() => root.unmount());
+});
+
+test("locks order submission while the POST is in flight and unlocks after an API error", async () => {
+  setGetResponses();
+  mockSession.cart = [{ id: "item-1", name: "Chips", category: "Misc", price: 2.5, quantity: 1, current_stock: 5 }];
+  mockSession.cartTotal = 2.5;
+  let rejectPost;
+  axios.post.mockImplementation(() => new Promise((resolve, reject) => {
+    rejectPost = reject;
+  }));
+  const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+  const { container, root } = renderOrderingScreen();
+
+  await settleEffects();
+
+  const submit = container.querySelector('[data-testid="submit-order-btn"]');
+  act(() => {
+    submit.click();
+    submit.click();
+  });
+  expect(axios.post).toHaveBeenCalledTimes(1);
+  expect(submit.disabled).toBe(true);
+
+  await act(async () => {
+    rejectPost({ response: { data: { detail: "Order unavailable" } } });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(submit.disabled).toBe(false);
+
+  consoleError.mockRestore();
   act(() => root.unmount());
 });

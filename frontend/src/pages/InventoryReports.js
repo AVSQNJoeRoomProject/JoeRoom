@@ -1,25 +1,39 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Package, AlertTriangle, Download, Printer, Utensils } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Download, Package, Printer, Utensils } from 'lucide-react';
 import { toast } from 'sonner';
+
+import { Button } from '../components/ui/button';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import { StatePanel } from '../components/ui/StatePanel';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
 import { getPieDayHistory } from '../features/pieDay/pieDayApi';
 import { buildPieDayReport } from '../features/pieDay/pieDayReportData';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
 
+const money = (value) => Number(value || 0).toFixed(2);
+
 const InventoryReports = () => {
   const [reportType, setReportType] = useState('current');
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [printing, setPrinting] = useState(false);
   const [pieDayLoaded, setPieDayLoaded] = useState(false);
   const [pieDayError, setPieDayError] = useState(false);
   const [pieDayHistory, setPieDayHistory] = useState([]);
+  const exportingRef = useRef(false);
+  const printingRef = useRef(false);
   const navigate = useNavigate();
 
   const loadReport = async (type) => {
     setLoading(true);
+    setError(false);
     try {
       if (type === 'current') {
         const response = await axios.get(`${API}/menu-items`);
@@ -37,9 +51,10 @@ const InventoryReports = () => {
         setData([]);
         setPieDayLoaded(true);
       }
-    } catch (error) {
-      console.error('Failed to load report:', error);
+    } catch (loadError) {
+      console.error('Failed to load report:', loadError);
       if (type === 'pie-day') setPieDayError(true);
+      else setError(true);
     } finally {
       setLoading(false);
     }
@@ -50,12 +65,15 @@ const InventoryReports = () => {
     loadReport(reportType);
   }, [reportType, pieDayLoaded]);
 
-  const pieDayReport = reportType === 'pie-day' ? buildPieDayReport(pieDayHistory) : null;
+  const pieDayReport = useMemo(() => reportType === 'pie-day' ? buildPieDayReport(pieDayHistory) : null, [reportType, pieDayHistory]);
 
   const exportLowStock = async () => {
+    if (exporting || exportingRef.current) return;
+    exportingRef.current = true;
+    setExporting(true);
     try {
       const response = await axios.get(`${API}/inventory/shopping-list/export`, {
-        responseType: 'blob'
+        responseType: 'blob',
       });
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement('a');
@@ -66,13 +84,25 @@ const InventoryReports = () => {
       link.remove();
       window.URL.revokeObjectURL(url);
       toast.success('Report downloaded');
-    } catch (error) {
+    } catch (exportError) {
       toast.error('Export failed');
+    } finally {
+      exportingRef.current = false;
+      setExporting(false);
     }
   };
 
   const printLowStock = () => {
+    if (printing || printingRef.current) return;
+    printingRef.current = true;
+    setPrinting(true);
     const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      printingRef.current = false;
+      setPrinting(false);
+      toast.error('Print window could not be opened');
+      return;
+    }
     const now = new Date().toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' });
     printWindow.document.write(`
       <html>
@@ -122,188 +152,214 @@ const InventoryReports = () => {
       </html>
     `);
     printWindow.document.close();
-    setTimeout(() => printWindow.print(), 500);
+    setTimeout(() => {
+      printWindow.print();
+      printingRef.current = false;
+      setPrinting(false);
+    }, 500);
   };
 
+  const reportModeOptions = [
+    { value: 'current', label: <span><Package aria-hidden="true" className="mr-2 inline-block h-4 w-4 align-text-bottom" />Current inventory</span> },
+    { value: 'low-stock', label: <span><AlertTriangle aria-hidden="true" className="mr-2 inline-block h-4 w-4 align-text-bottom" />Low stock</span> },
+    { value: 'history', label: 'History' },
+    { value: 'pie-day', label: <span data-testid="pie-day-items-tab"><Utensils aria-hidden="true" className="mr-2 inline-block h-4 w-4 align-text-bottom" />Pie Day items</span> },
+  ];
+
   return (
-    <div className="h-dvh overflow-y-auto overscroll-contain bg-slate-50 p-4 sm:p-8 [touch-action:pan-y]">
-      <div className="max-w-7xl mx-auto">
-        <button
-          onClick={() => navigate('/committee-dashboard')}
-          className="mb-6 flex items-center gap-2 text-slate-600 hover:text-slate-900 text-lg font-semibold"
-        >
-          <ArrowLeft className="w-6 h-6" />
-          Back to Dashboard
-        </button>
-
-        <h1 className="mb-6 text-3xl font-bold text-slate-900 sm:mb-8 sm:text-5xl" style={{fontFamily: 'Outfit'}}>Inventory Reports</h1>
-
-        {/* Report Type Selector */}
-        <div className="flex gap-4 mb-6 flex-wrap justify-between">
-          <div className="flex gap-4 flex-wrap">
-            <button
-              onClick={() => setReportType('current')}
-              className={`h-14 px-8 font-semibold rounded-xl transition-all ${reportType === 'current' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
-            >
-              <Package className="w-5 h-5 inline-block mr-2" />
-              Current Inventory
-            </button>
-            <button
-              onClick={() => setReportType('low-stock')}
-              className={`h-14 px-8 font-semibold rounded-xl transition-all ${reportType === 'low-stock' ? 'bg-amber-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
-            >
-              <AlertTriangle className="w-5 h-5 inline-block mr-2" />
-              Low Stock
-            </button>
-            <button
-              onClick={() => setReportType('history')}
-              className={`h-14 px-8 font-semibold rounded-xl transition-all ${reportType === 'history' ? 'bg-blue-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
-            >
-              History
-            </button>
-            <button
-              data-testid="pie-day-items-tab"
-              onClick={() => setReportType('pie-day')}
-              className={`h-14 px-8 font-semibold rounded-xl transition-all ${reportType === 'pie-day' ? 'bg-amber-600 text-white' : 'bg-white text-slate-700 border-2 border-slate-200'}`}
-            >
-              <Utensils className="w-5 h-5 inline-block mr-2" />
-              Pie Day items
-            </button>
+    <div className="h-dvh overflow-y-auto overscroll-contain bg-canvas p-3 sm:p-5">
+      <main className="mx-auto max-w-7xl space-y-5 pb-8">
+        <header className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+          <div className="space-y-2">
+            <Button variant="ghost" size="sm" className="-ml-3 w-fit justify-start px-3 text-muted-foreground" onClick={() => navigate('/committee-dashboard')}>
+              <ArrowLeft aria-hidden="true" />
+              Back to dashboard
+            </Button>
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-app-h1 font-semibold tracking-tight text-ink">Inventory reports</h1>
+              <StatusBadge variant={reportType === 'low-stock' ? 'warning' : reportType === 'pie-day' ? 'warning' : 'primary'}>
+                {reportType === 'current' ? 'Current inventory' : reportType === 'low-stock' ? 'Low stock' : reportType === 'history' ? 'Stock history' : 'Pie Day items'}
+              </StatusBadge>
+            </div>
+            <p className="mt-2 max-w-3xl text-app-sm leading-6 text-muted-foreground">Check ready-to-sell stock, restocking thresholds, movement history, and the separate finalized bakery supply record.</p>
           </div>
 
           {reportType === 'low-stock' && data.length > 0 && (
-            <div className="flex gap-3">
-              <button
-                data-testid="print-low-stock-btn"
-                onClick={printLowStock}
-                className="h-14 px-6 bg-slate-700 hover:bg-slate-800 text-white font-semibold rounded-xl active:scale-95 transition-all flex items-center gap-2"
-              >
-                <Printer className="w-5 h-5" />
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" loading={printing} loadingLabel="Preparing..." data-testid="print-low-stock-btn" onClick={printLowStock}>
+                <Printer aria-hidden="true" />
                 Print
-              </button>
-              <button
-                data-testid="export-low-stock-btn"
-                onClick={exportLowStock}
-                className="h-14 px-6 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl active:scale-95 transition-all flex items-center gap-2"
-              >
-                <Download className="w-5 h-5" />
+              </Button>
+              <Button variant="primary" loading={exporting} loadingLabel="Exporting..." data-testid="export-low-stock-btn" onClick={exportLowStock}>
+                <Download aria-hidden="true" />
                 Export Excel
-              </button>
+              </Button>
             </div>
           )}
-        </div>
+        </header>
 
-        {/* Report Content */}
+        <SegmentedControl
+          name="inventory-report-type"
+          ariaLabel="Inventory report type"
+          value={reportType}
+          onValueChange={setReportType}
+          options={reportModeOptions}
+        />
+
         {reportType === 'pie-day' ? (
           <PieDayInventoryContent loading={loading} error={pieDayError} report={pieDayReport} retry={() => loadReport('pie-day')} />
         ) : loading ? (
-          <div className="text-center py-20 text-xl text-slate-500">Loading report...</div>
+          <StatePanel variant="loading" title="Loading inventory report" description="Preparing the selected stock view." />
+        ) : error ? (
+          <StatePanel variant="error" title="Inventory report could not be loaded" description="The local inventory service did not return the selected report." action={<Button variant="primary" onClick={() => loadReport(reportType)}>Try again</Button>} />
         ) : data.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center">
-            <p className="text-xl text-slate-500">No data available</p>
-          </div>
+          <StatePanel variant="empty" title="No data available" description="There are no rows to show for this inventory view yet." />
         ) : (
-          <>
-            <div className="space-y-3 md:hidden">
-              {(reportType === 'current' || reportType === 'low-stock') && data.map((item) => (
-                <div key={item.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="font-bold text-slate-900">{item.name}</div>
-                  <div className="mt-1 text-sm text-slate-500">{item.category}</div>
-                  <div className="mt-3 grid grid-cols-2 gap-2 text-center text-sm font-semibold"><div className={`rounded-xl p-2 ${item.current_stock <= (item.reorder_trigger_level ?? item.reorder_level) ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-800'}`}><div className="text-xs font-medium">Ready to sell</div>{item.current_stock}</div><div className="rounded-xl bg-sky-50 p-2 text-sky-800"><div className="text-xs font-medium">Storage</div>{item.storage_stock || 0}</div></div><div className="mt-3 text-sm text-slate-500">Flag at {item.reorder_trigger_level ?? item.reorder_level}; restock ready-to-sell stock to {item.reorder_level}</div>
-                </div>
-              ))}
-              {reportType === 'history' && data.map((record) => (
-                <div key={record.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                  <div className="font-bold text-slate-900">{record.menu_item_name}</div>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2"><span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-medium text-slate-700">{record.action}</span><span className={`rounded-full px-3 py-1 text-sm font-medium ${record.stock_location === 'storage' ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800'}`}>{record.stock_location === 'storage' ? 'Storage' : 'Ready to sell'}</span><span className={`font-bold ${record.quantity_change > 0 ? 'text-green-600' : 'text-red-600'}`}>{record.quantity_change > 0 ? '+' : ''}{record.quantity_change}</span></div>
-                  {record.reason && <div className="mt-2 text-sm text-slate-500">{record.reason}</div>}
-                </div>
-              ))}
-            </div>
-            <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-slate-50 border-b border-slate-200">
-                  <tr>
-                    {(reportType === 'current' || reportType === 'low-stock') && (
-                      <>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Item Name</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Category</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Ready to sell</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Storage</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Low-stock trigger</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Restock target</th>
-                      </>
-                    )}
-                    {reportType === 'history' && (
-                      <>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Item</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Action</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Location</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Change</th>
-                        <th className="px-6 py-4 text-left text-sm font-bold text-slate-700 uppercase">Reason</th>
-                      </>
-                    )}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {(reportType === 'current' || reportType === 'low-stock') && data.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50">
-                      <td className="px-6 py-4 text-slate-900 font-medium">{item.name}</td>
-                      <td className="px-6 py-4 text-slate-600">{item.category}</td>
-                      <td className="px-6 py-4">
-                        <span className={`font-semibold ${item.current_stock <= (item.reorder_trigger_level ?? item.reorder_level) ? 'text-red-600' : 'text-slate-900'}`}>
-                          {item.current_stock}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 font-semibold text-sky-800">{item.storage_stock || 0}</td>
-                      <td className="px-6 py-4 font-semibold text-amber-700">{item.reorder_trigger_level ?? item.reorder_level}</td>
-                      <td className="px-6 py-4 text-slate-600">{item.reorder_level}</td>
-                    </tr>
-                  ))}
-                  {reportType === 'history' && data.map((record) => (
-                    <tr key={record.id} className="hover:bg-slate-50">
-                      <td className="px-6 py-4 text-slate-900 font-medium">{record.menu_item_name}</td>
-                      <td className="px-6 py-4">
-                        <span className={`px-3 py-1 rounded-full text-sm font-medium ${
-                          record.action === 'sale' ? 'bg-red-100 text-red-700' :
-                          record.action === 'restock' ? 'bg-green-100 text-green-700' :
-                          'bg-blue-100 text-blue-700'
-                        }`}>
-                          {record.action}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4"><span className={`rounded-full px-3 py-1 text-sm font-medium ${record.stock_location === 'storage' ? 'bg-sky-100 text-sky-800' : 'bg-emerald-100 text-emerald-800'}`}>{record.stock_location === 'storage' ? 'Storage' : 'Ready to sell'}</span></td>
-                      <td className="px-6 py-4">
-                        <span className={`font-semibold ${record.quantity_change > 0 ? 'text-green-600' : 'text-red-600'}`}>
-                          {record.quantity_change > 0 ? '+' : ''}{record.quantity_change}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-slate-600">{record.reason}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            </div>
-          </>
+          <InventoryTable reportType={reportType} data={data} />
         )}
-      </div>
+      </main>
     </div>
   );
 };
 
-const money = (value) => Number(value || 0).toFixed(2);
+const InventoryTable = ({ reportType, data }) => {
+  const stockView = reportType === 'current' || reportType === 'low-stock';
+  return (
+    <section className="overflow-hidden rounded-panel border border-border bg-surface shadow-panel" aria-label={stockView ? 'Inventory quantities' : 'Inventory history'}>
+      <div className="border-b border-border bg-muted/40 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-app-h2 font-semibold text-ink">{stockView ? (reportType === 'low-stock' ? 'Items needing restock' : 'Current quantities') : 'Stock movement history'}</h2>
+            <p className="mt-1 text-app-sm text-muted-foreground">{stockView ? 'Ready-to-sell stock is separate from storage stock.' : 'Every row records a stock movement and its reason.'}</p>
+          </div>
+          <StatusBadge variant={reportType === 'low-stock' ? 'warning' : 'neutral'}>{data.length} row{data.length === 1 ? '' : 's'}</StatusBadge>
+        </div>
+      </div>
+
+      <div className="space-y-3 p-3 md:hidden">
+        {stockView ? data.map((item) => {
+          const trigger = item.reorder_trigger_level ?? item.reorder_level;
+          const isLow = item.current_stock <= trigger;
+          return (
+            <article key={item.id} className="rounded-control border border-border bg-canvas p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div><h3 className="font-semibold text-ink">{item.name}</h3><p className="mt-1 text-app-sm text-muted-foreground">{item.category}</p></div>
+                <StatusBadge variant={isLow ? 'overdue' : 'success'}>{isLow ? 'Low stock' : 'Ready'}</StatusBadge>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-2 text-center text-app-sm font-semibold">
+                <div className={`rounded-control p-3 ${isLow ? 'bg-overdue/5 text-overdue' : 'bg-success/5 text-success'}`}><div className="text-app-xs font-medium">Ready to sell</div>{item.current_stock}</div>
+                <div className="rounded-control bg-credit/5 p-3 text-credit"><div className="text-app-xs font-medium">Storage</div>{item.storage_stock || 0}</div>
+              </div>
+              <p className="mt-3 text-app-sm leading-6 text-muted-foreground">Flag at {trigger}; restock ready-to-sell stock to {item.reorder_level}.</p>
+            </article>
+          );
+        }) : data.map((record) => (
+          <article key={record.id} className="rounded-control border border-border bg-canvas p-4">
+            <div className="flex items-start justify-between gap-3"><h3 className="font-semibold text-ink">{record.menu_item_name}</h3><StatusBadge variant={record.quantity_change > 0 ? 'success' : 'overdue'}>{record.action}</StatusBadge></div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-app-sm"><span className="text-muted-foreground">{record.stock_location === 'storage' ? 'Storage' : 'Ready to sell'}</span><span className={`font-semibold ${record.quantity_change > 0 ? 'text-success' : 'text-overdue'}`}>{record.quantity_change > 0 ? '+' : ''}{record.quantity_change}</span></div>
+            {record.reason && <p className="mt-2 text-app-sm text-muted-foreground">{record.reason}</p>}
+          </article>
+        ))}
+      </div>
+
+      <Table className="hidden min-w-[820px] md:table">
+        <TableHeader className="bg-muted/40">
+          <TableRow>
+            {stockView ? (
+              <>
+                <TableHead>Item name</TableHead>
+                <TableHead>Category</TableHead>
+                <TableHead className="text-right">Ready to sell</TableHead>
+                <TableHead className="text-right">Storage</TableHead>
+                <TableHead className="text-right">Low-stock trigger</TableHead>
+                <TableHead className="text-right">Restock target</TableHead>
+              </>
+            ) : (
+              <>
+                <TableHead>Item</TableHead>
+                <TableHead>Action</TableHead>
+                <TableHead>Location</TableHead>
+                <TableHead className="text-right">Change</TableHead>
+                <TableHead>Reason</TableHead>
+              </>
+            )}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {stockView ? data.map((item) => {
+            const trigger = item.reorder_trigger_level ?? item.reorder_level;
+            const isLow = item.current_stock <= trigger;
+            return (
+              <TableRow key={item.id}>
+                <TableCell className="font-semibold text-ink">{item.name}</TableCell>
+                <TableCell className="text-muted-foreground">{item.category}</TableCell>
+                <TableCell className={`text-right font-semibold tabular-nums ${isLow ? 'text-overdue' : 'text-ink'}`}>{item.current_stock}</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums text-credit">{item.storage_stock || 0}</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums text-warning">{trigger}</TableCell>
+                <TableCell className="text-right tabular-nums text-muted-foreground">{item.reorder_level}</TableCell>
+              </TableRow>
+            );
+          }) : data.map((record) => (
+            <TableRow key={record.id}>
+              <TableCell className="font-semibold text-ink">{record.menu_item_name}</TableCell>
+              <TableCell><StatusBadge variant={record.action === 'sale' ? 'overdue' : record.action === 'restock' ? 'success' : 'primary'}>{record.action}</StatusBadge></TableCell>
+              <TableCell><StatusBadge variant={record.stock_location === 'storage' ? 'primary' : 'success'}>{record.stock_location === 'storage' ? 'Storage' : 'Ready to sell'}</StatusBadge></TableCell>
+              <TableCell className={`text-right font-semibold tabular-nums ${record.quantity_change > 0 ? 'text-success' : 'text-overdue'}`}>{record.quantity_change > 0 ? '+' : ''}{record.quantity_change}</TableCell>
+              <TableCell className="text-muted-foreground">{record.reason}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </section>
+  );
+};
 
 const PieDayInventoryContent = ({ loading, error, report, retry }) => {
-  if (loading && !report?.events?.length) return <div data-testid="pie-day-inventory-report" className="text-center py-20 text-xl text-slate-500">Loading Pie Day items...</div>;
-  if (error && !report?.events?.length) return <div data-testid="pie-day-inventory-report" className="rounded-2xl border border-amber-200 bg-amber-50 p-12 text-center"><p className="text-xl font-semibold text-amber-900">Pie Day history could not be loaded.</p><button type="button" onClick={retry} className="mt-4 min-h-11 rounded-xl bg-amber-600 px-5 font-bold text-white">Try again</button></div>;
   const items = report?.items || [];
-  return <section data-testid="pie-day-inventory-report" className="space-y-5">
-    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 shadow-sm"><h2 className="text-2xl font-bold text-amber-950">Pie Day items</h2><p className="mt-1 text-sm text-amber-900"><strong>External bakery quantities — not JoeRoom stock.</strong> These values are supplied by the bakery and do not affect low-stock or restocking reports.</p><button type="button" onClick={retry} disabled={loading} className="mt-4 min-h-11 rounded-xl border border-amber-300 bg-white px-4 font-bold text-amber-900 disabled:opacity-50">{loading ? 'Refreshing...' : 'Refresh Pie Day history'}</button></div>
-    <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-sm font-semibold uppercase tracking-wide text-slate-500">Events</p><p className="mt-2 text-3xl font-bold text-amber-700">{report?.events?.length || 0}</p></div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-sm font-semibold uppercase tracking-wide text-slate-500">Bakery items</p><p className="mt-2 text-3xl font-bold text-amber-700">{items.length}</p></div><div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><p className="text-sm font-semibold uppercase tracking-wide text-slate-500">Net bakery value</p><p className="mt-2 text-3xl font-bold text-emerald-700">${money(report?.totals?.net_sales)}</p></div></div>
-    {items.length ? <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="overflow-x-auto"><table className="w-full min-w-[620px]"><thead className="border-b border-slate-200 bg-slate-50"><tr><th className="px-6 py-4 text-left text-sm font-bold uppercase text-slate-700">Bakery item</th><th className="px-6 py-4 text-right text-sm font-bold uppercase text-slate-700">Quantity supplied</th><th className="px-6 py-4 text-right text-sm font-bold uppercase text-slate-700">Value</th><th className="px-6 py-4 text-left text-sm font-bold uppercase text-slate-700">Latest event</th></tr></thead><tbody className="divide-y divide-slate-200">{items.map((item) => <tr key={item.item_id || item.item_name}><td className="px-6 py-4 font-semibold text-slate-900">{item.item_name}</td><td className="px-6 py-4 text-right font-bold text-amber-800">{item.quantity}</td><td className="px-6 py-4 text-right font-bold text-emerald-700">${money(item.value)}</td><td className="px-6 py-4 text-slate-600">{item.last_event_date || '—'}</td></tr>)}</tbody></table></div></div> : <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">No finalized Pie Day items yet.</div>}
-  </section>;
+  const events = report?.events || [];
+  if (loading && !events.length) return <StatePanel data-testid="pie-day-inventory-report" variant="loading" title="Loading Pie Day items" description="Reading finalized bakery quantities." />;
+  if (error && !events.length) return <StatePanel data-testid="pie-day-inventory-report" variant="error" title="Pie Day history could not be loaded" description="The finalized bakery supply record was unavailable." action={<Button variant="primary" onClick={retry}>Try again</Button>} />;
+
+  return (
+    <section data-testid="pie-day-inventory-report" className="space-y-5">
+      <div className="rounded-panel border border-warning/25 bg-warning/10 p-4 shadow-panel sm:p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2"><StatusBadge variant="warning">Finalized bakery history</StatusBadge>{error && <StatusBadge variant="danger">Refresh failed</StatusBadge>}</div>
+            <p className="mt-2 max-w-3xl text-app-sm leading-6 text-ink"><strong>External bakery quantities</strong> are not JoeRoom stock. These values are supplied by the bakery and do not affect low-stock or restocking reports.</p>
+          </div>
+          <Button type="button" variant="outline" loading={loading} loadingLabel="Refreshing..." onClick={retry}>Refresh Pie Day history</Button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <ReportMetric label="Events" value={events.length} />
+        <ReportMetric label="Bakery items" value={items.length} />
+        <ReportMetric label="Net bakery value" value={`$${money(report?.totals?.net_sales)}`} tone="success" />
+      </div>
+
+      {items.length ? (
+        <section className="overflow-hidden rounded-panel border border-border bg-surface shadow-panel" aria-label="Pie Day inventory quantities">
+          <div className="border-b border-border bg-muted/40 p-4 sm:p-5"><h2 className="text-app-h2 font-semibold text-ink">Supplied bakery items</h2><p className="mt-1 text-app-sm text-muted-foreground">Aggregated from finalized Pie Day history.</p></div>
+          <Table className="min-w-[680px]">
+            <TableHeader className="bg-muted/40">
+              <TableRow><TableHead>Bakery item</TableHead><TableHead className="text-right">Quantity supplied</TableHead><TableHead className="text-right">Value</TableHead><TableHead>Latest event</TableHead></TableRow>
+            </TableHeader>
+            <TableBody>{items.map((item) => <TableRow key={item.item_id || item.item_name}><TableCell className="font-semibold text-ink">{item.item_name}</TableCell><TableCell className="text-right font-semibold tabular-nums text-warning">{item.quantity}</TableCell><TableCell className="text-right font-semibold tabular-nums text-success">${money(item.value)}</TableCell><TableCell className="text-muted-foreground">{item.last_event_date || 'Not recorded'}</TableCell></TableRow>)}</TableBody>
+          </Table>
+        </section>
+      ) : (
+        <StatePanel variant="empty" title="No finalized Pie Day items yet" description="Bakery quantities will appear after a Pie Day event is finalized." />
+      )}
+    </section>
+  );
 };
+
+const ReportMetric = ({ label, value, tone = 'warning' }) => (
+  <div className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5">
+    <p className="text-app-sm font-semibold text-muted-foreground">{label}</p>
+    <p className={`mt-2 text-3xl font-semibold tracking-tight ${tone === 'success' ? 'text-success' : 'text-warning'}`}>{value}</p>
+  </div>
+);
 
 export default InventoryReports;

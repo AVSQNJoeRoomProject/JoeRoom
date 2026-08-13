@@ -1,113 +1,139 @@
 {
-  "project_name": "Joe Room Manager",
-  "theme": {
+  "project_name": "JoeRoom Manager",
+  "stage": "shared-foundation",
+  "scope": "Shared UI foundation for the local-first touch-screen counter and committee application.",
+  "operational_system": {
     "mode": "light",
-    "rationale": "Light mode is mandatory for shared tablet kiosks to reduce overhead glare and hide fingerprint smudges, providing maximum legibility for fast scanning."
-  },
-  "typography": {
-    "strategy": "Soft Utility / High-Legibility POS",
-    "heading_font": "Outfit",
-    "body_font": "DM Sans",
-    "rules": {
-      "h1": "text-4xl sm:text-5xl tracking-tight font-bold text-slate-900",
-      "h2": "text-2xl sm:text-3xl tracking-tight font-semibold text-slate-800",
-      "h3": "text-xl sm:text-2xl font-medium text-slate-800",
-      "body": "text-lg md:text-xl leading-relaxed text-slate-600",
-      "small_caps": "text-sm font-bold tracking-[0.15em] uppercase text-slate-500",
-      "button_text": "text-xl md:text-2xl font-semibold"
+    "visual_language": "Vivid counter palette: dark readable ink, a soft lilac canvas, warm working surfaces, cobalt primary actions, and distinct feature accents.",
+    "surface_target": {
+      "width_px": 1280,
+      "height_px": 853,
+      "layout_rule": "Treat 1280x853 as the compact desktop Surface target. Keep page content inside a centered 1280px maximum and use deliberate desktop gutters."
     },
-    "forbidden_fonts": ["Inter", "Roboto", "Open Sans", "Lato"]
+    "scroll_root": "A page surface owns one vertical scroll root. The app shell does not create a second document scroll path."
   },
-  "colors": {
-    "archetype": "Organic & Earthy / Tactical POS",
-    "palette": {
-      "background": "#F8FAFC",
-      "surface": "#FFFFFF",
-      "primary": "#059669",
-      "primary_hover": "#047857",
-      "secondary": "#475569",
-      "accent": "#F59E0B",
-      "error": "#EF4444",
-      "text_main": "#0F172A",
-      "text_muted": "#64748B",
-      "border": "#E2E8F0"
-    },
-    "contrast_rules": {
-      "button_text": "Must use pure white (#FFFFFF) against primary or error colors.",
-      "disabled_state": "opacity-50 cursor-not-allowed bg-slate-200 text-slate-400"
-    }
-  },
-  "layouts": {
-    "global_spacing": "Generous scaling: use p-6, p-8, p-12 to ensure huge touch targets. Elements must never feel cramped.",
-    "screen_employee_select": {
-      "type": "Split View",
-      "left": "col-span-8: Grid of large employee cards (h-24).",
-      "right": "col-span-4: Large A-Z alphabet scrubber or numeric PIN pad for Committee login."
-    },
-    "screen_ordering": {
-      "type": "Bento Grid POS Layout",
-      "structure": "grid-cols-12 h-screen overflow-hidden",
-      "categories_pane": "col-span-3 h-full overflow-y-auto border-r border-slate-200 bg-white p-4 space-y-4",
-      "menu_pane": "col-span-6 h-full overflow-y-auto bg-slate-50 p-6 grid grid-cols-2 lg:grid-cols-3 gap-6",
-      "cart_pane": "col-span-3 h-full bg-white border-l border-slate-200 flex flex-col shadow-[-4px_0_24px_rgba(0,0,0,0.02)]",
-      "cart_footer": "mt-auto p-6 bg-slate-50 border-t border-slate-200"
-    },
-    "components": {
-      "touch_targets": "Minimum 56px height (h-14) for ALL interactive elements. Preferred h-16 or h-20 for core actions.",
-      "cards": "bg-white rounded-2xl border border-slate-200 shadow-sm transition-all active:scale-[0.98] active:bg-slate-50",
-      "primary_button": "w-full h-20 bg-emerald-600 text-white text-2xl font-bold rounded-2xl shadow-[0_8px_16px_rgba(5,150,105,0.2)] active:scale-95 active:shadow-none transition-all",
-      "category_pill": "h-16 flex items-center justify-start px-6 rounded-xl font-medium text-lg border-2 transition-all data-[state=active]:border-emerald-500 data-[state=active]:bg-emerald-50 data-[state=inactive]:border-transparent data-[state=inactive]:bg-slate-100"
-    }
-  },
-  "visual_enhancers": {
-    "surfaces": "Neumorphic 'Tactile' variants for buttons: sharp 1px borders combined with soft ambient shadows to make buttons look physically pressable.",
-    "feedback": "Use full-screen overlay (bg-white/95 backdrop-blur-sm) with massive staggered animations for the Green Tick Success screen.",
-    "icons": "Use 'lucide-react' with large sizing (w-8 h-8 or w-10 h-10). Stroke width 2.5 for clarity."
-  },
-  "motion": {
-    "interactive": "Every touchable element MUST have an 'active:scale-95' or 'active:scale-98' class to simulate a physical button press.",
-    "page_transitions": "Slide up and fade in (duration-300 ease-out) for new screens.",
-    "cart_items": "Animate new items dropping into the cart using Framer Motion (layout, initial opacity-0 y-4, animate opacity-100 y-0)."
-  },
-  "media": {
-    "image_urls": {
-      "idle_screensaver": {
-        "url": "https://images.unsplash.com/photo-1511081692775-05d0f180a065?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjd8MHwxfHNlYXJjaHwxfHxjb2ZmZWUlMjBzaG9wJTIwY291bnRlciUyMHBhc3RyeXxlbnwwfHx8fDE3ODQyNTA1MDZ8MA&ixlib=rb-4.1.0&q=85",
-        "description": "Premium cafe interior to be used as a dimmed background image with an overlay for the idle/screensaver state.",
-        "usage": "Use with bg-black/40 overlay. White huge text over it to 'Tap anywhere to start'."
+  "tokens": {
+    "colors": {
+      "ink": "#10213A",
+      "canvas": "#F6F2FA",
+      "surface": "#FFFCF7",
+      "primary": "#2255E6",
+      "semantic": {
+        "credit_blue": "#0077A3",
+        "overdue_crimson": "#BE184A",
+        "success_emerald": "#007A52",
+        "warning_amber": "#9B4900",
+        "beer_shout_teal": "#007A80",
+        "pie_day_berry": "#A6185B"
+      },
+      "feature": {
+        "catalog_violet": "#7341CA",
+        "people_magenta": "#C4377E",
+        "inventory_teal": "#007E6C",
+        "finance_indigo": "#5B40C4",
+        "reports_cyan": "#0074A4",
+        "settings_slate": "#566075"
+      },
+      "chart": {
+        "chart_1": "#2255E6",
+        "chart_2": "#007E6C",
+        "chart_3": "#7341CA",
+        "chart_4": "#9B4900",
+        "chart_5": "#BE184A"
+      },
+      "supporting": {
+        "muted_surface": "#F3EDF7",
+        "muted_ink": "#4D5267",
+        "border": "#DACFE7",
+        "input_border": "#8B7E99",
+        "focus_ring": "#2255E6"
       }
+    },
+    "typography": {
+      "heading_font": "Outfit",
+      "body_font": "DM Sans",
+      "scale": {
+        "display": "28px / 1.10",
+        "h1": "28px / 1.10",
+        "h2": "22px / 1.20",
+        "h3": "18px / 1.25",
+        "heading": "22px / 1.20",
+        "subheading": "18px / 1.25",
+        "body": "16px / 1.45",
+        "label": "13px / 1.25",
+        "caption": "12px / 1.30"
+      },
+      "money": "Use .money, .tabular-money, or .tabular-nums for aligned financial values."
+    },
+    "spacing": {
+      "unit": "4px",
+      "page_gutter": "16px mobile, 24px tablet, 32px desktop",
+      "compact_surface_block": "16px to 20px",
+      "control_gap": "8px to 12px",
+      "panel_gap": "16px to 24px"
+    },
+    "radius": {
+      "panel": "18px",
+      "control": "14px",
+      "status": "999px",
+      "rule": "Pills are reserved for statuses. Panels and controls use the named panel and control radii."
+    },
+    "shadows": {
+      "panel": "Low-contrast lift for warm working surfaces",
+      "control": "Short, restrained pressable elevation",
+      "floating": "Reserved for overlays and dialogs"
+    },
+    "z_layers": {
+      "base": 0,
+      "sticky": 20,
+      "header": 30,
+      "popover": 40,
+      "overlay": 50,
+      "modal": 60,
+      "toast": 70
+    },
+    "motion": {
+      "fast": "180ms",
+      "standard": "200ms",
+      "slow": "220ms",
+      "properties": "Explicit transform, opacity, color, background-color, border-color, and box-shadow transitions only.",
+      "reduced_motion": "Collapse transitions and animations to near-instant feedback and disable smooth scrolling."
     }
   },
-  "3d_libraries": {
-    "strategy": "Not recommended for this POS context due to performance and tablet constraints. Rely on crisp 2D geometry and CSS animations.",
-    "libraries": []
+  "interaction_safety": {
+    "minimum_control_size": "56px for important and native controls",
+    "focus_visible": "3px vivid cobalt focus ring with a 2px offset",
+    "selection": "Application text remains selectable, including body copy and form values.",
+    "pointer_behavior": "No global pointer interception. Touch action is limited to native control manipulation and page scrolling."
   },
-  "accessibility": {
-    "contrast": "Ensure pure white text on emerald backgrounds passes APCA.",
-    "touch": "No elements smaller than 48x48px. Minimum height for all interactables is 56px.",
-    "visual_cues": "Do not rely on color alone for blacklisted employees. Add an icon and clear 'Account Locked' text.",
-    "testing": "All interactive elements must include data-testid (e.g., data-testid='category-btn-chocolate', data-testid='checkout-button')."
+  "components": {
+    "page_container": {
+      "legacy_contract": "children remains the only required prop.",
+      "optional_props": ["as", "className", "contentClassName"],
+      "layout": "Provides the single page scroll root, a centered 1280px content maximum, and compact Surface gutters."
+    },
+    "app_header": {
+      "legacy_contract": "title, actions, and showClock remain supported.",
+      "optional_props": ["brandLabel", "showBrand", "locale", "className"],
+      "layout": "Uses a compact identity row, optional action area, and optional local clock without forcing page-specific actions."
+    }
   },
-  "instructions_to_main_agent": {
-    "setup": "Install lucide-react, framer-motion, date-fns, sonner, clsx, tailwind-merge.",
-    "architecture": "Build a robust cart state context. Implement the 60-second auto-reset using a global timeout hook that resets on any touch event.",
-    "ui_components": "Do not build raw <select> elements. Use Shadcn-like customized large touch variants. For numbers/pins, build a custom on-screen numpad component.",
-    "banned_elements": "Do not use standard web scrollbars. Use custom thin hidden scrollbars or no scrollbars with touch-pan functionality. No double-clicks. No hovers (tablet first)."
+  "icons": {
+    "library": "lucide-react",
+    "policy": "Keep the existing Lucide icon family. No new icon dependency or asset is part of the shared foundation."
   },
-  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
-    "You tend to converge toward generic, 'on distribution' outputs. In frontend design, this creates what users call the 'AI slop' aesthetic. Avoid this: make creative, distinctive frontends that surprise and delight.",
-    "Dark colors look good when used independently without gradients. DO NOT use dark colors as gradients.",
-    "Don't make generic centered layouts, simplistic gradients, and uniform styling.",
-    "Create depth through layered design elements with z-index hierarchy.",
-    "Use glass-morphism effects with backdrop filters (12-24px blur) sparingly, mostly for overlays/modals.",
-    "You MUST NOT apply universal transition. Eg: `transition: all`. This results in breaking transforms. Always add transitions for specific interactive elements like button, input excluding transforms.",
-    "You MUST NOT center align the app container, ie do not add `.App { text-align: center; }` in the css file. This disrupts the human natural reading flow of text.",
-    "Always use modern button styles like pill-shaped, or sharp button with interaction animations & color relevant to the app style.",
-    "NEVER: use AI assistant Emoji characters like 🤖🧠💭💡🔮🎯 etc for icons. Use lucide-react.",
-    "Every interaction needs micro-animations - especially active states for tablets.",
-    "Use 2-3x more spacing than feels comfortable. Cramped designs look cheap.",
-    "Missing categories (especially sponsor logos) = main agent will use placeholder text which is FORBIDDEN. Only use the provided Unsplash URLs.",
-    "Prioritize using pre-existing components from src/components/ui when applicable.",
-    "Use `sonner` for toasts."
-  ]
+  "dependencies_and_assets": {
+    "status": "No dependencies, assets, package files, generated files, or builds were added or changed."
+  },
+  "migration_notes": [
+    "The shared foundation centralizes the vivid palette while preserving the existing dark typography and type hierarchy.",
+    "Existing PageContainer and AppHeader callers continue to work without prop changes.",
+    "Use semantic credit, overdue, success, warning, Beer Shout, and Pie Day tokens for meaning; use feature accents only to distinguish work areas."
+  ],
+  "verification": {
+    "requested": "git diff --check",
+    "contrast": "Dark and supporting text plus all solid semantic and feature colors meet WCAG AA contrast on the intended light surfaces.",
+    "tests": "Focused ordering, committee-home, and status-badge suites passed: 3 suites and 9 tests.",
+    "build": "Frontend production build compiled successfully."
+  }
 }

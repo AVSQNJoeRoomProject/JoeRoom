@@ -14,6 +14,36 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Functional reliability audit - 13 August 2026
+
+- **Purpose:** Corrected five confirmed workflow failures found while exercising JoeRoom from staff and committee perspectives: dialog dropdowns hidden behind modals, startup failures being mistaken for incomplete setup, Escape leaving the ordering screen instead of closing Browse, direct Pie Day entry without a selected card crashing the app, and same-employee order edits using a stale balance.
+- **Data safety:** Same-employee order edits now re-read the employee after reversing the saved order, so the replacement total is applied to the current balance. No database schema, frozen billing snapshot, exported order, or installed JoeRoom data was changed. The intentional duplicate employee card in Recently used and the full directory was preserved.
+- **Verification:** The safe temporary-database backend suites passed (58 tests), all frontend suites passed across the consolidated and focused runs (32 suites/107 tests), the production build compiled, and `git diff --check` passed. Isolated browser QA confirmed a dialog dropdown at layer 65 was the clickable top element and confirmed balances of $1.50 after a same-employee edit and $0.50 after deleting the replacement order.
+- **QA boundary:** First-run setup, staff ordering, employee management, inventory transfer, billing freeze/post-freeze purchasing, settings, committee navigation, and key Pie Day controls were exercised against a disposable SQLite database. Gmail/OAuth delivery, a real completed Master workbook, packaging, and the installed Surface app were not exercised.
+
+## Vibrant semantic color refresh - 12 August 2026
+
+- **Purpose:** Rebalanced the light interface with a soft lilac canvas, warm working surfaces, a brighter cobalt primary, and distinct work-area accents while preserving the existing dark text and typography hierarchy.
+- **Affected areas:** Updated the shared color tokens, chart palette, documented design system, and committee-home work-area icon accents. Credit, overdue, warning, success, Beer Shout, and Pie Day retain distinct semantic meanings.
+- **Preserved behaviour:** No routes, APIs, payloads, touch-target sizes, business logic, billing rules, inventory rules, Pie Day lifecycle rules, or database schema changed.
+- **Verification:** All audited text and solid-color combinations meet WCAG AA contrast; focused ordering, committee-home, and status-badge tests passed (3 suites/9 tests); and the frontend production build compiled successfully.
+- **QA safety:** Browser QA was stopped when temporary-database isolation could not be confirmed. No successful mutation or database write was completed during that attempt.
+
+## Surface Go 3 frontend redesign - 12 August 2026
+
+- **Purpose:** Completed a full React UI and shared-component redesign for the Surface Go 3 with a light cobalt local-first visual system, touch controls of at least 56px, and clearer status, credit, and overdue semantics.
+- **Affected areas:** Updated the entire React UI and shared component system across first-run setup, employee selection and ordering, committee administration, inventory/restock, billing/reporting, Pie Day, settings, dialogs, loading/error/empty states, focus handling, and searchable keyboard listboxes.
+- **Preserved behaviour:** Employee ordering, committee admin, inventory/restock, billing/reporting, Pie Day, settings, existing routes, APIs, payloads, test IDs, and business rules remain preserved.
+- **Workflow and data safety:** No backend or database schema was changed, and no installed or live database was touched. The redesign does not change stored data, APIs, payloads, or business rules.
+- **Browser verification:** QA used a brand-new temporary workspace SQLite database only at 1280x853 and 1920x1080. It exercised first-run setup; employee selection, credit, and blacklist; a $5 order; hardware-key PIN login; committee dashboard; billing-confirmation Escape/focus return; Inventory SearchableSelect arrow selection; Pie Day setup; Settings/Escape navigation; touch-target measurement; and horizontal-overflow checks. No browser console errors were found.
+- **Automated verification:** The complete frontend suite passed (30 suites/101 tests), the production build compiled successfully with no warnings, the release-note guardrail tests passed (5/5), and the focused SurfaceUpdateNotesDialog test passed (1/1).
+
+## Pie Day review view separation - 12 August 2026
+
+- **Purpose:** Fixed Pie Day review tabs so Aggregate review shows only combined bakery quantities and totals, while Individual orders shows only per-employee orders.
+- **Safety impact:** No API, data, or lifecycle behaviour changed.
+- **Verification:** The focused `PieDayAdmin` test suite passed (6/6).
+
 ## Pie Day bakery workflow — 7 August 2026
 
 - **Purpose:** Replace the shared Tuesday Pie Day workbook with a controlled, shared-laptop workflow inside JoeRoom.
@@ -119,6 +149,34 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.2.0",
+      "releasedOn": "2026-08-13",
+      "major": [
+        {
+          "title": "A clearer Surface Go 3 experience",
+          "bullets": [
+            "Larger touch controls, more readable supporting text, and clearer warning and feature colors make everyday actions easier to understand.",
+            "Guided workflows now connect ordering, Pie Day, stock, billing, and reports more clearly.",
+            "Clearer loading, error, empty-state, dialog, and focus feedback helps staff recover and stay oriented."
+          ]
+        }
+      ],
+      "minor": [
+        {
+          "text": "Pie Day review tabs now separate combined bakery totals from individual employee orders.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Dropdowns, startup retry, Browse Escape, Pie Day entry, and same-employee order edits now recover correctly without balance errors.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.1.2",
       "releasedOn": "2026-08-11",

@@ -1,5 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { Check, Crop, Plus, RotateCcw, X } from 'lucide-react';
+import { Check, Crop, RotateCcw } from 'lucide-react';
+import { Button } from './ui/button';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
+import { StatusBadge } from './ui/StatusBadge';
 
 const cropImage = (sourceData, crop, name) => new Promise((resolve, reject) => {
   const image = new Image();
@@ -20,23 +23,62 @@ export default function ReceiptCropper({ receipt, onSave, onClose }) {
   const [start, setStart] = useState(null);
   const [draft, setDraft] = useState(null);
   const [regions, setRegions] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [cropError, setCropError] = useState('');
 
   const pointerPosition = (event) => {
+    if (!imageRef.current) return { x: 0, y: 0 };
     const bounds = imageRef.current.getBoundingClientRect();
     return { x: Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width)), y: Math.min(1, Math.max(0, (event.clientY - bounds.top) / bounds.height)) };
   };
-  const begin = (event) => { event.currentTarget.setPointerCapture?.(event.pointerId); const point = pointerPosition(event); setStart(point); setDraft({ left: point.x, top: point.y, width: 0, height: 0 }); };
-  const move = (event) => { if (!start) return; const point = pointerPosition(event); setDraft({ left: Math.min(start.x, point.x), top: Math.min(start.y, point.y), width: Math.abs(point.x - start.x), height: Math.abs(point.y - start.y) }); };
-  const finish = () => { if (draft?.width > 0.08 && draft?.height > 0.08) setRegions(previous => [...previous, draft]); setStart(null); setDraft(null); };
-  const save = async () => {
-    const parts = await Promise.all(regions.map((region, index) => cropImage(receipt.file_data, region, `${receipt.file_name.replace(/\.[^.]+$/, '')} — receipt ${index + 1}.jpg`)));
-    onSave(parts);
+
+  const begin = (event) => {
+    if (saving) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    const point = pointerPosition(event);
+    setStart(point);
+    setDraft({ left: point.x, top: point.y, width: 0, height: 0 });
+    setCropError('');
   };
-  return <div className="fixed inset-0 z-[70] flex items-end bg-black/60 sm:items-center sm:justify-center sm:p-5">
-    <div className="max-h-dvh w-full overflow-y-auto rounded-t-3xl bg-white p-5 sm:max-w-4xl sm:rounded-3xl sm:p-6" style={{ WebkitOverflowScrolling: 'touch' }}>
-      <div className="flex items-start justify-between gap-4"><div><p className="text-sm font-bold uppercase tracking-wide text-emerald-700">Prepare receipt photo</p><h2 className="text-2xl font-bold text-slate-900" style={{ fontFamily: 'Outfit' }}>Mark each receipt in this photo</h2><p className="mt-1 text-sm text-slate-600">Drag a box around one receipt, then repeat for every receipt visible. JoeRoom will read each box separately.</p></div><button data-escape-close onClick={onClose} className="rounded-xl p-3 text-slate-500"><X /></button></div>
-      <div className="mt-5 overflow-auto rounded-2xl bg-slate-950 p-3"><div className="relative mx-auto w-fit touch-none" onPointerDown={begin} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish}><img ref={imageRef} src={receipt.file_data} alt="Receipt to crop" draggable="false" className="block max-h-[58dvh] max-w-full select-none" />{regions.map((region, index) => <div key={index} className="pointer-events-none absolute border-4 border-emerald-400 bg-emerald-400/10" style={{ left: `${region.left * 100}%`, top: `${region.top * 100}%`, width: `${region.width * 100}%`, height: `${region.height * 100}%` }}><span className="absolute -top-7 left-0 rounded bg-emerald-500 px-2 py-1 text-xs font-bold text-white">Receipt {index + 1}</span></div>)}{draft && <div className="pointer-events-none absolute border-4 border-blue-400 bg-blue-400/10" style={{ left: `${draft.left * 100}%`, top: `${draft.top * 100}%`, width: `${draft.width * 100}%`, height: `${draft.height * 100}%` }} />}</div></div>
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><p className="text-sm text-slate-600"><strong>{regions.length}</strong> receipt area{regions.length === 1 ? '' : 's'} marked.</p><div className="grid grid-cols-2 gap-2 sm:flex"><button onClick={() => setRegions([])} className="min-h-12 rounded-xl border border-slate-300 px-4 font-bold text-slate-700"><RotateCcw className="mr-1 inline h-4 w-4" />Start again</button><button disabled={!regions.length} onClick={save} className="min-h-12 rounded-xl bg-emerald-600 px-5 font-bold text-white disabled:opacity-50"><Check className="mr-1 inline h-4 w-4" />Use {regions.length || ''} crop{regions.length === 1 ? '' : 's'}</button></div></div>
-    </div>
-  </div>;
+
+  const move = (event) => {
+    if (!start || saving) return;
+    const point = pointerPosition(event);
+    setDraft({ left: Math.min(start.x, point.x), top: Math.min(start.y, point.y), width: Math.abs(point.x - start.x), height: Math.abs(point.y - start.y) });
+  };
+
+  const finish = () => {
+    if (draft?.width > 0.08 && draft?.height > 0.08) {
+      setRegions(previous => [...previous, draft]);
+    } else if (draft) {
+      setCropError('Make the crop box larger to mark a receipt.');
+    }
+    setStart(null);
+    setDraft(null);
+  };
+
+  const save = async () => {
+    if (!regions.length || saving) return;
+    setSaving(true);
+    setCropError('');
+    try {
+      const parts = await Promise.all(regions.map((region, index) => cropImage(receipt.file_data, region, `${receipt.file_name.replace(/\.[^.]+$/, '')} — receipt ${index + 1}.jpg`)));
+      onSave(parts);
+    } catch (error) {
+      setCropError('The selected receipt areas could not be prepared. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
+      <DialogContent className="max-w-5xl overflow-hidden p-0 [&>button[aria-label='Close dialog']]:hidden" onEscapeKeyDown={(event) => { if (saving) event.preventDefault(); }} onPointerDownOutside={(event) => { if (saving) event.preventDefault(); }}>
+        <div className="flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col">
+          <DialogHeader className="relative border-b border-border px-6 pb-4 pt-6 pr-24"><div className="flex items-start gap-3"><div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-control bg-success/10 text-success"><Crop className="h-6 w-6" /></div><div><DialogTitle>Mark each receipt in this photo</DialogTitle><DialogDescription>Drag a box around one receipt, then repeat for every receipt visible. JoeRoom will read each box separately.</DialogDescription></div></div><DialogClose asChild><Button type="button" variant="ghost" data-escape-close disabled={saving} aria-label="Close receipt cropper" className="absolute right-4 top-4">Close</Button></DialogClose></DialogHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"><div className="rounded-panel border border-ink/20 bg-ink p-3 sm:p-4"><div className="relative mx-auto w-fit touch-none" role="application" aria-label="Receipt crop area" onPointerDown={begin} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish}><img ref={imageRef} src={receipt.file_data} alt="Receipt to crop" draggable="false" className="block max-h-[56dvh] max-w-full select-none object-contain" />{regions.map((region, index) => <div key={index} className="pointer-events-none absolute border-4 border-success bg-success/10" style={{ left: `${region.left * 100}%`, top: `${region.top * 100}%`, width: `${region.width * 100}%`, height: `${region.height * 100}%` }}><span className="absolute -top-8 left-0 rounded-control bg-success px-2 py-1 text-xs font-semibold text-white">Receipt {index + 1}</span></div>)}{draft && <div className="pointer-events-none absolute border-4 border-primary bg-primary/10" style={{ left: `${draft.left * 100}%`, top: `${draft.top * 100}%`, width: `${draft.width * 100}%`, height: `${draft.height * 100}%` }} />}</div></div><div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><StatusBadge variant={regions.length ? 'success' : 'neutral'}>{regions.length} receipt area{regions.length === 1 ? '' : 's'} marked</StatusBadge>{cropError && <p role="alert" className="mt-2 text-sm text-overdue">{cropError}</p>}</div><DialogFooter><Button type="button" variant="outline" onClick={() => setRegions([])} disabled={saving}><RotateCcw className="h-4 w-4" /> Start again</Button><Button type="button" onClick={save} disabled={!regions.length} loading={saving} loadingLabel="Preparing" className="bg-success text-white hover:bg-success/90"><Check className="h-4 w-4" /> Use {regions.length || ''} crop{regions.length === 1 ? '' : 's'}</Button></DialogFooter></div></div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
 }

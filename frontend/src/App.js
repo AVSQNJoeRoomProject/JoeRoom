@@ -4,6 +4,10 @@ import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import axios from 'axios';
 import { Toaster } from 'sonner';
 import { SessionProvider } from './contexts/SessionContext';
+import PageContainer from './components/layout/PageContainer';
+import AppHeader from './components/layout/AppHeader';
+import StatusBadge from './components/ui/StatusBadge';
+import { CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react';
 
 // Pages
 import SetupWizard from './pages/SetupWizard';
@@ -33,30 +37,90 @@ const API = `${BACKEND_URL}/api`;
 function App() {
   const [setupCompleted, setSetupCompleted] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [setupStatusUnavailable, setSetupStatusUnavailable] = useState(false);
 
   useEffect(() => {
     checkSetupStatus();
   }, []);
 
   const checkSetupStatus = async () => {
-  try {
-    const response = await axios.get(`${API}/setup/status`);
-    setSetupCompleted(response.data.setup_completed);
-  } catch (error) {
-    console.error('Failed to check setup status:', error);
-    setSetupCompleted(false);
-  } finally {
-    setLoading(false);
-  }
-};
+    setLoading(true);
+    setSetupCompleted(null);
+    setSetupStatusUnavailable(false);
+
+    try {
+      const response = await axios.get(`${API}/setup/status`);
+      setSetupCompleted(response.data.setup_completed);
+    } catch (error) {
+      console.error('Failed to check setup status:', error);
+      setSetupCompleted(null);
+      setSetupStatusUnavailable(true);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="text-2xl text-slate-600 font-semibold" style={{fontFamily: 'Outfit'}}>
-          Loading Joe Room Manager...
-        </div>
-      </div>
+      <PageContainer
+        as="main"
+        className="bg-canvas"
+        contentClassName="flex min-h-[100dvh] flex-col justify-center"
+      >
+        <AppHeader title="Opening workspace" showClock={false} />
+        <section
+          className="mx-auto flex w-full max-w-md items-center gap-4 rounded-panel border border-border bg-surface p-5 shadow-panel sm:p-6"
+          aria-labelledby="app-loading-title"
+        >
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-control bg-primary/10 text-primary">
+            <LoaderCircle className="h-7 w-7 animate-spin" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <StatusBadge variant="primary">Local workspace</StatusBadge>
+            <h2 id="app-loading-title" className="mt-3 text-app-h2 font-semibold text-ink">
+              Opening JoeRoom
+            </h2>
+            <p className="mt-1 text-sm leading-6 text-muted-foreground" role="status" aria-live="polite">
+              Checking setup status. This will only take a moment.
+            </p>
+          </div>
+        </section>
+      </PageContainer>
+    );
+  }
+
+  if (setupStatusUnavailable) {
+    return (
+      <PageContainer
+        as="main"
+        className="bg-canvas"
+        contentClassName="flex min-h-[100dvh] flex-col justify-center"
+      >
+        <AppHeader title="Workspace unavailable" showClock={false} />
+        <section
+          className="mx-auto w-full max-w-md rounded-panel border border-overdue/20 bg-surface p-5 shadow-panel sm:p-6"
+          aria-labelledby="app-unavailable-title"
+        >
+          <div className="flex h-14 w-14 items-center justify-center rounded-control bg-overdue/10 text-overdue">
+            <CircleAlert className="h-7 w-7" aria-hidden="true" />
+          </div>
+          <StatusBadge variant="danger" className="mt-4">Status unavailable</StatusBadge>
+          <h2 id="app-unavailable-title" className="mt-3 text-app-h2 font-semibold text-ink">
+            JoeRoom cannot confirm setup status
+          </h2>
+          <p className="mt-2 text-sm leading-6 text-muted-foreground" role="alert" aria-live="assertive">
+            The local JoeRoom service is unavailable right now. Your setup has not been marked incomplete.
+          </p>
+          <button
+            type="button"
+            onClick={checkSetupStatus}
+            className="mt-5 flex min-h-14 w-full items-center justify-center gap-2 rounded-control bg-primary px-5 text-base font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+          >
+            <RefreshCw className="h-5 w-5" aria-hidden="true" />
+            Try again
+          </button>
+        </section>
+      </PageContainer>
     );
   }
 
@@ -66,7 +130,7 @@ function App() {
         <HashRouter>
           <EscapeNavigation />
           <Routes>
-            {!setupCompleted ? (
+            {setupCompleted === false ? (
               <>
                 <Route
                   path="/setup"

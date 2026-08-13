@@ -1,33 +1,59 @@
-import React, { useEffect, useMemo, useState } from "react";
-import axios from "axios";
-import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Download, Mail, Search, TrendingDown, TrendingUp, X } from "lucide-react";
-import { toast } from "sonner";
-import { getPieDayHistory } from "../features/pieDay/pieDayApi";
-import { buildPieDayReport } from "../features/pieDay/pieDayReportData";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import axios from 'axios';
+import { useNavigate } from 'react-router-dom';
+import { ArrowLeft, Download, Mail, Search, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { toast } from 'sonner';
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || "http://127.0.0.1:8000";
+import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
+import { SearchableSelect } from '../components/ui/SearchableSelect';
+import { SegmentedControl } from '../components/ui/SegmentedControl';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
+import { StatePanel } from '../components/ui/StatePanel';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table';
+import { getPieDayHistory } from '../features/pieDay/pieDayApi';
+import { buildPieDayReport } from '../features/pieDay/pieDayReportData';
+
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
 const isoDate = (date) => date.toISOString().slice(0, 10);
-const paramsFor = (filters) => Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== "" && value !== undefined));
+const paramsFor = (filters) => Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== '' && value !== undefined));
 const money = (value) => Number(value || 0).toFixed(2);
+
+const Amount = ({ value, className = '' }) => {
+  const amount = Number(value || 0);
+  const credit = amount < 0;
+  return (
+    <span className={`tabular-nums ${className} ${credit ? 'text-credit' : ''}`} aria-label={credit ? `Credit -$${Math.abs(amount).toFixed(2)}` : `$${amount.toFixed(2)}`}>
+      {credit ? `-$${Math.abs(amount).toFixed(2)}` : `$${amount.toFixed(2)}`}
+    </span>
+  );
+};
 
 const SalesReports = () => {
   const navigate = useNavigate();
   const [analysis, setAnalysis] = useState(null);
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [reportError, setReportError] = useState(false);
   const [sending, setSending] = useState(false);
-  const [filters, setFilters] = useState({ start_date: "", end_date: "", employee_query: "", item_query: "", category: "", discounted: "" });
-  const [reportTab, setReportTab] = useState("sales");
+  const [downloading, setDownloading] = useState(false);
+  const [cycleLoading, setCycleLoading] = useState(false);
+  const [filters, setFilters] = useState({ start_date: '', end_date: '', employee_query: '', item_query: '', category: '', discounted: '' });
+  const [reportTab, setReportTab] = useState('sales');
   const [pieDayHistory, setPieDayHistory] = useState([]);
   const [pieDayLoaded, setPieDayLoaded] = useState(false);
   const [pieDayLoading, setPieDayLoading] = useState(false);
   const [pieDayError, setPieDayError] = useState(false);
-  const [pieDayFilters, setPieDayFilters] = useState({ start_date: "", end_date: "" });
+  const [pieDayFilters, setPieDayFilters] = useState({ start_date: '', end_date: '' });
+  const sendingRef = useRef(false);
+  const downloadingRef = useRef(false);
+  const cycleLoadingRef = useRef(false);
 
   const load = async (activeFilters) => {
     setLoading(true);
+    setReportError(false);
     try {
       const reportFilters = { start_date: activeFilters.start_date, end_date: activeFilters.end_date };
       const [analysisResponse, logResponse] = await Promise.all([
@@ -37,15 +63,19 @@ const SalesReports = () => {
       setAnalysis(analysisResponse.data);
       setLogs(logResponse.data);
     } catch (error) {
-      toast.error("Could not load the sales analysis");
+      setReportError(true);
+      toast.error('Could not load the sales analysis');
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => { load({ start_date: "", end_date: "", employee_query: "", item_query: "", category: "", discounted: "" }); }, []); // Initial committee overview.
+  useEffect(() => {
+    load({ start_date: '', end_date: '', employee_query: '', item_query: '', category: '', discounted: '' });
+  }, []);
 
-  const loadPieDayReport = async () => {
+  const loadPieDayReport = useCallback(async () => {
+    if (pieDayLoading) return;
     setPieDayLoading(true);
     setPieDayError(false);
     try {
@@ -54,116 +84,345 @@ const SalesReports = () => {
       setPieDayLoaded(true);
     } catch (error) {
       setPieDayError(true);
-      toast.error("Could not load Pie Day history");
+      toast.error('Could not load Pie Day history');
     } finally {
       setPieDayLoading(false);
     }
-  };
+  }, [pieDayLoading]);
 
   useEffect(() => {
-    if (reportTab === "pie-day" && !pieDayLoaded && !pieDayLoading && !pieDayError) loadPieDayReport();
-  }, [reportTab, pieDayLoaded, pieDayLoading, pieDayError]);
+    if (reportTab === 'pie-day' && !pieDayLoaded && !pieDayLoading && !pieDayError) loadPieDayReport();
+  }, [reportTab, pieDayLoaded, pieDayLoading, pieDayError, loadPieDayReport]);
 
   const categories = useMemo(() => [...new Set((analysis?.items || []).map((item) => item.category))].sort(), [analysis]);
+  const categoryOptions = useMemo(() => [
+    { value: '', label: 'All categories' },
+    ...categories.map((category) => ({ value: category, label: category })),
+  ], [categories]);
   const pieDayReport = useMemo(() => buildPieDayReport(pieDayHistory, pieDayFilters), [pieDayHistory, pieDayFilters]);
+
   const setPreset = (name) => {
     const now = new Date();
-    if (name === "all") return setFilters((current) => ({ ...current, start_date: "", end_date: "" }));
+    if (name === 'all') return setFilters((current) => ({ ...current, start_date: '', end_date: '' }));
     const start = new Date(now);
-    if (name === "week") start.setDate(now.getDate() - 6);
-    if (name === "month") start.setDate(1);
+    if (name === 'week') start.setDate(now.getDate() - 6);
+    if (name === 'month') start.setDate(1);
     setFilters((current) => ({ ...current, start_date: isoDate(start), end_date: isoDate(now) }));
   };
+
   const setCurrentBillingCycle = async () => {
+    if (cycleLoading || cycleLoadingRef.current) return;
+    cycleLoadingRef.current = true;
+    setCycleLoading(true);
     try {
       const response = await axios.get(`${API}/billing/cycles/current`);
-      setFilters((current) => ({ ...current, start_date: response.data.start_date || "", end_date: response.data.end_date || "" }));
-    } catch (error) { toast.error("Could not load the current billing period"); }
+      setFilters((current) => ({ ...current, start_date: response.data.start_date || '', end_date: response.data.end_date || '' }));
+    } catch (error) {
+      toast.error('Could not load the current billing period');
+    } finally {
+      cycleLoadingRef.current = false;
+      setCycleLoading(false);
+    }
   };
+
   const downloadPdf = async () => {
+    if (downloading || downloadingRef.current) return;
+    downloadingRef.current = true;
+    setDownloading(true);
     try {
       const response = await axios.get(`${API}/reports/sales/analysis.pdf`, {
         params: paramsFor({ start_date: filters.start_date, end_date: filters.end_date }),
-        responseType: "blob",
+        responseType: 'blob',
       });
-      const url = URL.createObjectURL(new Blob([response.data], { type: "application/pdf" }));
-      const link = document.createElement("a");
+      const url = URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
       link.href = url;
-      link.download = "JoeRoom Sales Analysis.pdf";
+      link.download = 'JoeRoom Sales Analysis.pdf';
       document.body.appendChild(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-    } catch (error) { toast.error("Could not download the sales report PDF"); }
+    } catch (error) {
+      toast.error('Could not download the sales report PDF');
+    } finally {
+      downloadingRef.current = false;
+      setDownloading(false);
+    }
   };
+
   const emailPdf = async () => {
+    if (sending || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     try {
       await axios.post(`${API}/reports/sales/analysis/email`, null, { params: paramsFor({ start_date: filters.start_date, end_date: filters.end_date }) });
-      toast.success("The summary report was emailed to the configured committee recipients");
+      toast.success('The summary report was emailed to the configured committee recipients');
     } catch (error) {
-      toast.error(error.response?.data?.detail || "Could not email the sales report");
-    } finally { setSending(false); }
+      toast.error(error.response?.data?.detail || 'Could not email the sales report');
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
   };
 
+  const reportModeOptions = [
+    { value: 'sales', label: <span data-testid="sales-reports-sales-tab">Joe Room sales</span> },
+    { value: 'pie-day', label: <span data-testid="sales-reports-pie-day-tab">Pie Day history</span> },
+  ];
+
   return (
-    <div className="h-dvh overflow-y-auto bg-slate-50 p-4 sm:p-8">
-      <div className="mx-auto max-w-7xl">
-        <button onClick={() => navigate("/committee-dashboard")} className="mb-6 flex items-center gap-2 text-lg font-semibold text-slate-600 hover:text-slate-900"><ArrowLeft className="h-6 w-6" /> Back to Dashboard</button>
-        <div className="mb-6 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between"><div><h1 className="text-3xl font-bold text-slate-900 sm:text-5xl" style={{ fontFamily: "Outfit" }}>Sales analysis</h1><p className="mt-2 text-slate-600">Find individual purchases, review all menu items, and prepare a committee-only summary.</p></div>{reportTab === "sales" && <div className="flex flex-wrap gap-2"><button onClick={downloadPdf} className="flex h-12 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 font-semibold text-slate-700"><Download className="h-5 w-5" /> Download PDF</button><button onClick={emailPdf} disabled={sending} className="flex h-12 items-center gap-2 rounded-xl bg-emerald-600 px-4 font-semibold text-white disabled:opacity-60"><Mail className="h-5 w-5" /> {sending ? "Sending…" : "Email report"}</button></div>}</div>
+    <div className="h-dvh overflow-y-auto overscroll-contain bg-canvas p-3 sm:p-5">
+      <main className="mx-auto max-w-7xl space-y-5 pb-8">
+        <header className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+          <div className="space-y-2">
+            <Button variant="ghost" size="sm" className="-ml-3 w-fit justify-start px-3 text-muted-foreground" onClick={() => navigate('/committee-dashboard')}>
+              <ArrowLeft aria-hidden="true" />
+              Back to dashboard
+            </Button>
+            <div>
+              <div className="flex flex-wrap items-center gap-3">
+                <h1 className="text-app-h1 font-semibold tracking-tight text-ink">Sales reports</h1>
+                <StatusBadge variant={reportTab === 'pie-day' ? 'warning' : 'primary'}>{reportTab === 'pie-day' ? 'Pie Day history' : 'Joe Room sales'}</StatusBadge>
+              </div>
+              <p className="mt-2 max-w-3xl text-app-sm leading-6 text-muted-foreground">Review committee-only purchase detail, item performance, and the finalized bakery history used in billing.</p>
+            </div>
+          </div>
+          {reportTab === 'sales' && (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" loading={downloading} loadingLabel="Downloading..." onClick={downloadPdf}>
+                <Download aria-hidden="true" />
+                Download PDF
+              </Button>
+              <Button variant="primary" loading={sending} loadingLabel="Sending..." onClick={emailPdf}>
+                <Mail aria-hidden="true" />
+                Email report
+              </Button>
+            </div>
+          )}
+        </header>
 
-        <section className="mb-6 flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm" role="tablist" aria-label="Sales report type"><button type="button" role="tab" aria-selected={reportTab === "sales"} data-testid="sales-reports-sales-tab" onClick={() => setReportTab("sales")} className={`min-h-12 rounded-xl px-5 font-bold ${reportTab === "sales" ? "bg-slate-800 text-white" : "text-slate-700 hover:bg-slate-100"}`}>Joe Room sales</button><button type="button" role="tab" aria-selected={reportTab === "pie-day"} data-testid="sales-reports-pie-day-tab" onClick={() => setReportTab("pie-day")} className={`min-h-12 rounded-xl px-5 font-bold ${reportTab === "pie-day" ? "bg-amber-600 text-white" : "text-slate-700 hover:bg-slate-100"}`}>Pie Day</button></section>
+        <SegmentedControl
+          name="sales-report-type"
+          ariaLabel="Sales report type"
+          value={reportTab}
+          onValueChange={setReportTab}
+          options={reportModeOptions}
+          className="max-w-xl"
+        />
 
-        {reportTab === "sales" && <section className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex flex-wrap gap-2"><button onClick={() => setPreset("all")} className="rounded-full bg-slate-100 px-3 py-2 text-sm font-semibold">All time</button><button onClick={() => setPreset("week")} className="rounded-full bg-slate-100 px-3 py-2 text-sm font-semibold">This week</button><button onClick={() => setPreset("month")} className="rounded-full bg-slate-100 px-3 py-2 text-sm font-semibold">This month</button><button onClick={setCurrentBillingCycle} className="rounded-full bg-slate-100 px-3 py-2 text-sm font-semibold">Current billing cycle</button></div><div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5"><input type="date" value={filters.start_date} onChange={(event) => setFilters({ ...filters, start_date: event.target.value })} className="h-12 rounded-xl border border-slate-300 px-3" /><input type="date" value={filters.end_date} onChange={(event) => setFilters({ ...filters, end_date: event.target.value })} className="h-12 rounded-xl border border-slate-300 px-3" /><div className="relative"><input value={filters.employee_query} onChange={(event) => setFilters({ ...filters, employee_query: event.target.value })} placeholder="Search employee/card" className="h-12 w-full rounded-xl border border-slate-300 px-3 pr-12" />{filters.employee_query && <button type="button" aria-label="Clear employee report search" onClick={() => setFilters({ ...filters, employee_query: "" })} className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>}</div><div className="relative"><input value={filters.item_query} onChange={(event) => setFilters({ ...filters, item_query: event.target.value })} placeholder="Search item" className="h-12 w-full rounded-xl border border-slate-300 px-3 pr-12" />{filters.item_query && <button type="button" aria-label="Clear item report search" onClick={() => setFilters({ ...filters, item_query: "" })} className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>}</div><div className="flex gap-2"><select value={filters.category} onChange={(event) => setFilters({ ...filters, category: event.target.value })} className="h-12 min-w-0 flex-1 rounded-xl border border-slate-300 px-3"><option value="">All categories</option>{categories.map((category) => <option key={category} value={category}>{category}</option>)}</select><select value={filters.discounted} onChange={(event) => setFilters({ ...filters, discounted: event.target.value })} className="h-12 min-w-0 flex-1 rounded-xl border border-slate-300 px-3"><option value="">All prices</option><option value="true">Discounted</option><option value="false">Normal price</option></select></div></div><button onClick={() => load(filters)} className="mt-3 flex h-12 items-center gap-2 rounded-xl bg-slate-800 px-5 font-semibold text-white"><Search className="h-5 w-5" /> Apply filters</button></section>}
+        {reportTab === 'sales' && (
+          <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5" aria-label="Sales report filters">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <h2 className="text-app-h2 font-semibold text-ink">Filter the sales view</h2>
+                <p className="mt-1 text-app-sm leading-6 text-muted-foreground">Presets update the date fields. Apply filters to reload the analysis and purchase log with the selected values.</p>
+              </div>
+              <StatusBadge variant="neutral">Committee only</StatusBadge>
+            </div>
 
-        {reportTab === "pie-day" ? <PieDaySalesPanel loading={pieDayLoading} error={pieDayError} report={pieDayReport} filters={pieDayFilters} setFilters={setPieDayFilters} retry={loadPieDayReport} /> : loading || !analysis ? <div className="py-20 text-center text-xl text-slate-500">Loading sales analysis…</div> : <><section className="mb-6 grid gap-3 sm:grid-cols-3"><Metric label="Sales revenue" value={`$${analysis.overview.sales_revenue.toFixed(2)}`} /><Metric label="Orders" value={analysis.overview.order_count} /><Metric label="Items needing review" value={analysis.slow_sale_items.length} tone="amber" /></section>
-          <section className="mb-6 grid gap-6 xl:grid-cols-2"><Panel title="Popular and zero-sale items" icon={<TrendingUp className="h-5 w-5" />}><ItemRows rows={analysis.items.slice(0, 10)} /><p className="mt-4 text-sm font-semibold text-amber-700">{analysis.zero_sale_items.length} active or archived item{analysis.zero_sale_items.length === 1 ? "" : "s"} had no sales in this period.</p></Panel><Panel title="28-day slow/no-sale review" icon={<TrendingDown className="h-5 w-5" />}><ItemRows rows={analysis.slow_sale_items.slice(0, 10)} slow /><p className="mt-4 text-sm text-slate-500">These are flags for committee review. Discounts remain a committee decision.</p></Panel></section>
-          <section className="mb-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="border-b border-slate-200 p-5"><h2 className="text-xl font-bold text-slate-900">Purchase logs</h2><p className="mt-1 text-sm text-slate-500">Committee-only details. They are never included in the PDF or email report.</p></div><div className="overflow-x-auto"><table className="w-full min-w-[720px]"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-4">Date</th><th className="p-4">Employee</th><th className="p-4">Item</th><th className="p-4">Category</th><th className="p-4">Qty</th><th className="p-4">Revenue</th></tr></thead><tbody>{logs.map((row) => <tr key={`${row.order_id}-${row.item_name}`} className="border-t border-slate-100"><td className="p-4 text-sm text-slate-600">{new Date(row.order_date).toLocaleString("en-NZ")}</td><td className="p-4 font-medium">{row.employee_name}</td><td className="p-4">{row.item_name}{row.discounted && <span className="ml-2 rounded-full bg-amber-100 px-2 py-1 text-xs font-bold text-amber-800">Discount</span>}</td><td className="p-4 text-sm text-slate-600">{row.category}</td><td className="p-4">{row.quantity}</td><td className="p-4 font-bold text-emerald-700">${row.revenue.toFixed(2)}</td></tr>)}{logs.length === 0 && <tr><td colSpan="6" className="p-10 text-center text-slate-500">No purchases match these filters.</td></tr>}</tbody></table></div></section></>}
-      </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setPreset('all')}>All time</Button>
+              <Button size="sm" variant="secondary" onClick={() => setPreset('week')}>This week</Button>
+              <Button size="sm" variant="secondary" onClick={() => setPreset('month')}>This month</Button>
+              <Button size="sm" variant="secondary" loading={cycleLoading} loadingLabel="Loading cycle..." onClick={setCurrentBillingCycle}>Current billing cycle</Button>
+            </div>
+
+            <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+              <label className="block text-app-sm font-semibold text-ink">
+                <span className="mb-2 block">From</span>
+                <Input type="date" value={filters.start_date} onChange={(event) => setFilters({ ...filters, start_date: event.target.value })} />
+              </label>
+              <label className="block text-app-sm font-semibold text-ink">
+                <span className="mb-2 block">To</span>
+                <Input type="date" value={filters.end_date} onChange={(event) => setFilters({ ...filters, end_date: event.target.value })} />
+              </label>
+              <label className="block text-app-sm font-semibold text-ink">
+                <span className="mb-2 block">Employee or card</span>
+                <div className="relative">
+                  <Input type="search" value={filters.employee_query} onChange={(event) => setFilters({ ...filters, employee_query: event.target.value })} placeholder="Search employee or card" className="pr-14" />
+                  {filters.employee_query && <Button type="button" variant="ghost" size="icon" aria-label="Clear employee report search" onClick={() => setFilters({ ...filters, employee_query: '' })} className="absolute right-1 top-1/2 min-h-12 min-w-12 -translate-y-1/2 text-muted-foreground"><X aria-hidden="true" /></Button>}
+                </div>
+              </label>
+              <label className="block text-app-sm font-semibold text-ink">
+                <span className="mb-2 block">Menu item</span>
+                <div className="relative">
+                  <Input type="search" value={filters.item_query} onChange={(event) => setFilters({ ...filters, item_query: event.target.value })} placeholder="Search menu item" className="pr-14" />
+                  {filters.item_query && <Button type="button" variant="ghost" size="icon" aria-label="Clear item report search" onClick={() => setFilters({ ...filters, item_query: '' })} className="absolute right-1 top-1/2 min-h-12 min-w-12 -translate-y-1/2 text-muted-foreground"><X aria-hidden="true" /></Button>}
+                </div>
+              </label>
+              <div className="grid gap-3 sm:grid-cols-2 xl:col-span-1 xl:grid-cols-1">
+                <SearchableSelect label="Category" options={categoryOptions} value={filters.category} onValueChange={(value) => setFilters({ ...filters, category: value })} placeholder="All categories" searchPlaceholder="Search categories" emptyMessage="No matching categories." />
+                <div>
+                  <span className="mb-2 block text-app-sm font-semibold text-ink">Price</span>
+                  <Select value={filters.discounted || '__all__'} onValueChange={(value) => setFilters({ ...filters, discounted: value === '__all__' ? '' : value })}>
+                    <SelectTrigger aria-label="Price filter"><SelectValue placeholder="All prices" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all__">All prices</SelectItem>
+                      <SelectItem value="true">Discounted</SelectItem>
+                      <SelectItem value="false">Normal price</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+            <div className="mt-4 flex justify-end">
+              <Button variant="primary" loading={loading} loadingLabel="Applying..." onClick={() => load(filters)}>
+                <Search aria-hidden="true" />
+                Apply filters
+              </Button>
+            </div>
+          </section>
+        )}
+
+        {reportTab === 'pie-day' ? (
+          <PieDaySalesPanel loading={pieDayLoading} error={pieDayError} report={pieDayReport} filters={pieDayFilters} setFilters={setPieDayFilters} retry={loadPieDayReport} />
+        ) : loading ? (
+          <StatePanel variant="loading" title="Loading sales analysis" description="Preparing totals, item review, and purchase logs." />
+        ) : reportError ? (
+          <StatePanel variant="error" title="Sales analysis could not be loaded" description="The local reporting service did not return the selected totals and logs." action={<Button variant="primary" onClick={() => load(filters)}>Try again</Button>} />
+        ) : !analysis ? (
+          <StatePanel variant="empty" title="No sales analysis" description="Apply a date range or filter to load the committee report." />
+        ) : (
+          <>
+            <section className="grid gap-3 sm:grid-cols-3" aria-label="Sales totals">
+              <Metric label="Sales revenue" value={<Amount value={analysis.overview.sales_revenue} className="text-success" />} />
+              <Metric label="Orders" value={analysis.overview.order_count} tone="primary" />
+              <Metric label="Items needing review" value={analysis.slow_sale_items.length} tone="warning" />
+            </section>
+
+            <section className="grid gap-5 xl:grid-cols-2">
+              <Panel title="Popular and zero-sale items" icon={<TrendingUp aria-hidden="true" />}>
+                <ItemRows rows={analysis.items.slice(0, 10)} />
+                <p className="mt-4 text-app-sm font-semibold text-warning">{analysis.zero_sale_items.length} active or archived item{analysis.zero_sale_items.length === 1 ? '' : 's'} had no sales in this period.</p>
+              </Panel>
+              <Panel title="28-day slow/no-sale review" icon={<TrendingDown aria-hidden="true" />}>
+                <ItemRows rows={analysis.slow_sale_items.slice(0, 10)} slow />
+                <p className="mt-4 text-app-sm text-muted-foreground">These are flags for committee review. Discounts remain a committee decision.</p>
+              </Panel>
+            </section>
+
+            <section className="overflow-hidden rounded-panel border border-border bg-surface shadow-panel" aria-label="Purchase logs">
+              <div className="flex flex-col gap-2 border-b border-border bg-muted/40 p-4 sm:flex-row sm:items-start sm:justify-between sm:p-5">
+                <div>
+                  <h2 className="text-app-h2 font-semibold text-ink">Purchase logs</h2>
+                  <p className="mt-1 text-app-sm leading-6 text-muted-foreground">Committee-only details. They are never included in the PDF or email report.</p>
+                </div>
+                <StatusBadge variant="neutral">{logs.length} row{logs.length === 1 ? '' : 's'}</StatusBadge>
+              </div>
+              {logs.length === 0 ? (
+                <StatePanel variant="empty" title="No purchases match these filters" description="Try a wider date range or clear one of the search filters." className="rounded-none border-0 shadow-none" />
+              ) : (
+                <Table className="min-w-[760px]">
+                  <TableHeader className="bg-muted/40">
+                    <TableRow>
+                      <TableHead>Date</TableHead>
+                      <TableHead>Employee</TableHead>
+                      <TableHead>Item</TableHead>
+                      <TableHead>Category</TableHead>
+                      <TableHead className="text-right">Qty</TableHead>
+                      <TableHead className="text-right">Revenue</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {logs.map((row) => (
+                      <TableRow key={`${row.order_id}-${row.item_name}`}>
+                        <TableCell className="text-app-sm text-muted-foreground">{new Date(row.order_date).toLocaleString('en-NZ')}</TableCell>
+                        <TableCell className="font-semibold text-ink">{row.employee_name}</TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span>{row.item_name}</span>
+                            {row.discounted && <StatusBadge variant="warning">Discount</StatusBadge>}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-muted-foreground">{row.category}</TableCell>
+                        <TableCell className="text-right tabular-nums">{row.quantity}</TableCell>
+                        <TableCell className="text-right font-semibold"><Amount value={row.revenue} className="text-success" /></TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </section>
+          </>
+        )}
+      </main>
     </div>
   );
 };
 
-const Metric = ({ label, value, tone = "emerald" }) => <div className={`rounded-2xl border bg-white p-5 shadow-sm ${tone === "amber" ? "border-amber-200" : "border-slate-200"}`}><p className="text-sm font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className={`mt-2 text-3xl font-bold ${tone === "amber" ? "text-amber-700" : "text-emerald-700"}`}>{value}</p></div>;
-const Panel = ({ title, icon, children }) => <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="mb-4 flex items-center gap-2 text-slate-900">{icon}<h2 className="text-xl font-bold">{title}</h2></div>{children}</section>;
-const ItemRows = ({ rows, slow = false }) => <div className="space-y-2">{rows.length ? rows.map((row) => <div key={row.item_id} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3"><div className="min-w-0"><p className="truncate font-semibold text-slate-900">{row.item_name}</p><p className="text-sm text-slate-500">{slow ? (row.never_sold ? "Never sold" : `Last sold ${row.last_sold_at.slice(0, 10)}`) : `${row.total_quantity} sold`}</p></div><p className="shrink-0 font-bold text-emerald-700">${row.total_revenue.toFixed(2)}</p></div>) : <p className="py-6 text-center text-slate-500">Nothing to show.</p>}</div>;
+const Metric = ({ label, value, tone = 'success' }) => {
+  const toneClass = tone === 'warning' ? 'text-warning' : tone === 'primary' ? 'text-primary' : 'text-success';
+  return (
+    <div className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5">
+      <p className="text-app-sm font-semibold text-muted-foreground">{label}</p>
+      <p className={`mt-2 text-3xl font-semibold tracking-tight ${toneClass}`}>{value}</p>
+    </div>
+  );
+};
+
+const Panel = ({ title, icon, children }) => (
+  <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5">
+    <div className="mb-4 flex items-center gap-2 text-primary">
+      {icon}
+      <h2 className="text-app-h2 font-semibold text-ink">{title}</h2>
+    </div>
+    {children}
+  </section>
+);
+
+const ItemRows = ({ rows, slow = false }) => (
+  <div className="space-y-2">
+    {rows.length ? rows.map((row) => (
+      <div key={row.item_id} className="flex items-center justify-between gap-3 rounded-control border border-border bg-canvas p-3">
+        <div className="min-w-0">
+          <p className="truncate font-semibold text-ink">{row.item_name}</p>
+          <p className="mt-1 text-app-sm text-muted-foreground">{slow ? (row.never_sold ? 'Never sold' : `Last sold ${row.last_sold_at?.slice(0, 10) || 'date unavailable'}`) : `${row.total_quantity} sold`}</p>
+        </div>
+        <p className="shrink-0 font-semibold"><Amount value={row.total_revenue} className="text-success" /></p>
+      </div>
+    )) : <StatePanel variant="empty" title="Nothing to show" description="No item rows match this view." className="min-h-32 shadow-none" />}
+  </div>
+);
 
 const CollapsiblePieDayEvent = ({ event, index }) => {
   const eventKey = event.id || event.event_date || index;
   return (
-    <details data-testid={`pie-day-sales-event-${eventKey}`} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <summary className="cursor-pointer list-none p-5 hover:bg-slate-50">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+    <details data-testid={`pie-day-sales-event-${eventKey}`} className="overflow-hidden rounded-panel border border-border bg-surface shadow-panel">
+      <summary className="cursor-pointer list-none p-4 motion-color hover:bg-muted/40 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h2 className="text-xl font-bold text-slate-900">{event.event_date || "Undated Pie Day"} &middot; {event.bakery_name || "Bakery"}</h2>
-            <p className="mt-1 text-sm text-slate-500">{event.orders.length} order{event.orders.length === 1 ? "" : "s"} &middot; Gross ${money(event.gross_sales)} &middot; Refunds/credits ${money(event.refunds)}</p>
+            <h2 className="text-app-h2 font-semibold text-ink">{event.event_date || 'Undated Pie Day'} <span className="font-normal text-muted-foreground">/ {event.bakery_name || 'Bakery'}</span></h2>
+            <p className="mt-1 text-app-sm text-muted-foreground">{event.orders.length} order{event.orders.length === 1 ? '' : 's'}, gross ${money(event.gross_sales)}, refunds and credits ${money(event.refunds)}</p>
           </div>
-          <div className="flex items-center gap-3">
-            <strong className="text-xl text-emerald-700">${money(event.net_sales)} net</strong>
-            <span className="text-sm font-semibold text-slate-500">View details</span>
+          <div className="flex items-center gap-3 sm:text-right">
+            <strong className="text-app-lg font-semibold"><Amount value={event.net_sales} className="text-success" /> net</strong>
+            <span className="text-app-sm font-semibold text-primary">View details</span>
           </div>
         </div>
       </summary>
-      <div className="border-t border-slate-200 p-5">
+      <div className="border-t border-border p-4 sm:p-5">
         <div className="grid gap-4 lg:grid-cols-2">
-          <div className="rounded-xl bg-slate-50 p-4">
-            <h3 className="font-bold text-slate-900">Bakery items supplied</h3>
-            <div className="mt-2 space-y-2">
-              {event.items.length ? event.items.map((item) => <div key={item.item_id || item.item_name} className="flex justify-between gap-3 text-sm"><span>{item.quantity} &times; {item.item_name}</span><strong>${money(item.value)}</strong></div>) : <p className="text-sm text-slate-500">No item details recorded.</p>}
+          <div className="rounded-control border border-border bg-canvas p-4">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-app-h3 font-semibold text-ink">Bakery items supplied</h3>
+              <StatusBadge variant="warning">External bakery</StatusBadge>
+            </div>
+            <div className="mt-3 space-y-2">
+              {event.items.length ? event.items.map((item) => <div key={item.item_id || item.item_name} className="flex justify-between gap-3 text-app-sm"><span>{item.quantity} x {item.item_name}</span><strong><Amount value={item.value} /></strong></div>) : <p className="text-app-sm text-muted-foreground">No item details recorded.</p>}
             </div>
           </div>
-          <div className="rounded-xl bg-slate-50 p-4">
-            <h3 className="font-bold text-slate-900">Employee orders</h3>
-            <div className="mt-2 space-y-2">
-              {event.orders.length ? event.orders.map((order, orderIndex) => <details key={order.id || orderIndex} className="rounded-lg bg-white p-3">
+          <div className="rounded-control border border-border bg-canvas p-4">
+            <h3 className="text-app-h3 font-semibold text-ink">Employee orders</h3>
+            <div className="mt-3 space-y-2">
+              {event.orders.length ? event.orders.map((order, orderIndex) => <details key={order.id || orderIndex} className="rounded-control border border-border bg-surface p-3">
                 <summary className="cursor-pointer list-none">
-                  <div className="flex justify-between gap-3"><span className="font-semibold">{order.employee_name}</span><strong>${money(order.current_total)}</strong></div>
+                  <div className="flex justify-between gap-3"><span className="font-semibold text-ink">{order.employee_name}</span><strong><Amount value={order.current_total} /></strong></div>
                 </summary>
-                <div className="mt-2 border-t border-slate-100 pt-2 text-sm text-slate-600">
-                  {order.current_lines.length ? order.current_lines.map((line, lineIndex) => <div key={line.menu_item_id || line.item_name || lineIndex} className="flex justify-between gap-3"><span>{line.quantity} &times; {line.item_name}</span><span>${money(line.value)}</span></div>) : <p>No item details recorded.</p>}
-                  {order.adjustments?.length > 0 && <p className="mt-2 text-xs font-semibold text-amber-800">This order includes an append-only correction.</p>}
+                <div className="mt-3 border-t border-border pt-3 text-app-sm text-muted-foreground">
+                  {order.current_lines.length ? order.current_lines.map((line, lineIndex) => <div key={line.menu_item_id || line.item_name || lineIndex} className="flex justify-between gap-3"><span>{line.quantity} x {line.item_name}</span><span><Amount value={line.value} /></span></div>) : <p>No item details recorded.</p>}
+                  {order.adjustments?.length > 0 && <p className="mt-2 font-semibold text-warning">This order includes an append-only correction.</p>}
                 </div>
-              </details>) : <p className="text-sm text-slate-500">No individual orders recorded.</p>}
+              </details>) : <p className="text-app-sm text-muted-foreground">No individual orders recorded.</p>}
             </div>
           </div>
         </div>
@@ -173,13 +432,37 @@ const CollapsiblePieDayEvent = ({ event, index }) => {
 };
 
 const PieDaySalesPanel = ({ loading, error, report, filters, setFilters, retry }) => {
-  if (loading && !report.events.length) return <div data-testid="pie-day-sales-report" className="py-20 text-center text-xl text-slate-500">Loading Pie Day history...</div>;
-  if (error && !report.events.length) return <section data-testid="pie-day-sales-report" className="rounded-2xl border border-amber-200 bg-amber-50 p-8 text-center"><p className="text-lg font-semibold text-amber-900">Pie Day history could not be loaded.</p><button type="button" onClick={retry} className="mt-4 min-h-11 rounded-xl bg-amber-600 px-5 font-bold text-white">Try again</button></section>;
-  return <section data-testid="pie-day-sales-report" className="space-y-6">
-    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm"><div className="flex flex-col gap-3 sm:flex-row sm:items-end"><div className="flex-1"><p className="text-sm font-bold uppercase tracking-wide text-amber-800">Finalized bakery history</p><p className="mt-1 text-sm text-amber-950">Pie Day is recorded separately from ordinary Joe Room sales. Date filters include both dates.</p></div><label className="text-sm font-semibold text-amber-950">From<input type="date" value={filters.start_date} onChange={(event) => setFilters((current) => ({ ...current, start_date: event.target.value }))} className="mt-1 block h-11 rounded-xl border border-amber-300 bg-white px-3" /></label><label className="text-sm font-semibold text-amber-950">To<input type="date" value={filters.end_date} onChange={(event) => setFilters((current) => ({ ...current, end_date: event.target.value }))} className="mt-1 block h-11 rounded-xl border border-amber-300 bg-white px-3" /></label><button type="button" onClick={() => setFilters({ start_date: "", end_date: "" })} className="min-h-11 rounded-xl border border-amber-300 bg-white px-4 font-bold text-amber-900">All dates</button><button type="button" onClick={retry} disabled={loading} className="min-h-11 rounded-xl border border-amber-300 bg-white px-4 font-bold text-amber-900 disabled:opacity-50">{loading ? "Refreshing..." : "Refresh"}</button></div></div>
-    <div className="grid gap-3 sm:grid-cols-4"><Metric label="Gross bakery sales" value={`$${money(report.totals.gross_sales)}`} tone="amber" /><Metric label="Refunds and credits" value={`$${money(report.totals.refunds)}`} tone="amber" /><Metric label="Net Pie Day sales" value={`$${money(report.totals.net_sales)}`} /><Metric label="Orders" value={report.totals.order_count} /></div>
-    {report.events.length ? report.events.map((event, index) => <CollapsiblePieDayEvent key={event.id || event.event_date || index} event={event} index={index} />) : <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">No finalized Pie Day events match these dates.</div>}
-  </section>;
+  const events = report?.events || [];
+  if (loading && !events.length) return <StatePanel data-testid="pie-day-sales-report" variant="loading" title="Loading Pie Day history" description="Reading finalized bakery snapshots." />;
+  if (error && !events.length) return <StatePanel data-testid="pie-day-sales-report" variant="error" title="Pie Day history could not be loaded" description="The finalized bakery snapshots were unavailable." action={<Button variant="primary" onClick={retry}>Try again</Button>} />;
+
+  return (
+    <section data-testid="pie-day-sales-report" className="space-y-5">
+      <div className="rounded-panel border border-warning/25 bg-warning/10 p-4 shadow-panel sm:p-5">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2"><StatusBadge variant="warning">Finalized bakery history</StatusBadge>{error && <StatusBadge variant="danger">Refresh failed</StatusBadge>}</div>
+            <p className="mt-2 max-w-3xl text-app-sm leading-6 text-ink">Pie Day is recorded separately from ordinary Joe Room sales. Date filters include both dates, and the values do not change regular inventory.</p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(8rem,1fr)_minmax(8rem,1fr)_auto_auto]">
+            <label className="block text-app-sm font-semibold text-ink"><span className="mb-2 block">From</span><Input type="date" value={filters.start_date} onChange={(event) => setFilters((current) => ({ ...current, start_date: event.target.value }))} /></label>
+            <label className="block text-app-sm font-semibold text-ink"><span className="mb-2 block">To</span><Input type="date" value={filters.end_date} onChange={(event) => setFilters((current) => ({ ...current, end_date: event.target.value }))} /></label>
+            <Button type="button" variant="outline" onClick={() => setFilters({ start_date: '', end_date: '' })}>All dates</Button>
+            <Button type="button" variant="outline" loading={loading} loadingLabel="Refreshing..." onClick={retry}>Refresh</Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Metric label="Gross bakery sales" value={<Amount value={report.totals.gross_sales} className="text-warning" />} tone="warning" />
+        <Metric label="Refunds and credits" value={<Amount value={report.totals.refunds} className="text-credit" />} tone="credit" />
+        <Metric label="Net Pie Day sales" value={<Amount value={report.totals.net_sales} className="text-success" />} />
+        <Metric label="Orders" value={report.totals.order_count} tone="primary" />
+      </div>
+
+      {events.length ? events.map((event, index) => <CollapsiblePieDayEvent key={event.id || event.event_date || index} event={event} index={index} />) : <StatePanel variant="empty" title="No finalized Pie Day events" description="No bakery snapshots match these dates." />}
+    </section>
+  );
 };
 
 export default SalesReports;

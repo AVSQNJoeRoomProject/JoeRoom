@@ -37,6 +37,14 @@ test("provides large step buttons and allows exact keyboard entry", () => {
   });
   expect(onChange).toHaveBeenLastCalledWith("23.75");
 
-  expect(container.querySelector('[aria-label="Decrease Balance"]').className).toContain("h-12");
+  expect(container.querySelector('[aria-label="Decrease Balance"]').className).toContain("min-h-14");
+  expect(container.querySelector('[aria-label="Decrease Balance"]').className).not.toContain("h-12");
+
+  act(() => {
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  });
+  expect(onChange).toHaveBeenLastCalledWith("21.5");
+
   act(() => root.unmount());
 });

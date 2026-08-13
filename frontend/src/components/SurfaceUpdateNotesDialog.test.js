@@ -22,28 +22,33 @@ afterEach(() => {
 
 test("shows current Joe Room Update notes only when open", () => {
   const onClose = jest.fn();
-  const { container: openContainer, root: openRoot } = renderDialog({ open: true, onClose });
+  const { root: openRoot } = renderDialog({ open: true, onClose });
+  const openDialog = document.body.querySelector('[role="dialog"]');
+  const expectedVisibleNotes = JOE_ROOM_UPDATES.flatMap((release) => [
+    release.version,
+    ...(release.major || []).flatMap((note) => [note.title, ...note.bullets]),
+    ...(release.minor || []),
+  ]);
 
-  expect(openContainer.querySelector('[role="dialog"]')).toBeTruthy();
-  expect(openContainer.textContent).toContain("What's changed");
+  expect(openDialog).toBeTruthy();
+  expect(openDialog.textContent).toContain("What's changed");
   expect(JOE_ROOM_UPDATES.length).toBeGreaterThan(0);
-  expect(openContainer.textContent).toContain(JOE_ROOM_UPDATES[0].version);
-  expect(openContainer.textContent).toContain("Billing freezes now email the tick-transfer workbook");
-  expect(openContainer.textContent).not.toContain("What's new");
+  expectedVisibleNotes.forEach((visibleNote) => expect(openDialog.textContent).toContain(visibleNote));
 
   act(() => openRoot.unmount());
 
   const { container: closedContainer, root: closedRoot } = renderDialog({ open: false, onClose });
   expect(closedContainer.firstChild).toBeNull();
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
   act(() => closedRoot.unmount());
 
-  const { container: xContainer, root: xRoot } = renderDialog({ open: true, onClose });
-  act(() => xContainer.querySelector('[aria-label="Close update notes"]').click());
+  const { root: xRoot } = renderDialog({ open: true, onClose });
+  act(() => document.body.querySelector('[aria-label="Close dialog"]').click());
   expect(onClose).toHaveBeenCalledTimes(1);
   act(() => xRoot.unmount());
 
-  const { container: closeContainer, root: closeRoot } = renderDialog({ open: true, onClose });
-  const closeButton = [...closeContainer.querySelectorAll("button")].find((button) => button.textContent === "Close");
+  const { root: closeRoot } = renderDialog({ open: true, onClose });
+  const closeButton = [...document.body.querySelectorAll("button")].find((button) => button.textContent.trim() === "Close");
   act(() => closeButton.click());
   expect(onClose).toHaveBeenCalledTimes(2);
   act(() => closeRoot.unmount());

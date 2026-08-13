@@ -48,3 +48,43 @@ test("Escape keeps the normal committee fallback without the return target", () 
   expect(mockNavigate).toHaveBeenCalledWith("/committee-dashboard");
   act(() => root.unmount());
 });
+
+test("Escape closes an active modal instead of navigating underneath it", () => {
+  const overlay = document.createElement("div");
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  const closeButton = document.createElement("button");
+  closeButton.type = "button";
+  closeButton.dataset.escapeClose = "true";
+  const close = jest.fn();
+  closeButton.addEventListener("click", close);
+  overlay.appendChild(closeButton);
+  document.body.appendChild(overlay);
+
+  const { root } = renderEscapeNavigation();
+
+  act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
+
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(mockNavigate).not.toHaveBeenCalled();
+  act(() => root.unmount());
+});
+
+test("Escape never routes while an open data overlay has no close action", () => {
+  const overlay = document.createElement("div");
+  overlay.dataset.overlay = "true";
+  overlay.dataset.state = "open";
+  const overlayEscape = jest.fn();
+  overlay.addEventListener("keydown", overlayEscape);
+  document.body.appendChild(overlay);
+
+  const { root } = renderEscapeNavigation();
+
+  act(() =>
+    overlay.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })),
+  );
+
+  expect(overlayEscape).toHaveBeenCalledTimes(1);
+  expect(mockNavigate).not.toHaveBeenCalled();
+  act(() => root.unmount());
+});
