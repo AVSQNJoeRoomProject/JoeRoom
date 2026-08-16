@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Release frontend component restoration - 16 August 2026
+
+- **Purpose:** Restored the four shared React controls referenced by the 2.2.0 interface but omitted from its tagged source: status badges, state panels, segmented controls, and searchable selects. The missing files caused the automated Windows release build to stop before Electron packaging.
+- **Compatibility:** The restored controls support the existing default and named imports, current semantic variants, retry actions, accessible radio-group behavior, controlled searchable popovers, custom option accessors, and caller-supplied classes and test hooks.
+- **Safety impact:** This is a frontend build and interaction repair only. It does not change backend routes, database schema, installed data, balances, billing cycles, inventory records, Gmail configuration, or update credentials.
+- **Verification:** All 15 frontend suites passed with 61 tests, the React production build compiled successfully, and `git diff --check` passed. No local installer was built or installed; the verified GitHub workflow remains responsible for packaging and publishing.
+
 ## Functional reliability audit - 13 August 2026
 
 - **Purpose:** Corrected five confirmed workflow failures found while exercising JoeRoom from staff and committee perspectives: dialog dropdowns hidden behind modals, startup failures being mistaken for incomplete setup, Escape leaving the ordering screen instead of closing Browse, direct Pie Day entry without a selected card crashing the app, and same-employee order edits using a stale balance.
