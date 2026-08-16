@@ -49,7 +49,7 @@
 
 ## Model and subagent routing
 
-- For JoeRoom work, use the registered planner agent (`gpt-5.6-sol` with high effort) only for planning, architecture, and task decomposition. The planner must not edit files or implement changes.
+- For JoeRoom work, use the registered planner agent (`gpt-5.6-sol` with max effort) only for planning, architecture, orchestration, and task decomposition when the task is difficult enough to require it. The planner must not edit files or implement changes.
 - Use the registered Luna agents (`gpt-5.6-luna` with max effort) for all other work, including investigation, implementation, tests, documentation, and final review. Do not route implementation or review work to Sol or Terra.
 - These routing rules depend on the local Codex agent profiles being registered as `planner`, `worker`, and `explorer`; another PC must configure those profiles separately because they are not stored in the repository.
 - Parallelize only independent read-only investigation or isolated worktrees. Never let concurrent writers touch the same files or a live database.
