@@ -14,6 +14,12 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Searchable dropdown development-overlay fix - 17 August 2026
+
+- **Purpose:** Prevented Chromium's benign ResizeObserver cycle notification from being promoted into Create React App's full-screen runtime-error overlay when a searchable dropdown opens, including the saved-bakery chooser in Pie Day administration.
+- **Scope and safety:** The development-only filter matches only the two standard ResizeObserver loop messages. Other browser errors still reach the normal error reporting path. Dropdown layout, keyboard and screen-reader behaviour, backend APIs, stored data, billing, inventory, and Pie Day records are unchanged.
+- **Verification:** Focused frontend regression coverage confirms both benign messages are suppressed while an unrelated runtime error passes through unchanged.
+
 ## Release frontend component restoration - 16 August 2026
 
 - **Purpose:** Restored the four shared React controls referenced by the 2.2.0 interface but omitted from its tagged source: status badges, state panels, segmented controls, and searchable selects. The missing files caused the automated Windows release build to stop before Electron packaging.
@@ -156,6 +162,19 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.2.1",
+      "releasedOn": "2026-08-17",
+      "major": [],
+      "minor": [
+        {
+          "text": "Saved bakery and other searchable dropdowns now open without a false full-screen error interrupting the screen.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.2.0",
       "releasedOn": "2026-08-13",
