@@ -189,8 +189,8 @@ const PieDay = () => {
   return (
     <main ref={scrollContainerRef} onPointerDown={updateActivity} onKeyDown={updateActivity} className="h-dvh min-h-0 overflow-y-auto overscroll-contain bg-slate-50 p-4 sm:p-6 [touch-action:pan-y]">
       <div className="mx-auto max-w-6xl pb-10">
-        <button type="button" onClick={() => navigate("/ordering")} className="mb-5 flex min-h-11 items-center gap-2 font-semibold text-slate-600 hover:text-slate-900">
-          <ArrowLeft className="h-5 w-5" /> Back to regular menu
+        <button type="button" onClick={() => navigate("/employee-select")} className="mb-5 flex min-h-11 items-center gap-2 font-semibold text-slate-600 hover:text-slate-900">
+          <ArrowLeft className="h-5 w-5" /> Back to employee selection
         </button>
 
         <header className="mb-5 flex flex-col gap-4 rounded-3xl border border-amber-200 bg-amber-50 p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-6">

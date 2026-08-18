@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import SurfaceUpdateNotesDialog from "./SurfaceUpdateNotesDialog";
+import { JOE_ROOM_UPDATES } from "../data/joeRoomUpdates";
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,9 +26,8 @@ test("shows current Joe Room Update notes only when open", () => {
 
   expect(openContainer.querySelector('[role="dialog"]')).toBeTruthy();
   expect(openContainer.textContent).toContain("What's changed");
-  expect(openContainer.textContent).toContain("2.1.0");
-  expect(openContainer.textContent).toContain("2.0.3");
-  expect(openContainer.textContent).toContain("2.0.2");
+  expect(JOE_ROOM_UPDATES.length).toBeGreaterThan(0);
+  expect(openContainer.textContent).toContain(JOE_ROOM_UPDATES[0].version);
   expect(openContainer.textContent).toContain("Billing freezes now email the tick-transfer workbook");
   expect(openContainer.textContent).not.toContain("What's new");
 

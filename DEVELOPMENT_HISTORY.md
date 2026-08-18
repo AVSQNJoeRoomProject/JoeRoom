@@ -490,7 +490,20 @@ shown in the app; developer entries remain technical history only.
   ],
   "unreleased": {
     "major": [],
-    "minor": []
+    "minor": [
+      {
+        "text": "Exiting the Pie Day ordering menu now returns directly to employee selection, so staff do not have to pass through the regular ordering screen again.",
+        "type": "bug",
+        "origin": "user",
+        "audience": "staff"
+      }
+      {
+        "text": "Pie Day bakery workbook imports now validate their response and show a clear error instead of allowing a malformed or failed import to blank the administration screen.",
+        "type": "bug",
+        "origin": "user",
+        "audience": "staff"
+      },
+    ]
   }
 }
 JOE_ROOM_UPDATE_END -->

@@ -4062,7 +4062,10 @@ def _parse_pie_day_bakery_catalogue_workbook(contents: bytes, filename: str) -> 
     if not filename.lower().endswith((".xlsx", ".xlsm")):
         raise HTTPException(status_code=422, detail="Upload a Pie Day bakery workbook as .xlsx or .xlsm.")
     try:
-        workbook = load_workbook(io.BytesIO(contents), read_only=True, data_only=True, keep_vba=True)
+        # The importer only reads values; retaining the workbook's VBA archive
+        # is unnecessary for .xlsm files and can consume extra memory on the
+        # Surface device while the upload is being processed.
+        workbook = load_workbook(io.BytesIO(contents), read_only=True, data_only=True)
     except Exception as exc:
         raise HTTPException(status_code=422, detail="The Pie Day bakery workbook is not readable.") from exc
 
