@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Pie Day reusable menu persistence - 10 November 2026
+
+- **Purpose:** Replaced implicit Pie Day menu synchronization with an explicit committee save so event edits remain event-scoped until staff choose to update a reusable bakery profile.
+- **Affected area:** Added a guarded linked-event `Save menu` workflow covering menu add/edit/archive/removal, configuration replacement, and workbook import without silently changing the saved profile.
+- **Data safety:** Only an open `not_started` or `active` event linked to an active saved bakery can replace that profile; one-off, review, finalized, other-bakery, and historical records remain protected. No schema or installed database was touched.
+- **Verification:** Safe backend verification passed (63 tests); focused `PieDayAdmin` regression tests passed (7 tests); the production frontend build compiled; the release-note gate and `git diff --check` passed.
+
 ## Searchable dropdown development-overlay fix - 17 August 2026
 
 - **Purpose:** Prevented Chromium's benign ResizeObserver cycle notification from being promoted into Create React App's full-screen runtime-error overlay when a searchable dropdown opens, including the saved-bakery chooser in Pie Day administration.
@@ -162,6 +169,19 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.2.2",
+      "releasedOn": "2026-11-10",
+      "major": [],
+      "minor": [
+        {
+          "text": "Pie Day menu changes stay with the current event until staff choose Save menu to replace the saved bakery menu for future Pie Days.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.2.1",
       "releasedOn": "2026-08-17",

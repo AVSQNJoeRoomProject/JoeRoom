@@ -4442,6 +4442,7 @@ async def _start_pie_day_event(event: Dict[str, Any], request: Optional[PieDaySt
             updates["bakery_phone"] = selected_bakery["phone"]
             updates["bakery_address"] = selected_bakery["address"]
         elif request.bakery_name.strip():
+            updates["bakery_id"] = None
             updates["bakery_name"] = request.bakery_name.strip()
             updates["bakery_phone"] = request.bakery_phone.strip()
             updates["bakery_address"] = request.bakery_address.strip()
@@ -4547,17 +4548,22 @@ async def update_pie_day_config_alias(request: PieDayCreateEventRequest):
         "bakery_phone": (selected_bakery["phone"] if selected_bakery else request.bakery_phone).strip(),
         "bakery_address": (selected_bakery["address"] if selected_bakery else request.bakery_address).strip(),
     }
-    if request.menu_items:
-        _validate_pie_day_menu_items(request.menu_items)
+    menu_items = request.menu_items
+    menu_replacement_requested = bool(menu_items)
+    if selected_bakery and requested_bakery_id != current_bakery_id and not menu_replacement_requested:
+        menu_items = [PieDayMenuItemInput(**item) for item in selected_bakery.get("menu_items", [])]
+        menu_replacement_requested = True
+    if menu_replacement_requested:
+        _validate_pie_day_menu_items(menu_items)
     await db.pie_day_events.update_one({"id": event["id"]}, {"$set": updates})
-    if request.menu_items:
+    if menu_replacement_requested:
         now = datetime.now(timezone.utc).isoformat()
         version = max(1, int(event.get("menu_version", 0)) + 1)
         old_items = await _pie_day_menu(event["id"])
         old_by_id = {item["id"]: item for item in old_items}
         new_ids: set[str] = set()
         await db.pie_day_menu_items.delete_many({"event_id": event["id"]})
-        for item in request.menu_items:
+        for item in menu_items:
             event_item = PieDayMenuItemInput(**{**item.model_dump(), "id": item.id if item.id in old_by_id else None})
             payload = _pie_day_item_payload(event_item, event["id"], version, now)
             await db.pie_day_menu_items.insert_one(payload)
@@ -4575,7 +4581,7 @@ async def update_pie_day_config_alias(request: PieDayCreateEventRequest):
                 )
         updates.update({"menu_version": version, "status": "active"})
         await db.pie_day_events.update_one({"id": event["id"]}, {"$set": {"menu_version": version, "status": "active"}})
-        await _pie_day_audit(event["id"], "menu_replaced", {"item_count": len(request.menu_items), "version": version})
+        await _pie_day_audit(event["id"], "menu_replaced", {"item_count": len(menu_items), "version": version})
     return await get_pie_day_config_alias()
 
 
@@ -4606,6 +4612,34 @@ async def get_pie_day(event_id: str):
 async def get_pie_day_menu(event_id: str):
     await _get_pie_day_event(event_id)
     return await _pie_day_menu(event_id)
+
+
+@api_router.post("/pie-day/{event_id}/menu/save-to-bakery")
+async def save_pie_day_menu_to_bakery(event_id: str):
+    event = await _get_pie_day_event(event_id)
+    if event.get("status") not in {"not_started", "active"}:
+        raise HTTPException(status_code=409, detail="Save the Pie Day menu only while the event is open.")
+    bakery_id = event.get("bakery_id")
+    if not bakery_id:
+        raise HTTPException(status_code=409, detail="One-off Pie Day events do not have a saved bakery menu.")
+    bakery = await db.pie_day_bakeries.find_one({"id": bakery_id}, {"_id": 0})
+    if not bakery or not bakery.get("active", True):
+        raise HTTPException(status_code=409, detail="The linked saved bakery is no longer available.")
+    menu_items = [PieDayMenuItemInput(**item) for item in await _pie_day_menu(event_id)]
+    _validate_pie_day_menu_items(menu_items, require_available=False)
+    now = datetime.now(timezone.utc).isoformat()
+    await db.pie_day_bakeries.update_one(
+        {"id": bakery_id},
+        {"$set": {"menu_items": _bakery_menu_documents(menu_items), "updated_at": now}},
+    )
+    await _pie_day_audit(event_id, "menu_saved_to_bakery", {
+        "bakery_id": bakery_id,
+        "bakery_name": bakery.get("name", ""),
+        "item_count": len(menu_items),
+        "menu_version": event.get("menu_version", 0),
+    })
+    saved = await db.pie_day_bakeries.find_one({"id": bakery_id}, {"_id": 0})
+    return {"event_id": event_id, "bakery_id": bakery_id, "menu_items": saved.get("menu_items", [])}
 
 
 @api_router.post("/pie-day/{event_id}/menu")

@@ -213,6 +213,206 @@ def test_bakery_catalogue_reuses_location_menu_when_starting():
         assert started.json()["menu_items"][0]["name"] == "Custard"
 
 
+def test_one_off_start_detaches_linked_draft_before_later_menu_mutation():
+    reset_database()
+    with TestClient(app) as client:
+        bakery = client.post("/api/pie-day/bakeries", json={
+            "name": "Bakery A",
+            "menu_items": [{"name": "A pie", "price": 5.0}],
+        }).json()
+        draft = client.post("/api/pie-day/events", json={"bakery_id": bakery["id"]})
+        assert draft.status_code == 200, draft.text
+        saved_before_start = next(profile for profile in client.get("/api/pie-day/bakeries").json() if profile["id"] == bakery["id"])
+
+        started = client.post("/api/pie-day/start", json={
+            "bakery_name": "One-off Bakery",
+            "menu_items": [{"name": "One-off pie", "price": 4.0}],
+        })
+        assert started.status_code == 200, started.text
+        event = started.json()
+        assert event["bakery_id"] is None
+        assert [(item["name"], item["price"]) for item in event["menu_items"]] == [("One-off pie", 4.0)]
+
+        added = client.post(f"/api/pie-day/{event['id']}/menu", json={"name": "One-off slice", "price": 2.0})
+        assert added.status_code == 200, added.text
+
+        saved = next(profile for profile in client.get("/api/pie-day/bakeries").json() if profile["id"] == bakery["id"])
+        assert saved["menu_items"] == saved_before_start["menu_items"]
+
+
+def test_linked_event_menu_changes_persist_to_profile_and_next_event():
+    reset_database()
+    with TestClient(app) as client:
+        bakery = client.post("/api/pie-day/bakeries", json={
+            "name": "Reusable Bakery",
+            "menu_items": [
+                {"name": "Original pie", "price": 5.0},
+                {"name": "Archive me", "price": 6.0},
+            ],
+        }).json()
+        other = client.post("/api/pie-day/bakeries", json={
+            "name": "Other Bakery", "menu_items": [{"name": "Other pie", "price": 7.0}],
+        }).json()
+        employee = client.post("/api/employees", json={
+            "first_name": "Menu", "last_name": "History", "display_name": "Menu History",
+        }).json()
+
+        first = client.post("/api/pie-day/start", json={"bakery_id": bakery["id"]})
+        assert first.status_code == 200, first.text
+        first_event = first.json()
+        original_id = next(item["id"] for item in first_event["menu_items"] if item["name"] == "Original pie")
+        order = client.post(f"/api/pie-day/{first_event['id']}/orders", json={
+            "employee_id": employee["id"], "items": [{"menu_item_id": original_id, "quantity": 1}],
+        })
+        assert order.status_code == 200, order.text
+        assert order.json()["total_amount"] == 5.0
+        assert client.post(f"/api/pie-day/{first_event['id']}/review/generate").status_code == 200
+        assert client.post(f"/api/pie-day/{first_event['id']}/finalize").status_code == 200
+
+        second = client.post("/api/pie-day/start", json={
+            "bakery_id": bakery["id"],
+            "menu_items": [
+                {"name": "Original pie", "price": 5.0},
+                {"name": "Archive me", "price": 6.0},
+            ],
+        })
+        assert second.status_code == 200, second.text
+        second_event = second.json()
+        added = client.post(f"/api/pie-day/{second_event['id']}/menu", json={"name": "New pie", "price": 7.5})
+        assert added.status_code == 200, added.text
+        original_id = next(item["id"] for item in client.get(f"/api/pie-day/{second_event['id']}/menu").json() if item["name"] == "Original pie")
+        renamed = client.put(f"/api/pie-day/{second_event['id']}/menu/{original_id}", json={
+            "name": "Renamed pie", "price": 8.5, "reason": "Updated reusable menu",
+        })
+        assert renamed.status_code == 200, renamed.text
+        archived_id = next(item["id"] for item in client.get(f"/api/pie-day/{second_event['id']}/menu").json() if item["name"] == "Archive me")
+        assert client.put(f"/api/pie-day/{second_event['id']}/menu/{archived_id}", json={"available": False}).status_code == 200
+        removed = client.delete(f"/api/pie-day/{second_event['id']}/menu/{archived_id}/permanent")
+        assert removed.status_code == 200, removed.text
+
+        saved = next(profile for profile in client.get("/api/pie-day/bakeries").json() if profile["id"] == bakery["id"])
+        assert {(item["name"], item["price"], item["available"]) for item in saved["menu_items"]} == {
+            ("Original pie", 5.0, True), ("Archive me", 6.0, True),
+        }
+        untouched = next(profile for profile in client.get("/api/pie-day/bakeries").json() if profile["id"] == other["id"])
+        assert untouched["menu_items"] == other["menu_items"]
+
+        saved_menu = client.post(f"/api/pie-day/{second_event['id']}/menu/save-to-bakery")
+        assert saved_menu.status_code == 200, saved_menu.text
+        saved = next(profile for profile in client.get("/api/pie-day/bakeries").json() if profile["id"] == bakery["id"])
+        assert {(item["name"], item["price"], item["available"]) for item in saved["menu_items"]} == {
+            ("Renamed pie", 8.5, True), ("New pie", 7.5, True),
+        }
+        audit = run(db.pie_day_audit.find({"event_id": second_event["id"], "action": "menu_saved_to_bakery"}, {}).to_list(10))
+        assert len(audit) == 1
+        assert audit[0]["details"]["bakery_id"] == bakery["id"]
+
+        assert client.post(f"/api/pie-day/{second_event['id']}/review/generate").status_code == 200
+        assert client.post(f"/api/pie-day/{second_event['id']}/finalize").status_code == 200
+        third = client.post("/api/pie-day/start", json={"bakery_id": bakery["id"]})
+        assert third.status_code == 200, third.text
+        assert {item["name"] for item in third.json()["menu_items"]} == {"Renamed pie", "New pie"}
+
+        config = client.put("/api/pie-day/config", json={
+            "bakery_id": bakery["id"], "menu_items": [{"name": "Config pie", "price": 9.0}],
+        })
+        assert config.status_code == 200, config.text
+        saved = next(profile for profile in client.get("/api/pie-day/bakeries").json() if profile["id"] == bakery["id"])
+        assert {(item["name"], item["price"]) for item in saved["menu_items"]} == {
+            ("Renamed pie", 8.5), ("New pie", 7.5),
+        }
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Name", "Price"])
+        sheet.append(["Imported pie", 10.0])
+        sheet.append(["Imported slice", 2.5])
+        output = io.BytesIO()
+        workbook.save(output)
+        imported = client.post(
+            f"/api/pie-day/{third.json()['id']}/menu/import",
+            files={"file": ("menu.xlsx", output.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert imported.status_code == 200, imported.text
+        saved = next(profile for profile in client.get("/api/pie-day/bakeries").json() if profile["id"] == bakery["id"])
+        assert {(item["name"], item["price"]) for item in saved["menu_items"]} == {
+            ("Renamed pie", 8.5), ("New pie", 7.5),
+        }
+
+        history = client.get("/api/pie-day/history").json()
+        first_history = next(entry for entry in history if entry["id"] == first_event["id"])
+        assert first_history["individual_snapshot"][0]["items"][0]["menu_item_name"] == "Original pie"
+        assert first_history["individual_snapshot"][0]["items"][0]["price_at_time"] == 5.0
+
+
+def test_config_switch_to_saved_bakery_clones_target_menu_before_later_mutation():
+    reset_database()
+    with TestClient(app) as client:
+        bakery_a = client.post("/api/pie-day/bakeries", json={
+            "name": "Bakery A",
+            "menu_items": [{"name": "A pie", "price": 5.0}, {"name": "A slice", "price": 2.5}],
+        }).json()
+        bakery_b = client.post("/api/pie-day/bakeries", json={
+            "name": "Bakery B",
+            "menu_items": [{"name": "B pie", "price": 8.0}, {"name": "B slice", "price": 3.5}],
+        }).json()
+
+        started = client.post("/api/pie-day/start", json={"bakery_id": bakery_a["id"]})
+        assert started.status_code == 200, started.text
+        event = started.json()
+
+        switched = client.put("/api/pie-day/config", json={"bakery_id": bakery_b["id"]})
+        assert switched.status_code == 200, switched.text
+        current = client.get("/api/pie-day/current").json()
+        assert current["bakery_id"] == bakery_b["id"]
+        assert {(item["name"], item["price"]) for item in current["menu_items"]} == {
+            ("B pie", 8.0), ("B slice", 3.5),
+        }
+
+        added = client.post(f"/api/pie-day/{event['id']}/menu", json={"name": "B new", "price": 4.0})
+        assert added.status_code == 200, added.text
+
+        profiles = {profile["id"]: profile for profile in client.get("/api/pie-day/bakeries").json()}
+        assert {(item["name"], item["price"]) for item in profiles[bakery_a["id"]]["menu_items"]} == {
+            ("A pie", 5.0), ("A slice", 2.5),
+        }
+        assert {(item["name"], item["price"]) for item in profiles[bakery_b["id"]]["menu_items"]} == {
+            ("B pie", 8.0), ("B slice", 3.5),
+        }
+
+
+def test_one_off_event_menu_changes_do_not_create_a_bakery_profile():
+    reset_database()
+    with TestClient(app) as client:
+        started = client.post("/api/pie-day/start", json={
+            "bakery_name": "One-off Bakery", "menu_items": [{"name": "One-off pie", "price": 4.0}],
+        })
+        assert started.status_code == 200, started.text
+        event = started.json()
+        added = client.post(f"/api/pie-day/{event['id']}/menu", json={"name": "One-off slice", "price": 2.0})
+        assert added.status_code == 200, added.text
+        assert client.get("/api/pie-day/bakeries").json() == []
+
+
+def test_menu_save_rejects_one_off_review_and_finalized_events():
+    reset_database()
+    with TestClient(app) as client:
+        bakery = client.post("/api/pie-day/bakeries", json={
+            "name": "Saved Bakery", "menu_items": [{"name": "Saved pie", "price": 5.0}],
+        }).json()
+        active = client.post("/api/pie-day/start", json={"bakery_id": bakery["id"]}).json()
+        assert client.post(f"/api/pie-day/{active['id']}/review/generate").status_code == 200
+        assert client.post(f"/api/pie-day/{active['id']}/menu/save-to-bakery").status_code == 409
+        assert client.post(f"/api/pie-day/{active['id']}/finalize").status_code == 200
+        assert client.post(f"/api/pie-day/{active['id']}/menu/save-to-bakery").status_code == 409
+
+        one_off = client.post("/api/pie-day/start", json={
+            "bakery_name": "One-off Bakery", "menu_items": [{"name": "One-off pie", "price": 4.0}],
+        }).json()
+        rejected = client.post(f"/api/pie-day/{one_off['id']}/menu/save-to-bakery")
+        assert rejected.status_code == 409
+
+
 def test_cancelled_order_can_be_submitted_again_without_double_reservation():
     reset_database()
     with TestClient(app) as client:

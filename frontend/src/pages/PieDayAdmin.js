@@ -76,6 +76,7 @@ import {
   importPieDayBakeries,
   previewPieDayBakeryImport,
   restartPieDay,
+  savePieDayMenuToBakery,
   updatePieDayBakery,
 } from "../features/pieDay/pieDayApi";
 import {
@@ -92,6 +93,15 @@ const blankNextEventDraft = () => ({ bakeryProfile: null, bakeryName: "", menu: 
 
 const listFrom = (value, key) => (Array.isArray(value) ? value : value?.[key] || value?.orders || value?.items || []);
 const firstNonEmptyArray = (...values) => values.find((value) => Array.isArray(value) && value.length > 0) || values.find((value) => Array.isArray(value)) || [];
+
+const pieDayMenuSignature = (items) => JSON.stringify((Array.isArray(items) ? items : [])
+  .map((item) => [
+    String(bakeryItemName(item)).trim().toLowerCase(),
+    String(item?.description || "").trim(),
+    Number(bakeryItemPrice(item)).toFixed(2),
+    item?.available !== false && item?.active !== false,
+  ])
+  .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
 
 const pieDayOrderItems = (order) => {
   if (Array.isArray(order?.items)) return order.items;
@@ -306,9 +316,21 @@ const PieDayAdmin = () => {
   const affectedOrders = useMemo(() => orders.filter((order) => pieDayOrderNeedsAttention(order)), [orders]);
   const activeBakeries = bakeries.filter((profile) => profile.active !== false);
   const archivedBakeries = bakeries.filter((profile) => profile.active === false);
+  const linkedBakeryProfile = status?.bakery_id
+    ? bakeries.find((profile) => String(profile.id) === String(status.bakery_id)) || null
+    : null;
   const selectedBakeryProfile = finalized
     ? nextEventDraft.bakeryProfile
-    : bakeryProfile || activeBakeries.find((profile) => String(profile.id) === String(status?.bakery_id)) || null;
+    : bakeryProfile || linkedBakeryProfile;
+  const eventMenuDirty = Boolean(
+    eventId
+      && linkedBakeryProfile
+      && linkedBakeryProfile.active !== false
+      && ["not_started", "active"].includes(lifecycleStatus)
+      && !lifecycleReadOnly
+      && (!bakeryProfile || String(bakeryProfile.id) === String(linkedBakeryProfile.id))
+      && pieDayMenuSignature(menu) !== pieDayMenuSignature(linkedBakeryProfile.menu_items),
+  );
   const aggregateSnapshot = review?.aggregate_snapshot || status?.aggregate_snapshot || {
     item_totals: review?.item_totals || status?.item_totals_snapshot || [],
     employee_totals: review?.employee_totals || status?.employee_totals_snapshot || [],
@@ -570,6 +592,24 @@ const PieDayAdmin = () => {
     onConfirm: restartEventNow,
   });
 
+  const saveEventMenuToBakeryNow = async () => {
+    setBusy("save-menu-to-bakery");
+    try {
+      await savePieDayMenuToBakery(eventId);
+      toast.success("Menu saved for future Pie Days");
+      await load();
+    } catch (saveError) {
+      toast.error(saveError.response?.data?.detail || "Could not save the menu to the bakery profile");
+    } finally { setBusy(""); }
+  };
+
+  const saveEventMenuToBakery = () => requestConfirmation({
+    title: "Save this menu to the bakery profile?",
+    description: `This replaces ${linkedBakeryProfile?.name || "the saved bakery"}'s saved menu for future Pie Days. The current event menu will remain unchanged.`,
+    confirmLabel: "Save menu",
+    onConfirm: saveEventMenuToBakeryNow,
+  });
+
   const saveMenuItem = async (event) => {
     event.preventDefault();
     if (reviewLocked || finalized) {
@@ -781,6 +821,17 @@ const PieDayAdmin = () => {
         </section>
 
         {error ? <StatePanel className="mt-4" variant="error" title="Pie Day needs attention" description={error} action={<Button type="button" variant="outline" onClick={load}>Try again</Button>} /> : null}
+
+        {eventMenuDirty ? (
+          <section data-testid="pie-day-menu-save-notice" className="mt-4 flex flex-col gap-4 rounded-panel border-2 border-warning/40 bg-warning/10 p-4 shadow-panel sm:flex-row sm:items-center sm:justify-between sm:p-5">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-warning">Saved bakery menu differs</p>
+              <p className="mt-1 font-semibold text-ink">The current event menu has unsaved changes for {linkedBakeryProfile.name}.</p>
+              <p className="mt-1 text-sm leading-6 text-muted-foreground">Save it explicitly if this should become the menu used by future Pie Days.</p>
+            </div>
+            <Button type="button" variant="primary" data-testid="save-pie-day-menu-btn" loading={busy === "save-menu-to-bakery"} loadingLabel="Saving menu" onClick={saveEventMenuToBakery}>Save menu</Button>
+          </section>
+        ) : null}
 
         <nav aria-label="Pie Day admin sections" className="sticky top-0 z-sticky mt-5 rounded-panel border border-border bg-surface/95 p-1.5 shadow-panel backdrop-blur">
           <SegmentedControl

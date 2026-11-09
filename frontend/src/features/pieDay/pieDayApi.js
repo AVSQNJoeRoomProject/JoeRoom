@@ -24,6 +24,8 @@ export const getPieDayMenu = async (eventId) => {
   return Array.isArray(data) ? data : data?.items || data?.menu || [];
 };
 
+export const savePieDayMenuToBakery = async (eventId) => unwrap(await axios.post(`${PIE_DAY_API}/${eventId}/menu/save-to-bakery`));
+
 export const getPieDayOrder = async (eventId, employeeId) => {
   const resolvedEventId = eventId || await currentEventId();
   if (!resolvedEventId || !employeeId) return null;

@@ -35,6 +35,7 @@ jest.mock("../features/pieDay/pieDayApi", () => ({
   importPieDayBakeries: jest.fn(),
   previewPieDayBakeryImport: jest.fn(),
   restartPieDay: jest.fn(),
+  savePieDayMenuToBakery: jest.fn(),
   updatePieDayBakery: jest.fn(),
 }));
 
@@ -223,6 +224,34 @@ test("requires confirmation before cancelling an in-progress review", async () =
   act(() => confirmButton.click());
   await settleLoad();
   expect(pieDayApi.cancelPieDayReview).toHaveBeenCalledWith("event-4");
+
+  act(() => root.unmount());
+});
+
+test("shows a reload-derived dirty menu save and confirms before replacing the saved profile", async () => {
+  const eventMenu = [{ id: "event-item", name: "Apple pie", description: "", price: 7, available: true }];
+  const changedProfile = { id: "bakery-1", name: "Central Bakery", active: true, menu_items: [{ id: "saved-item", name: "Apple pie", description: "", price: 6, available: true }] };
+  const matchingProfile = { ...changedProfile, menu_items: [{ id: "new-profile-item", name: "Apple pie", description: "", price: 7, available: true }] };
+  pieDayApi.getPieDayStatus.mockResolvedValue({ id: "event-1", status: "active", bakery_id: "bakery-1", bakery_name: "Central Bakery" });
+  pieDayApi.getPieDayMenu.mockResolvedValue(eventMenu);
+  pieDayApi.getPieDayBakeries.mockResolvedValueOnce([changedProfile]).mockResolvedValue([matchingProfile]);
+  pieDayApi.savePieDayMenuToBakery.mockResolvedValue({});
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+
+  expect(container.querySelector('[data-testid="pie-day-menu-save-notice"]')).not.toBeNull();
+  const saveButton = container.querySelector('[data-testid="save-pie-day-menu-btn"]');
+  act(() => saveButton.click());
+  expect(pieDayApi.savePieDayMenuToBakery).not.toHaveBeenCalled();
+  const alert = document.body.querySelector('[role="alertdialog"]');
+  expect(alert.textContent).toContain("replaces Central Bakery's saved menu for future Pie Days");
+
+  const confirmButton = Array.from(alert.querySelectorAll("button")).find((button) => button.textContent === "Save menu");
+  act(() => confirmButton.click());
+  await settleLoad();
+  expect(pieDayApi.savePieDayMenuToBakery).toHaveBeenCalledWith("event-1");
+  expect(container.querySelector('[data-testid="pie-day-menu-save-notice"]')).toBeNull();
 
   act(() => root.unmount());
 });
