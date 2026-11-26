@@ -16,6 +16,7 @@ from openpyxl import Workbook  # noqa: E402
 
 import database  # noqa: E402
 from database import create_db_and_tables, db  # noqa: E402
+import server  # noqa: E402
 from server import app  # noqa: E402
 
 
@@ -81,16 +82,55 @@ def create_menu_item(client, name="Test item", stock=5):
     return response.json()
 
 
+def create_restock_line(client, menu_item_id, future_sale_price, units=10, restock_date="2026-11-26"):
+    response = client.post(
+        "/api/inventory/restocks",
+        json={
+            "restock_date": restock_date,
+            "supplier_summary": "Temporary test supplier",
+            "lines": [{
+                "menu_item_id": menu_item_id,
+                "receipt_description": f"Test batch at ${future_sale_price:.2f}",
+                "pack_count": 1,
+                "units_per_pack": units,
+                "total_cost": float(units),
+                "future_sale_price": future_sale_price,
+            }],
+        },
+    )
+    assert response.status_code == 200, response.text
+    storage = client.get("/api/inventory/storage")
+    assert storage.status_code == 200, storage.text
+    return next(
+        line for line in storage.json()
+        if line["menu_item_id"] == menu_item_id
+        and abs(float(line["future_sale_price"]) - future_sale_price) < 0.001
+    )
+
+
 def test_merch_purchase_is_billable_and_exports_with_cycle():
     with setup_client() as client:
-        settings = client.put("/api/settings", json={"social_club_pin": "2468"})
+        settings = client.get("/api/settings")
         assert settings.status_code == 200, settings.text
+        assert "social_club_pin" not in settings.json()
         employee = create_employee(client)
 
-        access = client.post("/api/merch/access", json={"pin": "2468"})
+        rejected_access = client.post("/api/merch/access", json={"pin": "2468"})
+        assert rejected_access.status_code == 401, rejected_access.text
+        assert "Committee PIN" in rejected_access.json()["detail"]
+        access = client.post("/api/merch/access", json={"pin": "1234"})
         assert access.status_code == 200, access.text
         token = access.json()["session_token"]
         headers = {"x-merch-session": token}
+        committee_login = client.post("/api/committee/login", json={"pin": "1234"})
+        assert committee_login.status_code == 200, committee_login.text
+        login_payload = committee_login.json()
+        assert login_payload["success"] is True
+        assert login_payload["duration_minutes"] == 5
+        assert login_payload["session_token"]
+        assert login_payload["expires_at"]
+        handoff_headers = {"x-merch-session": login_payload["session_token"]}
+        assert client.get("/api/merch/items", headers=handoff_headers).status_code == 200
         item = client.post(
             "/api/merch/items",
             headers=headers,
@@ -123,6 +163,43 @@ def test_merch_purchase_is_billable_and_exports_with_cycle():
         assert cycle["merch_billing_amount"] == 25.0
         stored_purchase = run(db.merch_purchases.find_one({"id": purchase.json()["id"]}, {"_id": 0}))
         assert stored_purchase["exported"] is True
+
+
+def test_receipt_preview_handles_no_detection_and_manual_only_formats(monkeypatch):
+    calls = []
+
+    def no_detection(image):
+        calls.append(image.shape)
+        return None, [0.1]
+
+    monkeypatch.setattr(server, "LOCAL_RECEIPT_OCR", no_detection)
+    image_data = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    client = TestClient(app)
+    response = client.post(
+        "/api/inventory/receipt-preview",
+        json={
+            "parts": [
+                {"file_name": "faint.png", "file_data": image_data},
+                {"file_name": "manual.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjQK"},
+                {"file_name": "manual.bmp", "file_data": "data:image/bmp;base64,AAAA"},
+            ],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    receipts = response.json()["receipts"]
+    assert receipts[0]["rows"] == []
+    assert receipts[0]["warning"] == "No text detected"
+    assert receipts[0]["elapsed_seconds"] == 0.2
+    assert "PDF receipts are not supported" in receipts[1]["error"]
+    assert "JPEG, PNG, or WebP" in receipts[2]["error"]
+    assert len(calls) == 2  # One initial read and one conservative retry.
+
+    capped = client.post(
+        "/api/inventory/receipt-preview",
+        json={"parts": [{"file_name": f"part-{index}.png", "file_data": image_data} for index in range(13)]},
+    )
+    assert capped.status_code == 422, capped.text
 
 
 def test_duplicate_resolution_preserves_history_and_reactivates_survivor():
@@ -225,3 +302,124 @@ def test_physical_reconciliation_records_variance_and_updates_stock():
         assert variances[0]["loss_value"] == 3.0
         assets = client.get("/api/inventory/assets").json()
         assert assets["physical_cost_value"] == 0.0
+
+
+def test_physical_check_and_move_commit_as_one_ready_and_storage_update():
+    with setup_client() as client:
+        item = create_menu_item(client, "Combined move", stock=5)
+        line = create_restock_line(client, item["id"], 3.0, units=10)
+        moved = client.post(
+            "/api/inventory/move-to-sale",
+            json={
+                "menu_item_id": item["id"],
+                "restock_line_id": line["id"],
+                "quantity": 2,
+                "physical_check": {
+                    "expected_quantity": 5,
+                    "actual_quantity": 4,
+                    "note": "Counted before opening",
+                },
+            },
+        )
+        assert moved.status_code == 200, moved.text
+
+        current = client.get(f"/api/menu-items/{item['id']}").json()
+        assert current["current_stock"] == 6
+        assert current["storage_stock"] == 8
+        assert current["pending_sale_price"] == 3.0
+        saved_line = run(db.restock_lines.find_one({"id": line["id"]}, {"_id": 0}))
+        assert saved_line["storage_quantity"] == 8
+        assert saved_line["ready_quantity"] == 2
+        variance = client.get("/api/inventory/variances").json()[0]
+        assert variance["stock_location"] == "ready"
+        assert variance["expected_quantity"] == 5
+        assert variance["actual_quantity"] == 4
+        assert variance["variance_quantity"] == -1
+        assert variance["unit_cost"] == 1.0
+        assert variance["loss_value"] == 1.0
+        assert variance["attention"] is False
+        assert variance["missing_units_threshold"] == 2
+        assert variance["loss_value_threshold"] == 10.0
+        history = run(db.inventory_history.find({"menu_item_id": item["id"]}, {"_id": 0}).to_list(100))
+        assert {entry["action"] for entry in history} >= {"restock", "physical_check", "transfer_out", "transfer_in"}
+        physical = next(entry for entry in history if entry["action"] == "physical_check")
+        assert physical["stock_location"] == "ready"
+        assert physical["quantity_change"] == -1
+
+
+def test_stale_physical_check_rolls_back_without_any_move_or_variance_write():
+    with setup_client() as client:
+        item = create_menu_item(client, "Stale move", stock=5)
+        line = create_restock_line(client, item["id"], 3.0, units=10)
+        before_history = run(db.inventory_history.find({"menu_item_id": item["id"]}, {"_id": 0}).to_list(100))
+        stale = client.post(
+            "/api/inventory/move-to-sale",
+            json={
+                "menu_item_id": item["id"],
+                "restock_line_id": line["id"],
+                "quantity": 2,
+                "physical_check": {"expected_quantity": 4, "actual_quantity": 3},
+            },
+        )
+        assert stale.status_code == 409, stale.text
+        assert stale.json()["detail"]["code"] == "stale_physical_check"
+        current = client.get(f"/api/menu-items/{item['id']}").json()
+        assert current["current_stock"] == 5
+        assert current["storage_stock"] == 10
+        saved_line = run(db.restock_lines.find_one({"id": line["id"]}, {"_id": 0}))
+        assert saved_line["storage_quantity"] == 10
+        assert saved_line["ready_quantity"] == 0
+        assert client.get("/api/inventory/variances").json() == []
+        after_history = run(db.inventory_history.find({"menu_item_id": item["id"]}, {"_id": 0}).to_list(100))
+        assert after_history == before_history
+
+
+def test_price_conflict_rolls_back_physical_check_then_retry_commits_once():
+    with setup_client() as client:
+        item = create_menu_item(client, "Conflict move", stock=5)
+        first_line = create_restock_line(client, item["id"], 3.0, units=10, restock_date="2026-11-26")
+        second_line = create_restock_line(client, item["id"], 4.0, units=10, restock_date="2026-11-27")
+
+        first_move = client.post(
+            "/api/inventory/move-to-sale",
+            json={
+                "menu_item_id": item["id"],
+                "restock_line_id": first_line["id"],
+                "quantity": 1,
+                "physical_check": {"expected_quantity": 5, "actual_quantity": 5},
+            },
+        )
+        assert first_move.status_code == 200, first_move.text
+        before_retry_item = client.get(f"/api/menu-items/{item['id']}").json()
+        before_retry_variances = client.get("/api/inventory/variances").json()
+        before_retry_history = run(db.inventory_history.find({"menu_item_id": item["id"]}, {"_id": 0}).to_list(100))
+
+        conflict_payload = {
+            "menu_item_id": item["id"],
+            "restock_line_id": second_line["id"],
+            "quantity": 1,
+            "physical_check": {"expected_quantity": 6, "actual_quantity": 6},
+        }
+        conflict = client.post("/api/inventory/move-to-sale", json=conflict_payload)
+        assert conflict.status_code == 409, conflict.text
+        assert conflict.json()["detail"]["code"] == "mixed_price_decision_required"
+        assert client.get(f"/api/menu-items/{item['id']}").json() == before_retry_item
+        assert client.get("/api/inventory/variances").json() == before_retry_variances
+        assert run(db.inventory_history.find({"menu_item_id": item["id"]}, {"_id": 0}).to_list(100)) == before_retry_history
+        unchanged_line = run(db.restock_lines.find_one({"id": second_line["id"]}, {"_id": 0}))
+        assert unchanged_line["storage_quantity"] == 10
+        assert unchanged_line["ready_quantity"] == 0
+
+        retry = client.post(
+            "/api/inventory/move-to-sale",
+            json={**conflict_payload, "price_conflict_choice": "use_incoming"},
+        )
+        assert retry.status_code == 200, retry.text
+        current = client.get(f"/api/menu-items/{item['id']}").json()
+        assert current["current_stock"] == 7
+        assert current["storage_stock"] == 18
+        assert current["pending_sale_price"] == 4.0
+        assert len(client.get("/api/inventory/variances").json()) == 2
+        retry_line = run(db.restock_lines.find_one({"id": second_line["id"]}, {"_id": 0}))
+        assert retry_line["storage_quantity"] == 9
+        assert retry_line["ready_quantity"] == 1

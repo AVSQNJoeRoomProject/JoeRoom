@@ -12,6 +12,7 @@ From the employee-selection screen, choose **Committee Login** and enter the com
 | Order Management | Review or correct an order. Deleting an order restores both stock and the employee balance. |
 | Inventory | Count/adjust stock, see low-stock products, and make a shopping list. |
 | Menu Management | Add/edit/archive products, pricing, categories, stock, and reorder levels. |
+| SQN Merch | Manage merch items and add purchases to an employee's Joe Bill. |
 | Employee Management | Roster, balances, imports, archive/restore, and blacklist actions. |
 | Sales Reports | Sales by employee, product, or category, plus a read-only **Pie Day** history tab for finalized bakery totals and individual orders. |
 | Inventory Reports | Current stock, low stock, and stock movement history, plus a read-only **Pie Day items** tab for external bakery quantities (not JoeRoom stock). |
@@ -70,9 +71,9 @@ If a product is not sold temporarily, archive it. This hides it from ordering bu
 
 ### Stock adjustments
 
-JoeRoom separates stock on the shelf/fridge from stock in Storage. Use **Ready to sell** only for items employees can order right now. Record deliveries in **Storage**, then use **Move from storage** when items are physically put on the shelf or in the fridge. Select the dated batch, or select **Legacy stock** for quantities recorded before Restock History. For dated stock, choose **Keep current price** when no later price change is wanted, or **Use batch price** to apply the planned price immediately when empty or after mixed ready stock sells out under Policy 2.
+JoeRoom separates stock on the shelf/fridge from stock in Storage. Use **Ready to sell** only for items employees can order right now. Record deliveries in **Storage**, then use **Move from storage** when items are physically put on the shelf or in the fridge. Before confirming the move, enter the current Ready / shelf / fridge count; JoeRoom records the signed variance and applies the physical count and Storage transfer together. If the digital count changed while the dialog was open, recount and try again. Select the dated batch, or select **Legacy stock** for quantities recorded before Restock History. For dated stock, choose **Keep current price** when no later price change is wanted, or **Use batch price** to apply the planned price immediately when empty or after mixed ready stock sells out under Policy 2.
 
-For a supermarket run, select **Record a restock**. Add the receipt photos, split a photo when it contains multiple receipts, and review every suggested line. A clear receipt-name match may be selected automatically, but confirm it before continuing. Match the line to the right JoeRoom item, check package quantity and receipt total, then choose its future sale price. The batch appears in **Restock history** with its receipt, received date, supplier cost, and planned sale price.
+For a supermarket run, select **Record a restock**. Add the receipt photos, split a photo when it contains multiple receipts, and review every suggested line. JPEG, PNG, and WebP photos are read locally; PDFs and other formats remain attached for manual entry. A clear receipt-name match may be selected automatically, but confirm it before continuing. Match the line to the right JoeRoom item, check package quantity and receipt total, then choose its future sale price. The batch appears in **Restock history** with its receipt, received date, supplier cost, and planned sale price.
 
 Press **Esc** to close the current dialog, return to the previous restock step, or go back to the appropriate previous screen.
 
@@ -113,7 +114,11 @@ Only remove a person from `Print BILLS` when they have genuinely left the Master
 
 ### PIN
 
-Use **Update Committee PIN** to replace the existing four-digit PIN. Tell only authorised committee members the new value.
+Use **Update Committee PIN** to replace the existing four-digit PIN. The same PIN opens **SQN Merch** from Committee Home, so there is no separate Merch PIN to configure. Tell only authorised committee members the new value.
+
+### Theme and experience
+
+Choose **Standard**, a named seasonal theme, or **Auto seasonal** in Settings. Seasonal themes add a quiet decorative layer for Christmas, Halloween, or Matariki while keeping status colours, focus states, and touch controls clear.
 
 ### Warning and automatic blacklist rules
 

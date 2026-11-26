@@ -12,6 +12,11 @@ export default function PageContainer({
       {...rootProps}
       className={joinClasses("page-scroll-root", className)}
     >
+      <div className="theme-decor pointer-events-none" aria-hidden="true">
+        <span className="theme-decor__field" />
+        <span className="theme-decor__seasonal" />
+        <span className="theme-decor__edge" />
+      </div>
       <div className={joinClasses("page-container", contentClassName)}>
         {children}
       </div>

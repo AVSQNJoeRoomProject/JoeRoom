@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { Archive, ArrowLeft, CheckCircle2, LockKeyhole, Pencil, Plus, Search, ShoppingBag, UserRound, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -9,6 +9,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { StatePanel } from '../components/ui/StatePanel';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { clearMerchSession, getMerchSession, saveMerchSession } from '../lib/merchSessionStorage';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -17,9 +18,10 @@ const emptyItem = { name: '', price: '', cost_price: '', current_stock: '0' };
 
 const Merch = () => {
   const navigate = useNavigate();
-  const [pin, setPin] = useState('');
-  const [sessionToken, setSessionToken] = useState('');
-  const [sessionExpiresAt, setSessionExpiresAt] = useState('');
+  const [initialSession] = useState(() => getMerchSession());
+  const [committeePin, setCommitteePin] = useState('');
+  const [sessionToken, setSessionToken] = useState(() => initialSession?.session_token || '');
+  const [sessionExpiresAt, setSessionExpiresAt] = useState(() => initialSession?.expires_at || '');
   const [accessBusy, setAccessBusy] = useState(false);
   const [items, setItems] = useState([]);
   const [purchases, setPurchases] = useState([]);
@@ -27,14 +29,30 @@ const Merch = () => {
   const [employeeQuery, setEmployeeQuery] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [quantities, setQuantities] = useState({});
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(initialSession?.session_token));
   const [purchaseBusy, setPurchaseBusy] = useState(false);
   const [manageMenu, setManageMenu] = useState(false);
   const [editingItemId, setEditingItemId] = useState(null);
   const [itemForm, setItemForm] = useState(emptyItem);
   const [savingItem, setSavingItem] = useState(false);
+  const mountedRef = useRef(true);
 
-  const loadWorkspace = async (token = sessionToken) => {
+  useEffect(() => () => {
+    mountedRef.current = false;
+  }, []);
+
+  const clearSession = useCallback(() => {
+    clearMerchSession();
+    setSessionToken('');
+    setSessionExpiresAt('');
+  }, []);
+
+  const exitMerch = useCallback(() => {
+    clearSession();
+    navigate('/employee-select');
+  }, [clearSession, navigate]);
+
+  const loadWorkspace = useCallback(async (token = sessionToken) => {
     if (!token) return;
     setLoading(true);
     try {
@@ -44,46 +62,70 @@ const Merch = () => {
         axios.get(`${API}/employees?active_only=true`),
         axios.get(`${API}/merch/purchases`, { headers }),
       ]);
+      if (!mountedRef.current) return;
       setItems(Array.isArray(itemsResponse.data) ? itemsResponse.data : []);
       setEmployees(Array.isArray(employeesResponse.data) ? employeesResponse.data : []);
       setPurchases(Array.isArray(purchasesResponse.data) ? purchasesResponse.data : []);
     } catch (error) {
+      if (!mountedRef.current) return;
       if (error.response?.status === 401) {
-        setSessionToken('');
-        setSessionExpiresAt('');
+        clearSession();
         toast.error('The Merch session expired. Enter the PIN again.');
       } else {
         toast.error('Merch could not load. Try again.');
       }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
-  };
+  }, [clearSession, sessionToken]);
+
+  useEffect(() => {
+    if (initialSession?.session_token) {
+      loadWorkspace(initialSession.session_token);
+    }
+  }, [initialSession, loadWorkspace]);
 
   const openSession = async (event) => {
     event.preventDefault();
-    if (!pin.trim() || accessBusy) return;
+    if (!committeePin.trim() || accessBusy) return;
     setAccessBusy(true);
     try {
-      const response = await axios.post(`${API}/merch/access`, { pin: pin.trim() });
-      const token = response.data.session_token;
+      const response = await axios.post(`${API}/committee/login`, { pin: committeePin.trim() });
+      const token = response.data?.session_token;
+      const expiresAt = response.data?.expires_at;
+      if (!token || !expiresAt) {
+        toast.error('Committee access did not return a Merch session. Try again.');
+        return;
+      }
+      saveMerchSession(token, expiresAt);
       setSessionToken(token);
-      setSessionExpiresAt(response.data.expires_at || '');
-      setPin('');
+      setSessionExpiresAt(expiresAt);
+      setCommitteePin('');
       await loadWorkspace(token);
     } catch (error) {
-      toast.error(error.response?.data?.detail || 'The Merch PIN could not be accepted.');
+      toast.error(error.response?.data?.detail || 'The committee PIN could not be accepted.');
     } finally {
       setAccessBusy(false);
     }
   };
 
   useEffect(() => {
-    if (sessionToken && sessionExpiresAt && new Date(sessionExpiresAt).getTime() <= Date.now()) {
-      setSessionToken('');
-      setSessionExpiresAt('');
+    if (!sessionToken || !sessionExpiresAt) return undefined;
+
+    const expiresAt = Date.parse(sessionExpiresAt);
+    const delay = expiresAt - Date.now();
+    if (!Number.isFinite(expiresAt) || delay <= 0) {
+      clearSession();
+      return undefined;
     }
-  }, [sessionToken, sessionExpiresAt]);
+    // Browser timers use a signed 32-bit delay. A persisted future token must
+    // not wrap around and lock immediately; normal backend tokens are only
+    // five minutes long.
+    if (delay > 2147000000) return undefined;
+
+    const timeoutId = window.setTimeout(clearSession, delay);
+    return () => window.clearTimeout(timeoutId);
+  }, [clearSession, sessionExpiresAt, sessionToken]);
 
   const filteredEmployees = useMemo(() => {
     const query = employeeQuery.trim().toLowerCase();
@@ -119,7 +161,12 @@ const Merch = () => {
       setSelectedEmployee(null);
       await loadWorkspace();
     } catch (error) {
-      toast.error(error.response?.data?.detail || 'The merch purchase could not be saved.');
+      if (error.response?.status === 401) {
+        clearSession();
+        toast.error('The Merch session expired. Enter the PIN again.');
+      } else {
+        toast.error(error.response?.data?.detail || 'The merch purchase could not be saved.');
+      }
     } finally {
       setPurchaseBusy(false);
     }
@@ -152,7 +199,12 @@ const Merch = () => {
       resetItemForm();
       await loadWorkspace();
     } catch (error) {
-      toast.error(error.response?.data?.detail || 'The merch item could not be saved.');
+      if (error.response?.status === 401) {
+        clearSession();
+        toast.error('The Merch session expired. Enter the PIN again.');
+      } else {
+        toast.error(error.response?.data?.detail || 'The merch item could not be saved.');
+      }
     } finally {
       setSavingItem(false);
     }
@@ -170,7 +222,12 @@ const Merch = () => {
       toast.success(`${item.name} archived.`);
       await loadWorkspace();
     } catch (error) {
-      toast.error(error.response?.data?.detail || 'The merch item could not be archived.');
+      if (error.response?.status === 401) {
+        clearSession();
+        toast.error('The Merch session expired. Enter the PIN again.');
+      } else {
+        toast.error(error.response?.data?.detail || 'The merch item could not be archived.');
+      }
     }
   };
 
@@ -179,12 +236,12 @@ const Merch = () => {
       <PageContainer as="main" className="bg-canvas" contentClassName="flex min-h-[100dvh] flex-col justify-center">
         <section className="mx-auto w-full max-w-lg rounded-panel border border-pie-day/25 bg-surface p-6 shadow-panel sm:p-8" aria-labelledby="merch-access-title">
           <div className="flex h-14 w-14 items-center justify-center rounded-control bg-pie-day text-pie-day-foreground shadow-control"><LockKeyhole className="h-7 w-7" aria-hidden="true" /></div>
-          <StatusBadge variant="pieDay" className="mt-5">Social Club access</StatusBadge>
+          <StatusBadge variant="pieDay" className="mt-5">Committee access</StatusBadge>
           <h1 id="merch-access-title" className="mt-3 text-app-h1 font-semibold tracking-tight text-ink">SQN Merch</h1>
-          <p className="mt-2 text-app-body leading-7 text-muted-foreground">Enter the shared Social Club PIN to choose a member and add merch to their Joe Bill.</p>
+          <p className="mt-2 text-app-body leading-7 text-muted-foreground">Enter the committee PIN to choose a member and add merch to their Joe Bill.</p>
           <form onSubmit={openSession} className="mt-6 space-y-4">
-            <label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Merch PIN</span><Input autoFocus type="password" inputMode="numeric" value={pin} onChange={(event) => setPin(event.target.value)} placeholder="Enter PIN" /></label>
-            <div className="grid gap-3 sm:grid-cols-2"><Button type="button" variant="outline" onClick={() => navigate('/employee-select')}>Cancel</Button><Button type="submit" variant="pieDay" loading={accessBusy} loadingLabel="Checking PIN">Open Merch</Button></div>
+            <label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Committee PIN</span><Input autoFocus type="password" inputMode="numeric" value={committeePin} onInputCapture={(event) => setCommitteePin(event.currentTarget.value)} onChange={(event) => setCommitteePin(event.target.value)} placeholder="Enter committee PIN" /></label>
+            <div className="grid gap-3 sm:grid-cols-2"><Button type="button" variant="outline" onClick={exitMerch}>Cancel</Button><Button type="submit" variant="pieDay" loading={accessBusy} loadingLabel="Checking PIN">Open Merch</Button></div>
           </form>
         </section>
       </PageContainer>
@@ -194,8 +251,8 @@ const Merch = () => {
   return (
     <PageContainer as="main" className="bg-canvas" contentClassName="gap-5">
       <header className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <div><Button type="button" variant="ghost" onClick={() => navigate('/employee-select')} className="-ml-2 justify-start px-2 text-muted-foreground"><ArrowLeft /> Back to ordering</Button><p className="mt-4 text-app-sm font-semibold uppercase tracking-[0.12em] text-pie-day">Social Club merch</p><h1 className="mt-1 text-app-h1 font-semibold tracking-tight text-ink">SQN Merch</h1><p className="mt-2 max-w-2xl text-app-body text-muted-foreground">Select the active JoeRoom employee, choose their merch, and confirm the charge before leaving this screen.</p></div>
-        <div className="flex flex-wrap gap-2"><Button type="button" variant={manageMenu ? 'secondary' : 'outline'} onClick={() => setManageMenu((value) => !value)}><ShoppingBag /> {manageMenu ? 'Close menu editor' : 'Manage merch menu'}</Button><Button type="button" variant="outline" onClick={() => { setSessionToken(''); setSessionExpiresAt(''); }}>Lock</Button></div>
+        <div><Button type="button" variant="ghost" onClick={exitMerch} className="-ml-2 justify-start px-2 text-muted-foreground"><ArrowLeft /> Back to ordering</Button><p className="mt-4 text-app-sm font-semibold uppercase tracking-[0.12em] text-pie-day">Committee merch</p><h1 className="mt-1 text-app-h1 font-semibold tracking-tight text-ink">SQN Merch</h1><p className="mt-2 max-w-2xl text-app-body text-muted-foreground">Select the active JoeRoom employee, choose their merch, and confirm the charge before leaving this screen.</p></div>
+        <div className="flex flex-wrap gap-2"><Button type="button" variant={manageMenu ? 'secondary' : 'outline'} onClick={() => setManageMenu((value) => !value)}><ShoppingBag /> {manageMenu ? 'Close menu editor' : 'Manage merch menu'}</Button><Button type="button" variant="outline" onClick={clearSession}>Lock</Button></div>
       </header>
 
       {manageMenu ? (

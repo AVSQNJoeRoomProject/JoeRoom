@@ -169,6 +169,8 @@ class InventoryVarianceDB(SQLModel, table=True):
     retail_price: float
     loss_value: float
     attention: bool = False
+    missing_units_threshold: int = 2
+    loss_value_threshold: float = 10.0
     note: str = ""
     confirmed_at: str
 
@@ -469,6 +471,7 @@ COMPATIBILITY_COLUMNS = {
     "menu_items": {"price_group", "storage_stock", "reorder_trigger_level", "discount_active", "discount_price", "created_at", "cost_price", "pending_sale_price", "pending_sale_price_context"},
     "export_history": {"cycle_name"},
     "settings": {"committee_notification_email", "immediate_blacklist_balance_threshold", "social_club_pin", "theme_mode", "variance_missing_units_threshold", "variance_loss_value_threshold"},
+    "inventory_variances": {"missing_units_threshold", "loss_value_threshold"},
     "employees": {"blacklist_exceeded_since", "temporary", "temporary_expires_at", "self_registered", "pie_day_reserved", "merged_into_employee_id", "merged_at", "merge_reason", "merged_balance_snapshot"},
     "inventory_history": {"stock_location"},
     "billing_cycles": {"removed_from_print_bills", "beer_shout_settlement_ids", "beer_shout_settlement_snapshot", "pie_day_ledger_entry_ids", "pie_day_billing_snapshot", "merch_purchase_ids", "merch_billing_snapshot"},
@@ -527,6 +530,9 @@ def create_db_and_tables():
     }
     inventory_history_columns = {
         column["name"] for column in inspect(engine).get_columns("inventory_history")
+    }
+    inventory_variance_columns = {
+        column["name"] for column in inspect(engine).get_columns("inventory_variances")
     }
     billing_cycle_columns = {
         column["name"] for column in inspect(engine).get_columns("billing_cycles")
@@ -606,6 +612,10 @@ def create_db_and_tables():
             connection.execute(text("ALTER TABLE settings ADD COLUMN variance_missing_units_threshold INTEGER NOT NULL DEFAULT 2"))
         if "variance_loss_value_threshold" not in settings_columns:
             connection.execute(text("ALTER TABLE settings ADD COLUMN variance_loss_value_threshold FLOAT NOT NULL DEFAULT 10"))
+        if "missing_units_threshold" not in inventory_variance_columns:
+            connection.execute(text("ALTER TABLE inventory_variances ADD COLUMN missing_units_threshold INTEGER NOT NULL DEFAULT 2"))
+        if "loss_value_threshold" not in inventory_variance_columns:
+            connection.execute(text("ALTER TABLE inventory_variances ADD COLUMN loss_value_threshold FLOAT NOT NULL DEFAULT 10"))
         if "stock_location" not in inventory_history_columns:
             # Older history only recorded sellable stock, so classify it clearly.
             connection.execute(

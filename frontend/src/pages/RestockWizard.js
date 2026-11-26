@@ -16,6 +16,15 @@ import PageContainer from '../components/layout/PageContainer';
 const API = `${process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000'}/api`;
 const ITEM_CATEGORIES = ['Chocolate', 'Muesli Bars, Nuts, Chips, Noodles, Soup and Rice', 'Biscuits and Cookies', 'Misc', 'Drinks (Non Alcoholic)', 'Drinks (Alcoholic)', 'Freezer Items'];
 const STEP_LABELS = ['Receipts', 'Match items', 'Check pricing', 'Save'];
+const MAX_RECEIPT_OCR_PARTS = 12;
+const OCR_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const RECEIPT_EXTENSION_TYPES = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+};
 let lineSequence = 0;
 const nextLineKey = () => `restock-line-${lineSequence += 1}`;
 const blankLine = () => ({ _lineKey: nextLineKey(), menu_item_id: '', menu_item_search: '', receipt_description: '', pack_count: 1, units_per_pack: 1, total_cost: '', future_sale_price: '' });
@@ -24,6 +33,42 @@ const dollars = (value) => `$${Number(value || 0).toFixed(2)}`;
 const ignoredReceiptLine = (line) => /^(sub\s*total|total|gst|eftpos|cash|change|visa|mastercard|supervisor|auth|balance|trading hours|tel:|order online|kia kaha|call or text|customer copy|tax invoice|taxable items|approved)/i.test(line);
 const packageUnits = (description) => Number((description.match(/(?:\b|\s)(\d{1,2})\s*(?:PK|PACK|X\s*\d{2,4}\s*ML|X\s*\d{2,3}\s*G)/i) || [])[1] || 1);
 const draft = (description, packCount, unitsPerPack, totalCost, source) => ({ ...blankLine(), receipt_description: description.trim(), pack_count: packCount, units_per_pack: unitsPerPack, total_cost: totalCost, ocr_needs_review: true, ocr_source: source });
+
+const receiptMimeType = (file) => {
+  const declared = String(file?.mime_type || '').split(';')[0].trim().toLowerCase();
+  if (declared) return declared;
+  const dataMime = String(file?.file_data || '').match(/^data:([^;,]+)/i)?.[1]?.toLowerCase();
+  if (dataMime) return dataMime;
+  const extension = String(file?.file_name || '').split('.').pop()?.toLowerCase();
+  return RECEIPT_EXTENSION_TYPES[extension] || '';
+};
+
+const isOcrImagePart = (part) => OCR_IMAGE_TYPES.has(receiptMimeType(part));
+const isPdfReceipt = (receipt) => receiptMimeType(receipt) === 'application/pdf' || /\.pdf$/i.test(receipt?.file_name || '');
+const isImageReceipt = (receipt) => receiptMimeType(receipt).startsWith('image/');
+const isManualOnlyReceipt = (receipt) => isPdfReceipt(receipt) || (isImageReceipt(receipt) && !OCR_IMAGE_TYPES.has(receiptMimeType(receipt)));
+const receiptPartStatus = (receipt) => {
+  if (isManualOnlyReceipt(receipt)) return 'Manual-only attachment — never sent to image OCR. Enter its lines manually.';
+  if ((receipt.parts || []).length) return `${receipt.parts.length} receipt crop${receipt.parts.length === 1 ? '' : 's'} ready to read`;
+  return 'Choose one receipt or split / crop before reading.';
+};
+
+const warningText = (warning) => {
+  if (typeof warning === 'string') return warning.trim();
+  if (!warning || typeof warning !== 'object') return '';
+  return String(warning.message || warning.warning || warning.detail || warning.error || warning.code || '').trim();
+};
+
+const warningLabel = (warning, fallbackName = 'Receipt part') => {
+  if (typeof warning === 'string') {
+    const message = warning.trim();
+    return message ? `${fallbackName}: ${message}` : '';
+  }
+  if (!warning || typeof warning !== 'object') return '';
+  const name = warning.file_name || warning.filename || warning.name || fallbackName;
+  const message = warningText(warning);
+  return message ? `${name}: ${message}` : '';
+};
 
 const matchWords = (value) => value
   .toLowerCase()
@@ -213,25 +258,70 @@ export default function RestockWizard() {
     const files = Array.from(event.target.files || []);
     const receipts = await Promise.all(files.map(file => new Promise((resolve) => {
       const reader = new FileReader();
-      reader.onload = () => resolve({ file_name: file.name, note: '', file_data: reader.result, parts: [] });
+      reader.onload = () => resolve({ file_name: file.name, mime_type: file.type || '', note: '', file_data: reader.result, parts: [] });
       reader.readAsDataURL(file);
     })));
     setForm(f => ({ ...f, receipts: [...f.receipts, ...receipts] }));
   };
 
   const readReceipts = async () => {
-    const imageReceipts = form.receipts.flatMap(receipt => receipt.parts || []);
-    if (!imageReceipts.length) { toast.error('Prepare each receipt photo first. Choose “one receipt” or split and crop the receipts in the photo.'); return; }
+    const preparedParts = form.receipts.flatMap(receipt => receipt.parts || []);
+    const imageReceipts = preparedParts.filter(isOcrImagePart);
+    if (!imageReceipts.length) {
+      setOcr({ error: 'No JPEG, PNG, or WebP receipt parts are prepared. PDFs and other files are manual-only; enter their lines below.' });
+      setStep(2);
+      return;
+    }
+    const partsToRead = imageReceipts.slice(0, MAX_RECEIPT_OCR_PARTS);
+    const skippedPartCount = imageReceipts.length - partsToRead.length;
     setReading(true); setOcr({ progress: 'Starting receipt reader…' });
     try {
       setOcr({ progress: 'Preparing local receipt reader…' });
-      const response = await axios.post(`${API}/inventory/receipt-preview`, { parts: imageReceipts });
+      const response = await axios.post(`${API}/inventory/receipt-preview`, { parts: partsToRead });
       const results = response.data.receipts || [];
       const rawText = results.map(result => `--- ${result.file_name} ---\n${(result.rows || []).map(row => row.text).join('\n')}`).join('\n');
       const drafted = results.flatMap(result => receiptDraftLines((result.rows || []).map(row => row.text).join('\n')));
       setForm(previous => ({ ...previous, lines: drafted.length ? withCautiousMatches(drafted, items) : [blankLine()] }));
-      const failures = results.filter(result => result.error);
-      setOcr({ rawText, count: drafted.length, warning: failures.length ? `${failures.length} receipt crop could not be read. Check it manually.` : drafted.length ? 'Draft lines come from the local receipt model. Check the description, package quantity and price against the receipt before saving.' : 'Text was detected but no safe purchase lines could be proposed. Enter the receipt manually.' });
+      const resultWarnings = results.flatMap(result => {
+        const name = result.file_name || 'Receipt part';
+        const rows = result.rows || [];
+        const hasText = rows.some(row => String(row?.text || '').trim());
+        const code = String(result.code || result.status || result.error_code || '').toLowerCase();
+        const explicitWarnings = [
+          ...((Array.isArray(result.warnings) ? result.warnings : result.warnings ? [result.warnings] : []).map(warning => warningLabel(warning, name))),
+          warningLabel(result.warning, name),
+          warningLabel(result.error, name),
+        ].filter(Boolean);
+        if (result.unsupported || code.includes('unsupported')) {
+          return [`${name}: ${explicitWarnings[0] || 'Unsupported image format. Use JPEG, PNG, or WebP, or enter it manually.'}`];
+        }
+        if (result.no_text || code.includes('no_text') || code.includes('no-text') || (!hasText && !explicitWarnings.length)) {
+          return [`${name}: ${explicitWarnings[0] || 'No text was detected. Enter this receipt manually.'}`];
+        }
+        return explicitWarnings;
+      });
+      const responseWarnings = (Array.isArray(response.data.warnings) ? response.data.warnings : []).map(warning => warningLabel(warning)).filter(Boolean);
+      const manualOnlyReceipts = form.receipts.filter(isManualOnlyReceipt);
+      const manualOnlyWarning = manualOnlyReceipts.length
+        ? [`${manualOnlyReceipts.map(receipt => receipt.file_name).join(', ')}: manual-only attachment; it was not sent to image OCR.`]
+        : [];
+      const warnings = [
+        ...resultWarnings,
+        ...responseWarnings,
+        ...manualOnlyWarning,
+        ...(skippedPartCount ? [`${skippedPartCount} prepared image part${skippedPartCount === 1 ? '' : 's'} were not sent. OCR is limited to ${MAX_RECEIPT_OCR_PARTS} parts per read.`] : []),
+      ];
+      const uniqueWarnings = [...new Set(warnings)];
+      setOcr({
+        rawText,
+        count: drafted.length,
+        warnings: uniqueWarnings,
+        warning: drafted.length
+          ? 'Draft lines come from the local receipt model. Check the description, package quantity and price against the receipt before saving.'
+          : uniqueWarnings.length
+            ? 'Review the receipt-part notes below, then enter any missing lines manually.'
+            : 'No safe purchase lines were proposed. Enter the receipt manually.',
+      });
       setStep(2);
     } catch (error) {
       setOcr({ error: 'JoeRoom could not read this image. You can still enter the receipt manually.' }); setStep(2);
@@ -254,7 +344,8 @@ export default function RestockWizard() {
     if (!form.supplier_summary.trim()) missing.unshift('supermarket(s)');
     if (missing.length) { toast.error(`Still needed: ${missing.slice(0, 3).join('; ')}${missing.length > 3 ? `; and ${missing.length - 3} more` : ''}`); setStep(missing.some(entry => entry.includes('future sale price')) ? 3 : 2); return; }
     setSaving(true);
-    try { const r = await axios.post(`${API}/inventory/restocks`, { ...form, receipts: form.receipts.flatMap(receipt => receipt.parts || []), lines }); toast.success(r.data.message); navigate('/storage'); }
+    const receipts = form.receipts.flatMap(receipt => (receipt.parts || []).length ? receipt.parts : [{ file_name: receipt.file_name, note: receipt.note || '', file_data: receipt.file_data }]);
+    try { const r = await axios.post(`${API}/inventory/restocks`, { ...form, receipts, lines }); toast.success(r.data.message); navigate('/storage'); }
     catch (error) { toast.error(error.response?.data?.detail || 'Could not save this restock'); }
     finally { setSaving(false); }
   };
@@ -266,6 +357,9 @@ export default function RestockWizard() {
 
   const lineOptions = form.lines.map((line, index) => ({ value: index, label: line.receipt_description || `Receipt line ${index + 1}` }));
   const itemOptions = [{ value: '', label: 'Choose a JoeRoom item' }, ...items.map(item => ({ value: item.id, label: item.name, keywords: [item.category] }))];
+  const preparedReceiptParts = form.receipts.flatMap(receipt => receipt.parts || []);
+  const ocrableReceiptParts = preparedReceiptParts.filter(isOcrImagePart);
+  const manualOnlyReceipts = form.receipts.filter(isManualOnlyReceipt);
 
   return (
     <PageContainer as="main" className="touch-pan-y" contentClassName="gap-5">
@@ -278,9 +372,9 @@ export default function RestockWizard() {
         {itemsLoading ? <StatePanel variant="loading" title="Loading menu items" description="Preparing safe item matching for this restock." className="min-h-32" /> : null}
         {!itemsLoading && itemsLoadError ? <div className="rounded-panel border border-overdue/20 bg-overdue/5 px-4 py-3 text-sm text-overdue" role="alert">Menu items could not be loaded. You can still enter the receipt, but select or create an item before saving.</div> : null}
 
-        {step === 1 && <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5"><div className="flex items-start gap-3"><div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-control bg-success/10 text-success"><Camera className="h-6 w-6" /></div><div><h2 className="text-app-h2 font-semibold text-ink">Prepare receipt photos</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">For a photo with more than one receipt, split and crop each receipt before reading. This keeps Costco and Pak'nSave purchases separate.</p></div></div><div className="mt-5 grid gap-4 sm:grid-cols-2"><label className="block"><span className="mb-2 block text-app-sm font-semibold text-muted-foreground">Restock date</span><Input type="date" value={form.restock_date} onChange={e => setForm({ ...form, restock_date: e.target.value })} /></label><label className="block"><span className="mb-2 block text-app-sm font-semibold text-muted-foreground">Supermarket(s)</span><Input placeholder="e.g. Pak'nSave and Costco" value={form.supplier_summary} onChange={e => setForm({ ...form, supplier_summary: e.target.value })} /></label></div><label htmlFor="receipt-file-input" className="mt-5 flex min-h-32 cursor-pointer flex-col items-center justify-center rounded-panel border-2 border-dashed border-success/30 bg-success/5 p-4 text-center text-success motion-color hover:bg-success/10"><Camera className="mb-2 h-7 w-7" /><span className="font-semibold">Choose receipt photos or PDFs</span><span className="mt-1 text-sm text-muted-foreground">Receipt images are processed locally. PDFs remain manual entry for now.</span><input id="receipt-file-input" type="file" multiple accept="image/*,application/pdf" onChange={addFiles} className="sr-only" /></label>{form.receipts.length > 0 && <div className="mt-4 space-y-2">{form.receipts.map((receipt, i) => <article key={`${receipt.file_name}-${i}`} className="rounded-control border border-border bg-muted/40 p-3"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><span className="flex min-w-0 items-center gap-2 font-semibold text-ink"><FileText className="h-4 w-4 shrink-0 text-credit" /><span className="truncate">{receipt.file_name}</span></span><div className="grid grid-cols-3 gap-2"><Button type="button" variant="outline" onClick={() => setForm(f => ({ ...f, receipts: f.receipts.map((current, x) => x === i ? { ...current, parts: [{ file_name: current.file_name, file_data: current.file_data }] } : current) }))} className="text-xs">One receipt</Button><Button type="button" variant="outline" onClick={() => setCroppingReceipt(receipt)} className="border-success/30 text-success text-xs">Split / crop</Button><Button type="button" variant="ghost" onClick={() => setForm(f => ({ ...f, receipts: f.receipts.filter((_, x) => x !== i) }))} className="text-xs text-overdue"><Trash2 className="h-4 w-4" /> Remove</Button></div></div><p className={`mt-2 text-sm font-semibold ${(receipt.parts || []).length ? 'text-success' : 'text-warning'}`}>{(receipt.parts || []).length ? `${receipt.parts.length} receipt crop${receipt.parts.length === 1 ? '' : 's'} ready to read` : 'Choose one receipt or split / crop before reading.'}</p></article>)}</div>}<Button type="button" disabled={reading || !form.receipts.some(receipt => (receipt.parts || []).length)} onClick={readReceipts} loading={reading} loadingLabel={ocr?.progress || 'Reading receipt…'} className="mt-5 w-full bg-success text-white hover:bg-success/90"><ScanLine className="h-5 w-5" /> Read prepared receipts</Button></section>}
+        {step === 1 && <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5"><div className="flex items-start gap-3"><div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-control bg-success/10 text-success"><Camera className="h-6 w-6" /></div><div><h2 className="text-app-h2 font-semibold text-ink">Prepare receipt photos</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">For a photo with more than one receipt, split and crop each receipt before reading. This keeps Costco and Pak'nSave purchases separate.</p></div></div><div className="mt-5 grid gap-4 sm:grid-cols-2"><label className="block"><span className="mb-2 block text-app-sm font-semibold text-muted-foreground">Restock date</span><Input type="date" value={form.restock_date} onChange={e => setForm({ ...form, restock_date: e.target.value })} /></label><label className="block"><span className="mb-2 block text-app-sm font-semibold text-muted-foreground">Supermarket(s)</span><Input placeholder="e.g. Pak'nSave and Costco" value={form.supplier_summary} onChange={e => setForm({ ...form, supplier_summary: e.target.value })} /></label></div><label htmlFor="receipt-file-input" className="mt-5 flex min-h-32 cursor-pointer flex-col items-center justify-center rounded-panel border-2 border-dashed border-success/30 bg-success/5 p-4 text-center text-success motion-color hover:bg-success/10"><Camera className="mb-2 h-7 w-7" /><span className="font-semibold">Choose receipt photos or PDFs</span><span className="mt-1 text-sm text-muted-foreground">JPEG, PNG, and WebP photos can be read by OCR. PDFs and other formats stay attached for manual entry only.</span><input id="receipt-file-input" type="file" multiple accept="image/*,application/pdf" onChange={addFiles} className="sr-only" /></label>{form.receipts.length > 0 && <div className="mt-4 space-y-2">{form.receipts.map((receipt, i) => <article key={`${receipt.file_name}-${i}`} className="rounded-control border border-border bg-muted/40 p-3"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><span className="flex min-w-0 items-center gap-2 font-semibold text-ink"><FileText className="h-4 w-4 shrink-0 text-credit" /><span className="truncate">{receipt.file_name}</span></span><div className="grid grid-cols-2 gap-2 sm:grid-cols-3">{isOcrImagePart(receipt) ? <><Button type="button" variant="outline" onClick={() => setForm(f => ({ ...f, receipts: f.receipts.map((current, x) => x === i ? { ...current, parts: [{ file_name: current.file_name, file_data: current.file_data }] } : current) }))} className="text-xs">One receipt</Button><Button type="button" variant="outline" onClick={() => setCroppingReceipt(receipt)} className="border-success/30 text-success text-xs">Split / crop</Button></> : <span className="flex min-h-14 items-center justify-center rounded-control border border-border bg-muted/50 px-2 text-center text-xs font-semibold text-muted-foreground">{isPdfReceipt(receipt) ? "Manual only · PDF" : "Manual only · use JPEG, PNG, or WebP"}</span>}<Button type="button" variant="ghost" onClick={() => setForm(f => ({ ...f, receipts: f.receipts.filter((_, x) => x !== i) }))} className="text-xs text-overdue"><Trash2 className="h-4 w-4" /> Remove</Button></div></div><p className={isManualOnlyReceipt(receipt) ? 'mt-2 text-sm font-semibold text-muted-foreground' : 'mt-2 text-sm font-semibold text-success'}>{receiptPartStatus(receipt)}</p></article>)}</div>}<div className="mt-5 grid gap-2 sm:grid-cols-2"><Button type="button" disabled={reading || !ocrableReceiptParts.length} onClick={readReceipts} loading={reading} loadingLabel={ocr?.progress || 'Reading receipt…'} className="bg-success text-white hover:bg-success/90"><ScanLine className="h-5 w-5" /> Read prepared receipts</Button>{(!ocrableReceiptParts.length || manualOnlyReceipts.length > 0) ? <Button type="button" variant="outline" onClick={() => setStep(2)} disabled={reading}>Enter receipt lines manually</Button> : null}</div>{ocrableReceiptParts.length > MAX_RECEIPT_OCR_PARTS ? <p className="mt-2 text-sm text-muted-foreground">Only the first {MAX_RECEIPT_OCR_PARTS} prepared image parts will be sent per read.</p> : null}</section>}
 
-        {step === 2 && <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5"><div className="flex items-start justify-between gap-3"><div><h2 className="text-app-h2 font-semibold text-ink">Review and match receipt lines</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">A 24-pack and 6-pack can both map to Coke. Small and large drinks should map to separate menu items.</p></div><StatusBadge variant="warning">Check every draft</StatusBadge></div>{ocr && <div className={`mt-4 rounded-control border p-4 ${ocr.error ? 'border-warning/20 bg-warning/5 text-warning' : 'border-primary/20 bg-primary/5 text-primary'}`}><div className="font-semibold">{ocr.error ? 'Manual review needed' : `Receipt reader found ${ocr.count} draft line${ocr.count === 1 ? '' : 's'}`}</div><p className="mt-1 text-sm">{ocr.error || ocr.warning}</p>{ocr.rawText && <details className="mt-3 text-sm"><summary className="cursor-pointer min-h-14 py-3 font-semibold">Show text read from the receipt</summary><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-control bg-surface p-3 text-xs text-muted-foreground">{ocr.rawText}</pre></details>}</div>}{form.lines.length === 0 ? <StatePanel variant="empty" title="No receipt lines yet" description="Add a line manually to continue." className="mt-4" /> : <div className="mt-4 space-y-3">{form.lines.map((line, i) => { const selectedItem = selectedJoeRoomItem(line, items); const lineValue = line.menu_item_id || selectedItem?.id || ''; return <article key={line._lineKey || `receipt-line-${i}`} className="rounded-panel border border-border bg-muted/30 p-4"><div className="mb-3 flex items-start justify-between gap-3"><div><p className="text-app-sm font-semibold uppercase tracking-[0.08em] text-muted-foreground">Receipt line {i + 1}</p><h3 className="mt-1 text-app-h3 font-semibold text-ink">{line.ocr_needs_review ? 'OCR draft — check before saving' : line.receipt_description || 'New receipt line'}</h3></div>{form.lines.length > 1 && <Button type="button" variant="ghost" onClick={() => setForm(f => ({ ...f, lines: f.lines.filter((_, x) => x !== i) }))} className="text-overdue"><Trash2 className="h-4 w-4" /> Remove</Button>}</div><div className="grid gap-3 sm:grid-cols-2"><label className="block"><span className="text-app-sm font-semibold text-muted-foreground">Receipt description</span><Input value={line.receipt_description} onChange={e => updateLine(i, 'receipt_description', e.target.value)} placeholder="e.g. Coca-Cola 24 × 330mL" className="mt-2" /></label><SearchableSelect label="JoeRoom item" options={itemOptions} value={lineValue} onValueChange={value => { const item = items.find(candidate => candidate.id === value); setForm(f => ({ ...f, lines: f.lines.map((current, x) => x === i ? { ...current, menu_item_id: value, menu_item_search: item?.name || '' } : current) })); }} placeholder={itemsLoading ? 'Loading items…' : 'Choose a JoeRoom item'} searchPlaceholder="Search item names or categories" emptyMessage="No matching JoeRoom item." /><label className="block"><span className="text-app-sm font-semibold text-muted-foreground">Packages bought</span><Input inputMode="numeric" value={line.pack_count} onChange={e => updateLine(i, 'pack_count', e.target.value)} className="mt-2" /></label><label className="block"><span className="text-app-sm font-semibold text-muted-foreground">Items per package</span><Input inputMode="numeric" value={line.units_per_pack} onChange={e => updateLine(i, 'units_per_pack', e.target.value)} className="mt-2" /></label><label className="block"><span className="text-app-sm font-semibold text-muted-foreground">Receipt total ($)</span><Input inputMode="decimal" value={line.total_cost} onChange={e => updateLine(i, 'total_cost', e.target.value)} className="mt-2" /></label><div className="rounded-control border border-credit/20 bg-credit/5 p-3 text-sm text-credit"><strong>{Number(line.pack_count || 0) * Number(line.units_per_pack || 0)}</strong> total units<br />Unit cost is calculated automatically.</div></div><Button type="button" variant="outline" onClick={() => startNewItem(i)} className="mt-3 border-primary/20 text-primary">+ New JoeRoom item</Button></article>; })}</div>}<div className="mt-4 grid gap-2 sm:grid-cols-2"><Button type="button" variant="outline" onClick={() => setForm(f => ({ ...f, lines: [...f.lines, blankLine()] }))}><Plus className="h-5 w-5" /> Add another receipt line</Button><Button type="button" onClick={() => { setForm(previous => ({ ...previous, lines: withExactSelections(previous.lines, items) })); setStep(3); }} className="bg-success text-white hover:bg-success/90">Check supplier costs and sale prices</Button></div></section>}
+        {step === 2 && <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5"><div className="flex items-start justify-between gap-3"><div><h2 className="text-app-h2 font-semibold text-ink">Review and match receipt lines</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">A 24-pack and 6-pack can both map to Coke. Small and large drinks should map to separate menu items.</p></div><StatusBadge variant="warning">Check every draft</StatusBadge></div>{ocr && <div className={`mt-4 rounded-control border p-4 ${ocr.error ? 'border-warning/20 bg-warning/5 text-warning' : 'border-primary/20 bg-primary/5 text-primary'}`}><div className="font-semibold">{ocr.error ? 'Manual review needed' : `Receipt reader found ${ocr.count} draft line${ocr.count === 1 ? '' : 's'}`}</div><p className="mt-1 text-sm">{ocr.error || ocr.warning}</p>{ocr.warnings?.length ? <ul role="status" aria-label="Receipt OCR warnings" className="mt-3 space-y-1 text-sm"><li className="font-semibold">Receipt parts needing attention:</li>{ocr.warnings.map((warning, index) => <li key={index}>• {warning}</li>)}</ul> : null}{ocr.rawText && <details className="mt-3 text-sm"><summary className="cursor-pointer min-h-14 py-3 font-semibold">Show text read from the receipt</summary><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-control bg-surface p-3 text-xs text-muted-foreground">{ocr.rawText}</pre></details>}</div>}{form.lines.length === 0 ? <StatePanel variant="empty" title="No receipt lines yet" description="Add a line manually to continue." className="mt-4" /> : <div className="mt-4 space-y-3">{form.lines.map((line, i) => { const selectedItem = selectedJoeRoomItem(line, items); const lineValue = line.menu_item_id || selectedItem?.id || ''; return <article key={line._lineKey || `receipt-line-${i}`} className="rounded-panel border border-border bg-muted/30 p-4"><div className="mb-3 flex items-start justify-between gap-3"><div><p className="text-app-sm font-semibold uppercase tracking-[0.08em] text-muted-foreground">Receipt line {i + 1}</p><h3 className="mt-1 text-app-h3 font-semibold text-ink">{line.ocr_needs_review ? 'OCR draft — check before saving' : line.receipt_description || 'New receipt line'}</h3></div>{form.lines.length > 1 && <Button type="button" variant="ghost" onClick={() => setForm(f => ({ ...f, lines: f.lines.filter((_, x) => x !== i) }))} className="text-overdue"><Trash2 className="h-4 w-4" /> Remove</Button>}</div><div className="grid gap-3 sm:grid-cols-2"><label className="block"><span className="text-app-sm font-semibold text-muted-foreground">Receipt description</span><Input value={line.receipt_description} onChange={e => updateLine(i, 'receipt_description', e.target.value)} placeholder="e.g. Coca-Cola 24 × 330mL" className="mt-2" /></label><SearchableSelect label="JoeRoom item" options={itemOptions} value={lineValue} onValueChange={value => { const item = items.find(candidate => candidate.id === value); setForm(f => ({ ...f, lines: f.lines.map((current, x) => x === i ? { ...current, menu_item_id: value, menu_item_search: item?.name || '' } : current) })); }} placeholder={itemsLoading ? 'Loading items…' : 'Choose a JoeRoom item'} searchPlaceholder="Search item names or categories" emptyMessage="No matching JoeRoom item." /><label className="block"><span className="text-app-sm font-semibold text-muted-foreground">Packages bought</span><Input inputMode="numeric" value={line.pack_count} onChange={e => updateLine(i, 'pack_count', e.target.value)} className="mt-2" /></label><label className="block"><span className="text-app-sm font-semibold text-muted-foreground">Items per package</span><Input inputMode="numeric" value={line.units_per_pack} onChange={e => updateLine(i, 'units_per_pack', e.target.value)} className="mt-2" /></label><label className="block"><span className="text-app-sm font-semibold text-muted-foreground">Receipt total ($)</span><Input inputMode="decimal" value={line.total_cost} onChange={e => updateLine(i, 'total_cost', e.target.value)} className="mt-2" /></label><div className="rounded-control border border-credit/20 bg-credit/5 p-3 text-sm text-credit"><strong>{Number(line.pack_count || 0) * Number(line.units_per_pack || 0)}</strong> total units<br />Unit cost is calculated automatically.</div></div><Button type="button" variant="outline" onClick={() => startNewItem(i)} className="mt-3 border-primary/20 text-primary">+ New JoeRoom item</Button></article>; })}</div>}<div className="mt-4 grid gap-2 sm:grid-cols-2"><Button type="button" variant="outline" onClick={() => setForm(f => ({ ...f, lines: [...f.lines, blankLine()] }))}><Plus className="h-5 w-5" /> Add another receipt line</Button><Button type="button" onClick={() => { setForm(previous => ({ ...previous, lines: withExactSelections(previous.lines, items) })); setStep(3); }} className="bg-success text-white hover:bg-success/90">Check supplier costs and sale prices</Button></div></section>}
 
         {step === 3 && <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5"><h2 className="text-app-h2 font-semibold text-ink">Choose the future sale price</h2><p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">First compare the original purchase total with the receipt. Then choose each future JoeRoom price. This does not change the current price while existing fridge stock remains.</p><div className="mt-4 rounded-panel border border-credit/20 bg-credit/5 p-4 text-credit"><div className="text-app-sm font-semibold uppercase tracking-[0.08em]">Original purchase total</div><div className="mt-1 text-3xl font-semibold tabular-nums text-ink">{dollars(restockTotal)}</div><p className="mt-1 text-sm">This is the total of all receipt lines below. Check it matches the supermarket receipt total before saving.</p></div><div className="mt-4 space-y-3">{form.lines.map((line, i) => { const units = Number(line.pack_count || 0) * Number(line.units_per_pack || 0); const unitCost = units ? Number(line.total_cost || 0) / units : 0; const existingItem = selectedJoeRoomItem(line, items); const hasExistingPrice = existingItem && Number(existingItem.price) > 0; return <article key={line._lineKey || `pricing-line-${i}`} className="grid gap-3 rounded-panel border border-border bg-muted/30 p-4 sm:grid-cols-[1fr_220px]"><div><h3 className="text-app-h3 font-semibold text-ink">{line.receipt_description || `Receipt line ${i + 1}`}</h3><p className="mt-1 text-sm text-muted-foreground"><span className="font-semibold text-ink">Original purchase: {dollars(line.total_cost)}</span> for {units} unit{units === 1 ? '' : 's'} ({dollars(unitCost)} each)</p><p className="mt-2 text-sm font-semibold text-success">{!existingItem ? 'No JoeRoom item selected — choose it in step 2' : hasExistingPrice ? `Current JoeRoom price: ${dollars(existingItem.price)}` : `JoeRoom item selected: ${existingItem.name} · no current sale price`}</p></div><label className="block"><span className="text-app-sm font-semibold text-muted-foreground">Future sale price ($)</span><Input inputMode="decimal" value={line.future_sale_price} onChange={e => updateLine(i, 'future_sale_price', e.target.value)} placeholder="e.g. 3.50" className="mt-2 text-lg font-semibold" /></label></article>; })}</div><label className="mt-4 block"><span className="text-app-sm font-semibold text-muted-foreground">Committee note (optional)</span><Textarea value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} className="mt-2" placeholder="Any helpful note about this restock" /></label><Button type="button" onClick={() => setStep(4)} className="mt-4 w-full bg-success text-white hover:bg-success/90">Review and save</Button></section>}
 

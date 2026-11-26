@@ -66,7 +66,6 @@ const Settings = () => {
   const [settingsLoadError, setSettingsLoadError] = useState('');
   const [savingThresholds, setSavingThresholds] = useState(false);
   const [savingExperience, setSavingExperience] = useState(false);
-  const [socialClubPin, setSocialClubPin] = useState('');
   const [themeMode, setThemeMode] = useState('standard');
   const [backupBusy, setBackupBusy] = useState('');
   const [restoreFile, setRestoreFile] = useState(null);
@@ -93,7 +92,6 @@ const Settings = () => {
       const response = await axios.get(`${API}/settings`);
       setSettings(response.data);
       setNotificationEmail(response.data.committee_notification_email || '');
-      setSocialClubPin(response.data.social_club_pin || '');
       const loadedThemeMode = response.data.theme_mode || 'standard';
       setThemeMode(loadedThemeMode);
       try {
@@ -248,7 +246,6 @@ const Settings = () => {
     setSavingExperience(true);
     try {
       await axios.put(`${API}/settings`, {
-        social_club_pin: socialClubPin.trim(),
         theme_mode: themeMode,
       });
       try {
@@ -257,7 +254,7 @@ const Settings = () => {
         // Local storage is optional; the backend remains the source of truth.
       }
       window.dispatchEvent(new CustomEvent('joeroom-theme-change', { detail: themeMode }));
-      toast.success('Merch access and theme settings saved');
+      toast.success('Theme settings saved');
       await loadSettings();
     } catch (error) {
       toast.error(error.response?.data?.detail || 'Could not save these settings');
@@ -724,32 +721,18 @@ const Settings = () => {
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 id="experience-title" className="text-app-h2 font-semibold text-ink">Merch access and themes</h2>
-              <StatusBadge variant="pieDay">Shared Social Club controls</StatusBadge>
+              <h2 id="experience-title" className="text-app-h2 font-semibold text-ink">Theme and experience</h2>
+              <StatusBadge variant="pieDay">Seasonal interface</StatusBadge>
             </div>
-            <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Set the one shared PIN used for the Merch screen and choose a decorative seasonal theme. Themes change accents only; status colours keep their meaning.</p>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Choose a seasonal theme or let JoeRoom follow the calendar. Themes add a restrained decorative layer while status colours, focus states, and touch controls keep their meaning.</p>
           </div>
         </div>
 
         <form onSubmit={handleExperienceSave} className="mt-5 space-y-4" aria-busy={savingExperience || undefined}>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <label className="block rounded-panel border border-pie-day/25 bg-pie-day/5 p-4">
-              <span className="block text-sm font-semibold text-ink">Social Club Merch PIN</span>
-              <span className="mt-1 block text-sm leading-6 text-muted-foreground">Members enter this shared PIN before selecting an employee. Leave blank to disable Merch access.</span>
-              <Input
-                data-testid="social-club-pin-input"
-                type="password"
-                inputMode="numeric"
-                maxLength={8}
-                value={socialClubPin}
-                onChange={(event) => setSocialClubPin(event.target.value)}
-                placeholder="Shared PIN"
-                className="mt-4 text-center text-2xl font-bold tracking-widest"
-              />
-            </label>
+          <div className="grid gap-4">
             <label className="block rounded-panel border border-primary/20 bg-primary/5 p-4">
               <span className="block text-sm font-semibold text-ink">JoeRoom theme</span>
-              <span className="mt-1 block text-sm leading-6 text-muted-foreground">Choose a seasonal accent set or let JoeRoom follow the calendar.</span>
+              <span className="mt-1 block text-sm leading-6 text-muted-foreground">Choose a seasonal theme or let JoeRoom follow the calendar. The decorative treatment stays subtle on the touch surface.</span>
               <select
                 data-testid="theme-mode-select"
                 value={themeMode}
@@ -780,7 +763,7 @@ const Settings = () => {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Button type="submit" variant="pieDay" disabled={savingExperience} loading={savingExperience} loadingLabel="Saving…"><Save aria-hidden="true" /> Save access and theme</Button>
+            <Button type="submit" variant="pieDay" disabled={savingExperience} loading={savingExperience} loadingLabel="Saving…"><Save aria-hidden="true" /> Save theme settings</Button>
             <Button type="button" variant="outline" onClick={handleThresholdsSave} disabled={savingThresholds} loading={savingThresholds} loadingLabel="Saving…"><Save aria-hidden="true" /> Save variance threshold</Button>
           </div>
         </form>

@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import axios from 'axios';
 import CommitteeLogin from './CommitteeLogin';
+import { MERCH_SESSION_STORAGE_KEY } from '../lib/merchSessionStorage';
 
 const mockNavigate = jest.fn();
 const mockToastError = jest.fn();
@@ -60,7 +61,14 @@ beforeEach(() => {
   axios.post.mockReset();
   mockNavigate.mockReset();
   mockToastError.mockReset();
-  axios.post.mockResolvedValue({ data: { success: true } });
+  sessionStorage.clear();
+  axios.post.mockResolvedValue({
+    data: {
+      success: true,
+      session_token: 'committee-merch-token',
+      expires_at: '2099-01-01T00:00:00.000Z',
+    },
+  });
 });
 
 afterEach(() => {
@@ -68,6 +76,7 @@ afterEach(() => {
     act(() => root.unmount());
   });
   document.body.innerHTML = '';
+  sessionStorage.clear();
 });
 
 test('routes a successful committee login to the dashboard', async () => {
@@ -78,6 +87,20 @@ test('routes a successful committee login to the dashboard', async () => {
 
   const backendUrl = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
   expect(axios.post).toHaveBeenCalledWith(`${backendUrl}/api/committee/login`, { pin: '1234' });
+  expect(mockNavigate).toHaveBeenCalledWith('/committee-dashboard');
+});
+
+test('stores the returned Merch session before navigating to the dashboard', async () => {
+  const { container } = renderCommitteeLogin();
+
+  enterPinWithKeypad(container);
+  await flush();
+
+  expect(JSON.parse(sessionStorage.getItem(MERCH_SESSION_STORAGE_KEY))).toEqual({
+    session_token: 'committee-merch-token',
+    expires_at: '2099-01-01T00:00:00.000Z',
+  });
+  expect(JSON.parse(sessionStorage.getItem(MERCH_SESSION_STORAGE_KEY))).not.toHaveProperty('pin');
   expect(mockNavigate).toHaveBeenCalledWith('/committee-dashboard');
 });
 

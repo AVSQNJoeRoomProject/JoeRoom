@@ -9,6 +9,7 @@ import PageContainer from '../components/layout/PageContainer';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import StatusBadge from '../components/ui/StatusBadge';
+import { clearMerchSession, saveMerchSession } from '../lib/merchSessionStorage';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -37,7 +38,8 @@ const CommitteeLogin = () => {
     setError('');
 
     try {
-      await axios.post(`${API}/committee/login`, { pin: pinToVerify });
+      const response = await axios.post(`${API}/committee/login`, { pin: pinToVerify });
+      saveMerchSession(response.data?.session_token, response.data?.expires_at);
       navigate('/committee-dashboard');
     } catch {
       toast.error('Invalid PIN');
@@ -143,7 +145,10 @@ const CommitteeLogin = () => {
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => navigate('/employee-select')}
+            onClick={() => {
+              clearMerchSession();
+              navigate('/employee-select');
+            }}
             className="px-3 text-sm text-muted-foreground hover:text-ink"
           >
             <ArrowLeft className="h-5 w-5" aria-hidden="true" />

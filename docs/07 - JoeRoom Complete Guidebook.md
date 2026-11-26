@@ -33,19 +33,24 @@ Choose **Committee** on USER SELECTION, enter the committee PIN, and use the das
 | Inventory | Deliveries, shelf/fridge stock, storage stock, and shopping list. |
 | Billing Cycles | Freeze orders, create the transfer workbook, preview/import final totals. |
 | Reports | Sales and inventory information. |
+| SQN Merch | Manage merch items and add purchases to an employee's Joe Bill. |
 | Settings | PIN, email, backups, restore, transfer, rules, and updates. |
 
 Archive rather than delete a person or product with history. A removal is allowed only for unused archived test records.
 
+The Committee PIN is also the PIN for **SQN Merch**. Open Merch from Committee Home after logging in and JoeRoom carries the short-lived access through without asking for the PIN again. Use **Settings > Update Committee PIN** when it needs to change; there is no separate Merch PIN.
+
+Settings also includes **Standard**, named seasonal themes, and **Auto seasonal**. Seasonal themes add a restrained decorative layer for Christmas, Halloween, or Matariki while preserving the meaning of status colours and keeping touch controls clear.
+
 ### Stock
 
-JoeRoom distinguishes **Storage** from **Ready to sell**. Only Ready to sell stock can be ordered. Record a delivery in Storage, then use **Move from storage** after items are physically placed on the shelf or fridge. Select the dated batch or **Legacy stock**, then choose whether to keep the current sale price or use the batch's planned price. Record a clear reason for manual stock changes.
+JoeRoom distinguishes **Storage** from **Ready to sell**. Only Ready to sell stock can be ordered. Record a delivery in Storage, then use **Move from storage** after items are physically placed on the shelf or fridge. Before the move is saved, enter the current Ready / shelf / fridge count. JoeRoom records any signed variance and applies the physical count and Storage transfer together; a stale count is rejected without a partial move, so recount and try again. Select the dated batch or **Legacy stock**, then choose whether to keep the current sale price or use the batch's planned price. Record a clear reason for manual stock changes.
 
 For a supermarket run, use **Record a restock**. Add and, if needed, split receipt photos; review every drafted receipt line; match or create menu items; verify quantities and receipt totals; and choose a future sale price. Restock History retains the receipt, received date, supplier cost, and planned price for each stored batch. **Keep current price** prevents a later price change; **Use batch price** follows Policy 2 when differently priced batches are mixed. Existing Storage stock from before batch records appears as Legacy stock and remains movable at its current price. Press **Esc** to close an open dialog, go back one restock step, or return to the appropriate previous screen.
 
 ### Receipt-reading troubleshooting
 
-Receipt photos are read locally on the JoeRoom PC; no receipt image is sent to an online OCR service. Use a clear, cropped photo with the whole receipt visible, then review every suggested line. If a photo cannot be read, JoeRoom keeps the workflow safe and lets you enter the line manually. If every receipt suddenly falls back to manual entry after an update, restart JoeRoom and use **Settings > Software updates** to install the latest release before troubleshooting the photos themselves.
+Receipt photos are read locally on the JoeRoom PC; no receipt image is sent to an online OCR service. JPEG, PNG, and WebP photos can be read. PDFs and other formats remain attached for manual entry. Use a clear, cropped photo with the whole receipt visible, then review every suggested line. If a photo is faint or cannot be read, JoeRoom reports that no text was detected and keeps the workflow safe so you can enter the line manually. If every receipt suddenly falls back to manual entry after an update, restart JoeRoom and use **Settings > Software updates** to install the latest release before troubleshooting the photos themselves.
 
 ### Billing
 

@@ -20,6 +20,7 @@ from database import (
     RestockCorrectionDB,
     RestockLineDB,
     RestockRunDB,
+    SettingsDB,
     create_db_and_tables,
     db,
     engine,
@@ -627,7 +628,6 @@ class Settings(BaseModel):
     gmail_oauth_client_configured: bool = False
     gmail_api_ready: bool = False
     gmail_account_email: str = ""
-    social_club_pin: str = ""
     theme_mode: str = "standard"
     variance_missing_units_threshold: int = 2
     variance_loss_value_threshold: float = 10.0
@@ -641,7 +641,6 @@ class SettingsUpdate(BaseModel):
     blacklist_days_threshold: Optional[int] = None
     immediate_blacklist_balance_threshold: Optional[float] = None
     committee_notification_email: Optional[str] = None
-    social_club_pin: Optional[str] = None
     theme_mode: Optional[Literal["standard", "christmas", "halloween", "matariki", "auto"]] = None
     variance_missing_units_threshold: Optional[int] = Field(default=None, ge=1)
     variance_loss_value_threshold: Optional[float] = Field(default=None, ge=0)
@@ -773,6 +772,8 @@ class MenuItem(BaseModel):
     created_at: Optional[str] = None
     regular_price: Optional[float] = None
     cost_price: Optional[float] = None
+    pending_sale_price: Optional[float] = None
+    pending_sale_price_context: Optional[Dict[str, Any]] = None
 
 class MenuItemCreate(BaseModel):
     name: str
@@ -884,6 +885,12 @@ class InventoryAdjustment(BaseModel):
     reason: Optional[str] = ""
 
 
+class InventoryMovePhysicalCheck(BaseModel):
+    expected_quantity: int = Field(ge=0)
+    actual_quantity: int = Field(ge=0)
+    note: str = Field(default="", max_length=500)
+
+
 class InventoryMoveToSale(BaseModel):
     menu_item_id: str
     quantity: int = Field(gt=0)
@@ -892,6 +899,7 @@ class InventoryMoveToSale(BaseModel):
     use_legacy_stock: bool = False
     price_action: Literal["use_batch_price", "keep_current_price"] = "use_batch_price"
     price_conflict_choice: Optional[Literal["keep_queued", "use_incoming"]] = None
+    physical_check: Optional[InventoryMovePhysicalCheck] = None
 
 
 class RestockReceipt(BaseModel):
@@ -906,7 +914,11 @@ class ReceiptPreviewPart(BaseModel):
 
 
 class ReceiptPreviewRequest(BaseModel):
-    parts: List[ReceiptPreviewPart] = Field(min_length=1, max_length=12)
+    parts: List[ReceiptPreviewPart] = Field(
+        min_length=1,
+        max_length=12,
+        description="Upload between 1 and 12 receipt images per preview.",
+    )
 
 
 class RestockLineCreate(BaseModel):
@@ -1235,7 +1247,6 @@ async def complete_setup(request: SetupRequest):
         "blacklist_days_threshold": 28,
         "immediate_blacklist_balance_threshold": 200.0,
         "committee_notification_email": "",
-        "social_club_pin": "",
         "theme_mode": "standard",
         "variance_missing_units_threshold": 2,
         "variance_loss_value_threshold": 10.0,
@@ -1258,7 +1269,6 @@ async def get_settings():
         "blacklist_days_threshold": 28,
         "immediate_blacklist_balance_threshold": 200.0,
         "committee_notification_email": "",
-        "social_club_pin": "",
         "theme_mode": "standard",
         "variance_missing_units_threshold": 2,
         "variance_loss_value_threshold": 10.0,
@@ -1273,6 +1283,8 @@ async def get_settings():
         updates["app_version"] = APP_VERSION
     if updates:
         await db.settings.update_one({}, {"$set": updates})
+    # Keep the legacy Social Club column private; it has no live meaning.
+    settings.pop("social_club_pin", None)
     gmail_ready = _gmail_api_ready()
     smtp_ready = _mail_delivery_configured()
     settings["gmail_oauth_client_configured"] = _gmail_oauth_client_configured()
@@ -1295,7 +1307,7 @@ async def update_settings(update: SettingsUpdate):
         if address and not _committee_recipients(address):
             raise HTTPException(status_code=422, detail="Enter a valid committee email address.")
         update_dict["committee_notification_email"] = address
-    
+
     await db.settings.update_one({}, {"$set": update_dict})
     if {"blacklist_balance_threshold", "blacklist_days_threshold", "immediate_blacklist_balance_threshold"} & update_dict.keys():
         employees = await db.employees.find({}, {"_id": 0, "id": 1}).to_list(10000)
@@ -1318,21 +1330,26 @@ def _merch_session_valid(token: Optional[str]) -> bool:
 
 def _require_merch_session(token: Optional[str]) -> None:
     if not _merch_session_valid(token):
-        raise HTTPException(status_code=401, detail="Enter the Social Club PIN to use Merch.")
+        raise HTTPException(status_code=401, detail="Enter the Committee PIN to use Merch.")
+
+
+def _issue_merch_session() -> Dict[str, Any]:
+    """Issue the existing five-minute in-memory Merch session payload."""
+    token = secrets.token_urlsafe(24)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    MERCH_SESSIONS[token] = expires_at
+    return {"session_token": token, "expires_at": expires_at.isoformat(), "duration_minutes": 5}
 
 
 @api_router.post("/merch/access")
 async def open_merch_session(request: MerchSessionRequest):
     settings = await db.settings.find_one({}, {"_id": 0}) or {}
-    configured_pin = str(settings.get("social_club_pin") or "").strip()
+    configured_pin = str(settings.get("committee_pin") or "").strip()
     if not configured_pin:
-        raise HTTPException(status_code=503, detail="The Social Club Merch PIN has not been configured in Settings.")
+        raise HTTPException(status_code=503, detail="The Committee PIN has not been configured in Settings.")
     if request.pin.strip() != configured_pin:
-        raise HTTPException(status_code=401, detail="Invalid Social Club PIN.")
-    token = secrets.token_urlsafe(24)
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
-    MERCH_SESSIONS[token] = expires_at
-    return {"session_token": token, "expires_at": expires_at.isoformat(), "duration_minutes": 5}
+        raise HTTPException(status_code=401, detail="Invalid Committee PIN.")
+    return _issue_merch_session()
 
 
 @api_router.get("/merch/items")
@@ -1607,7 +1624,7 @@ async def committee_login(request: CommitteeLoginRequest):
         raise HTTPException(status_code=404, detail="Settings not found")
     
     if request.pin == settings.get("committee_pin"):
-        return {"success": True, "message": "Login successful"}
+        return {"success": True, "message": "Login successful", **_issue_merch_session()}
     else:
         raise HTTPException(status_code=401, detail="Invalid PIN")
 
@@ -3172,10 +3189,12 @@ async def reconcile_physical_inventory(request: InventoryReconciliationRequest):
     settings = await db.settings.find_one({}, {"_id": 0}) or {}
     unit_cost = float(item.get("cost_price") or item.get("price") or 0)
     retail_price = float(_sale_price(item))
+    missing_units_threshold = int(settings.get("variance_missing_units_threshold", 2))
+    loss_value_threshold = float(settings.get("variance_loss_value_threshold", 10))
     loss_value = float(_money(max(0, -variance) * unit_cost))
     attention = (
-        variance <= -int(settings.get("variance_missing_units_threshold", 2))
-        or loss_value >= float(settings.get("variance_loss_value_threshold", 10))
+        variance <= -missing_units_threshold
+        or loss_value >= loss_value_threshold
     )
     if not request.confirmed:
         return {
@@ -3195,7 +3214,8 @@ async def reconcile_physical_inventory(request: InventoryReconciliationRequest):
         stock_location=request.stock_location, expected_quantity=expected,
         actual_quantity=request.actual_quantity, variance_quantity=variance,
         unit_cost=unit_cost, retail_price=retail_price, loss_value=loss_value,
-        attention=attention, note=request.note.strip(), confirmed_at=now,
+        attention=attention, missing_units_threshold=missing_units_threshold,
+        loss_value_threshold=loss_value_threshold, note=request.note.strip(), confirmed_at=now,
     )
     await db.inventory_variances.insert_one(variance_record.model_dump())
     await db.inventory_history.insert_one(InventoryHistory(
@@ -3242,9 +3262,250 @@ async def get_inventory_assets():
     }
 
 
+def _move_inventory_to_sale_with_physical_check(move: InventoryMoveToSale) -> Dict[str, Any]:
+    """Reconcile ready stock and move storage stock in one SQLite transaction."""
+    physical_check = move.physical_check
+    if physical_check is None:  # pragma: no cover - guarded by the caller
+        raise ValueError("A physical check is required for this transaction.")
+
+    session = Session(engine)
+    try:
+        # Lock the database before reading the values used by the stale-check
+        # and the Policy 2 decision. No collection helper may open a second
+        # session on this path.
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        item_record = session.exec(
+            select(MenuItemDB).where(MenuItemDB.id == move.menu_item_id)
+        ).first()
+        if not item_record:
+            raise HTTPException(status_code=404, detail="Menu item not found")
+
+        expected_ready = int(item_record.current_stock)
+        if expected_ready != physical_check.expected_quantity:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "stale_physical_check",
+                    "item_name": item_record.name,
+                    "expected_quantity": physical_check.expected_quantity,
+                    "current_quantity": expected_ready,
+                    "message": "Ready stock changed since this physical check started. Count the shelf/fridge again.",
+                },
+            )
+
+        storage_stock = int(item_record.storage_stock)
+        if storage_stock < move.quantity:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Only {storage_stock} {item_record.name} available in storage.",
+            )
+
+        all_storage_records = session.exec(
+            select(RestockLineDB).where(RestockLineDB.menu_item_id == move.menu_item_id)
+        ).all()
+        all_storage_lines = [
+            line for line in all_storage_records if int(line.storage_quantity) > 0
+        ]
+        recorded_storage = sum(int(line.storage_quantity) for line in all_storage_lines)
+        legacy_storage = max(0, storage_stock - recorded_storage)
+        if move.use_legacy_stock and move.restock_line_id:
+            raise HTTPException(status_code=400, detail="Choose either legacy stock or a dated storage batch, not both.")
+
+        storage_lines = all_storage_lines
+        if move.restock_line_id:
+            storage_lines = [line for line in storage_lines if line.id == move.restock_line_id]
+            if not storage_lines:
+                raise HTTPException(status_code=400, detail="That storage record no longer has stock available.")
+        elif move.use_legacy_stock or not all_storage_lines:
+            if legacy_storage < move.quantity:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Only {legacy_storage} {item_record.name} are available as legacy stock.",
+                )
+            storage_lines = []
+        else:
+            raise HTTPException(status_code=400, detail="Choose the storage batch you are physically moving.")
+        storage_lines.sort(key=lambda line: line.created_at or "")
+
+        # The selected line and its restock run are deliberately re-read in
+        # the locked session so the price decision cannot use stale storage.
+        selected_line = storage_lines[0] if storage_lines else None
+        if move.restock_line_id and selected_line and int(selected_line.storage_quantity) < move.quantity:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Only {selected_line.storage_quantity} {item_record.name} are available in the selected storage batch.",
+            )
+        incoming_price = float(selected_line.future_sale_price) if selected_line else None
+        incoming_context: Optional[Dict[str, Any]] = None
+        if selected_line and incoming_price is not None:
+            run = session.exec(
+                select(RestockRunDB).where(RestockRunDB.id == selected_line.restock_run_id)
+            ).first()
+            incoming_context = {
+                "restock_line_id": selected_line.id,
+                "restock_date": run.restock_date if run else None,
+                "received_quantity": int(selected_line.total_units),
+                "moved_quantity": move.quantity,
+                "future_sale_price": incoming_price,
+            }
+
+        # The physical count is the authoritative ready quantity for the
+        # remainder of this operation. This preserves Policy 2 after the
+        # count, including the case where the shelf/fridge is found empty.
+        current_stock = physical_check.actual_quantity
+        current_price = float(item_record.price)
+        current_sale_price = _sale_price(item_record.model_dump())
+        queued_price = item_record.pending_sale_price
+        use_batch_price = move.price_action == "use_batch_price"
+        has_different_incoming_price = (
+            use_batch_price
+            and incoming_price is not None
+            and abs(incoming_price - current_price) > 0.0001
+        )
+        has_conflicting_queued_price = (
+            current_stock > 0
+            and has_different_incoming_price
+            and queued_price is not None
+            and abs(float(queued_price) - incoming_price) > 0.0001
+        )
+        if has_conflicting_queued_price and move.price_conflict_choice is None:
+            queued_context = item_record.pending_sale_price_context or {}
+            if not isinstance(queued_context, dict):
+                queued_context = {}
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "mixed_price_decision_required",
+                    "item_name": item_record.name,
+                    "current_price": current_price,
+                    "current_sale_price": current_sale_price,
+                    "queued": {
+                        "restock_date": queued_context.get("restock_date"),
+                        "received_quantity": queued_context.get("received_quantity"),
+                        "moved_quantity": queued_context.get("moved_quantity"),
+                        "future_sale_price": float(queued_price),
+                    },
+                    "incoming": incoming_context,
+                },
+            )
+
+        settings_record = session.exec(select(SettingsDB)).first()
+        missing_units_threshold = int(
+            settings_record.variance_missing_units_threshold if settings_record else 2
+        )
+        loss_value_threshold = float(
+            settings_record.variance_loss_value_threshold if settings_record else 10
+        )
+        item_document = item_record.model_dump()
+        unit_cost = float(item_document.get("cost_price") or item_document.get("price") or 0)
+        retail_price = float(_sale_price(item_document))
+        variance = int(physical_check.actual_quantity) - expected_ready
+        loss_value = float(_money(max(0, -variance) * unit_cost))
+        attention = (
+            variance <= -missing_units_threshold
+            or loss_value >= loss_value_threshold
+        )
+        now = datetime.now(timezone.utc).isoformat()
+        physical_reason = physical_check.note.strip() or "Physical stock check confirmed"
+        transfer_reason = move.reason or "Moved from storage to shelf/fridge for sale"
+
+        # All validations above are complete. Add every affected record to the
+        # same session before the single commit below.
+        session.add(InventoryVarianceDB(
+            id=str(uuid.uuid4()),
+            menu_item_id=item_record.id,
+            menu_item_name=item_record.name,
+            stock_location="ready",
+            expected_quantity=expected_ready,
+            actual_quantity=physical_check.actual_quantity,
+            variance_quantity=variance,
+            unit_cost=unit_cost,
+            retail_price=retail_price,
+            loss_value=loss_value,
+            attention=attention,
+            missing_units_threshold=missing_units_threshold,
+            loss_value_threshold=loss_value_threshold,
+            note=physical_check.note.strip(),
+            confirmed_at=now,
+        ))
+        session.add(InventoryHistoryDB(
+            id=str(uuid.uuid4()),
+            menu_item_id=item_record.id,
+            menu_item_name=item_record.name,
+            action="physical_check",
+            quantity_change=variance,
+            stock_location="ready",
+            reason=physical_reason,
+            date=now,
+        ))
+
+        item_record.current_stock = current_stock + move.quantity
+        item_record.storage_stock = storage_stock - move.quantity
+        if selected_line:
+            selected_line.storage_quantity = int(selected_line.storage_quantity) - move.quantity
+            selected_line.ready_quantity = int(selected_line.ready_quantity) + move.quantity
+
+        if move.price_action == "keep_current_price":
+            item_record.pending_sale_price = None
+            item_record.pending_sale_price_context = None
+        elif incoming_price is not None:
+            if current_stock > 0 and has_different_incoming_price:
+                if queued_price is None or move.price_conflict_choice == "use_incoming":
+                    item_record.pending_sale_price = incoming_price
+                    item_record.pending_sale_price_context = incoming_context
+            elif current_stock == 0:
+                item_record.price = incoming_price
+                item_record.price_group = f"${incoming_price:.2f}"
+                item_record.pending_sale_price = None
+                item_record.pending_sale_price_context = None
+
+        session.add(item_record)
+        if selected_line:
+            session.add(selected_line)
+        session.add(InventoryHistoryDB(
+            id=str(uuid.uuid4()),
+            menu_item_id=item_record.id,
+            menu_item_name=item_record.name,
+            action="transfer_out",
+            quantity_change=-move.quantity,
+            stock_location="storage",
+            reason=transfer_reason,
+            date=now,
+        ))
+        session.add(InventoryHistoryDB(
+            id=str(uuid.uuid4()),
+            menu_item_id=item_record.id,
+            menu_item_name=item_record.name,
+            action="transfer_in",
+            quantity_change=move.quantity,
+            stock_location="ready",
+            reason=transfer_reason,
+            date=now,
+        ))
+        session.commit()
+
+        if move.price_action == "keep_current_price":
+            return {"message": f"{move.quantity} {item_record.name} moved to shelf/fridge. The JoeRoom sale price remains ${current_sale_price:.2f}."}
+        if current_stock > 0 and has_different_incoming_price:
+            next_price = float(item_record.pending_sale_price or incoming_price)
+            return {"message": f"{move.quantity} {item_record.name} moved to shelf/fridge. Policy 2 keeps all mixed stock at ${current_sale_price:.2f} until it is empty; ${next_price:.2f} will apply next."}
+        return {"message": f"{move.quantity} {item_record.name} moved to shelf/fridge and ready for sale."}
+    except HTTPException:
+        session.rollback()
+        raise
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 @api_router.post("/inventory/move-to-sale")
 async def move_inventory_to_sale(move: InventoryMoveToSale):
     """Move physical stock from storage to the shelf/fridge where it can be ordered."""
+    if move.physical_check is not None:
+        return _move_inventory_to_sale_with_physical_check(move)
+
     menu_item = await db.menu_items.find_one({"id": move.menu_item_id}, {"_id": 0})
     if not menu_item:
         raise HTTPException(status_code=404, detail="Menu item not found")
@@ -3434,14 +3695,19 @@ async def create_restock(restock: RestockCreate):
     return {"id": run_id, "message": f"Restock {run_id} saved. All received stock is now in Storage."}
 
 
-def _receipt_rows(blocks: List[Any]) -> List[Dict[str, Any]]:
+def _receipt_rows(blocks: Optional[List[Any]]) -> List[Dict[str, Any]]:
     """Restore left-to-right rows from the local OCR engine's positioned blocks."""
     positioned = []
     for block in blocks or []:
-        box, value, confidence = block
-        xs = [point[0] for point in box]
-        ys = [point[1] for point in box]
-        positioned.append({"text": str(value).strip(), "confidence": float(confidence), "x": min(xs), "y": sum(ys) / len(ys), "height": max(ys) - min(ys)})
+        try:
+            box, value, confidence = block
+            xs = [point[0] for point in box]
+            ys = [point[1] for point in box]
+            if not xs or not ys:
+                continue
+            positioned.append({"text": str(value).strip(), "confidence": float(confidence), "x": min(xs), "y": sum(ys) / len(ys), "height": max(ys) - min(ys)})
+        except (TypeError, ValueError, IndexError):
+            continue
     positioned.sort(key=lambda block: block["y"])
     rows: List[List[Dict[str, Any]]] = []
     for block in positioned:
@@ -3454,10 +3720,110 @@ def _receipt_rows(blocks: List[Any]) -> List[Dict[str, Any]]:
     return [{"text": " ".join(item["text"] for item in sorted(row, key=lambda item: item["x"])), "confidence": round(sum(item["confidence"] for item in row) / len(row), 2)} for row in rows]
 
 
+_SUPPORTED_RECEIPT_MIME_TYPES = {
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+}
+
+
+def _decode_receipt_image(part: ReceiptPreviewPart) -> np.ndarray:
+    """Accept only base64 image data URLs; receipt OCR is not a PDF reader."""
+    file_name = part.file_name.strip().lower()
+    if file_name.endswith(".pdf"):
+        raise ValueError("PDF receipts are not supported for image OCR. Upload a receipt image.")
+
+    header, separator, encoded = part.file_data.partition(",")
+    if separator != "," or not header.lower().startswith("data:"):
+        raise ValueError("Receipt data must be an image data URL.")
+    metadata = header[5:].split(";")
+    mime_type = metadata[0].strip().lower()
+    if mime_type == "application/pdf" or mime_type == "application/x-pdf":
+        raise ValueError("PDF receipts are not supported for image OCR. Upload a receipt image.")
+    if mime_type not in _SUPPORTED_RECEIPT_MIME_TYPES:
+        raise ValueError("Unsupported receipt MIME type. Upload a JPEG, PNG, or WebP image.")
+    if "base64" not in {value.strip().lower() for value in metadata[1:]}:
+        raise ValueError("Receipt image data must be base64 encoded.")
+    try:
+        image_bytes = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        raise ValueError("Unsupported or invalid receipt image data.") from None
+    if not image_bytes:
+        raise ValueError("Unsupported or invalid receipt image data.")
+
+    image = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise ValueError("Unsupported or invalid receipt image data.")
+    return image
+
+
+def _ocr_elapsed_seconds(elapsed: Any) -> float:
+    if elapsed is None:
+        return 0.0
+    values = elapsed if isinstance(elapsed, (list, tuple, np.ndarray)) else [elapsed]
+    total = 0.0
+    for value in values:
+        try:
+            total += float(value)
+        except (TypeError, ValueError):
+            continue
+    return total
+
+
+def _enhance_receipt_for_retry(image: np.ndarray) -> np.ndarray:
+    """Make one conservative retry image for faint thermal-paper text."""
+    if image.ndim == 3:
+        grayscale = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    else:
+        grayscale = image
+    enhanced = cv2.convertScaleAbs(grayscale, alpha=1.2, beta=-8)
+    height, width = enhanced.shape[:2]
+    return cv2.resize(
+        enhanced,
+        (max(1, width * 2), max(1, height * 2)),
+        interpolation=cv2.INTER_CUBIC,
+    )
+
+
+def _read_receipt_with_retry(image: np.ndarray) -> Tuple[List[Dict[str, Any]], float]:
+    """Run RapidOCR once, then retry once only when it found no text."""
+    first_result = LOCAL_RECEIPT_OCR(image)
+    if isinstance(first_result, (tuple, list)) and len(first_result) >= 2:
+        result, elapsed = first_result[0], first_result[1]
+    else:
+        result, elapsed = first_result, None
+    rows = _receipt_rows(result)
+    elapsed_seconds = _ocr_elapsed_seconds(elapsed)
+    if rows:
+        return rows, elapsed_seconds
+
+    retry_result = LOCAL_RECEIPT_OCR(_enhance_receipt_for_retry(image))
+    if isinstance(retry_result, (tuple, list)) and len(retry_result) >= 2:
+        retry_blocks, retry_elapsed = retry_result[0], retry_result[1]
+    else:
+        retry_blocks, retry_elapsed = retry_result, None
+    return _receipt_rows(retry_blocks), elapsed_seconds + _ocr_elapsed_seconds(retry_elapsed)
+
+
 @api_router.post("/inventory/receipt-preview")
 async def preview_receipts_locally(request: ReceiptPreviewRequest):
     """Free on-device receipt OCR. Images never leave the local JoeRoom backend."""
     global LOCAL_RECEIPT_OCR
+    receipts: List[Optional[Dict[str, Any]]] = []
+    prepared: List[Tuple[int, ReceiptPreviewPart, np.ndarray]] = []
+    for part in request.parts:
+        try:
+            image = _decode_receipt_image(part)
+        except ValueError as error:
+            receipts.append({"file_name": part.file_name, "rows": [], "error": str(error)})
+        else:
+            index = len(receipts)
+            receipts.append(None)
+            prepared.append((index, part, image))
+
+    if not prepared:
+        return {"receipts": receipts}
+
     if LOCAL_RECEIPT_OCR is None:
         try:
             LOCAL_RECEIPT_OCR = RapidOCR()
@@ -3471,22 +3837,16 @@ async def preview_receipts_locally(request: ReceiptPreviewRequest):
                 status_code=503,
                 detail="The local receipt reader is unavailable. Enter the receipt manually.",
             ) from error
-    receipts = []
-    for part in request.parts:
+    for index, part, image in prepared:
         try:
-            encoded = part.file_data.split(",", 1)[1]
-            image = cv2.imdecode(np.frombuffer(base64.b64decode(encoded), dtype=np.uint8), cv2.IMREAD_COLOR)
-            if image is None:
-                raise ValueError("Unsupported image")
-            # Gentle contrast improvement helps faint thermal-paper text without
-            # erasing the thin characters or receipt totals.
-            image = cv2.convertScaleAbs(image, alpha=1.25, beta=-12)
-            result, elapsed = LOCAL_RECEIPT_OCR(image)
-            rows = _receipt_rows(result or [])
-            receipts.append({"file_name": part.file_name, "rows": rows, "elapsed_seconds": round(sum(elapsed), 1)})
+            rows, elapsed_seconds = _read_receipt_with_retry(image)
+            receipt = {"file_name": part.file_name, "rows": rows, "elapsed_seconds": round(elapsed_seconds, 1)}
+            if not rows:
+                receipt["warning"] = "No text detected"
+            receipts[index] = receipt
         except Exception as error:
             logger.exception("Could not read one receipt with the local OCR engine: %s", error)
-            receipts.append({"file_name": part.file_name, "rows": [], "error": "Could not read this receipt."})
+            receipts[index] = {"file_name": part.file_name, "rows": [], "error": "Could not read this receipt."}
     return {"receipts": receipts}
 
 

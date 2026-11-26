@@ -24,6 +24,7 @@ import PageContainer from '../components/layout/PageContainer';
 import { Button } from '../components/ui/button';
 import StatePanel from '../components/ui/StatePanel';
 import StatusBadge from '../components/ui/StatusBadge';
+import { clearMerchSession } from '../lib/merchSessionStorage';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -185,6 +186,11 @@ const CommitteeDashboard = () => {
   const waitingOrders = billingCycle?.orders_waiting || 0;
   const waitingValue = Number(billingCycle?.total_amount || 0).toFixed(2);
 
+  const handleExit = () => {
+    clearMerchSession();
+    navigate('/employee-select');
+  };
+
   const billingState = frozenCycle
     ? {
         badge: 'warning',
@@ -263,7 +269,7 @@ const CommitteeDashboard = () => {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => navigate('/employee-select')}
+            onClick={handleExit}
           >
             <LogOut className="h-5 w-5" aria-hidden="true" />
             Back to ordering

@@ -14,6 +14,15 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Shared committee access, combined stock moves, and seasonal interface — 26 November 2026
+
+- **Purpose:** Simplify the committee's Merch entry, make the supermarket-to-shelf workflow match the way stock is actually handled, repair receipt reading when OCR finds no text, and give the saved themes a restrained decorative treatment.
+- **Affected area:** The Committee PIN now authorises SQN Merch and hands its short-lived session from Committee Login to Committee Home. The separate Social Club Merch PIN setting is no longer exposed; the legacy database column remains only for compatibility.
+- **Inventory safety:** Move from storage now requires the current Ready/shelf/fridge count, records the signed variance and optional note, and applies the Storage-to-Ready transfer atomically. A stale count or unresolved Policy 2 price choice produces no partial write. Existing Storage callers that do not send a physical check keep their previous path.
+- **Receipt safety:** Local receipt OCR accepts JPEG, PNG, and WebP image parts only, handles RapidOCR's valid no-detection result, retries once with conservative contrast/upscaling, caps previews at twelve parts, and keeps PDFs or unsupported files available for manual entry without inventing lines.
+- **Interface:** Seasonal themes add static, pointer-safe decorations for Standard, Christmas, Halloween, and Matariki while retaining semantic status colours, focus states, forced-colour support, reduced-motion behaviour, and touch layouts. The duplicate Inventory summary block was removed.
+- **Verification:** The focused backend workflow/quality suites passed (47 tests) and the documented safe backend suite passed (63 tests). Frontend auth, theme, receipt, and Merch handoff tests passed (17 tests); the preserved pre-existing Inventory test still expects the old move payload and does not enter the required physical count. The production frontend build compiled after the hook-dependency cleanup; Electron/release checks passed (18 tests).
+
 ## Merch, inventory audit, and employee identity safeguards — 26 November 2026
 
 - **Purpose:** Add the requested Social Club merch workflow, physical stock reconciliation, asset-value visibility, seasonal themes, and a safe repair path for duplicate employee cards.
@@ -176,6 +185,37 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.3.1",
+      "releasedOn": "2026-11-27",
+      "major": [],
+      "minor": [
+        {
+          "text": "Committee Home now opens SQN Merch with the existing committee PIN, so staff do not set up or enter a second Merch PIN.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Inventory summaries now appear once, and Move from storage records the Ready shelf or fridge count with the stock transfer.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Receipt reading now handles faint or unreadable photos safely and clearly marks PDFs and unsupported files for manual entry.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Seasonal themes now add restrained Christmas, Halloween, and Matariki decorations while keeping status colours and controls clear.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.3.0",
       "releasedOn": "2026-11-26",

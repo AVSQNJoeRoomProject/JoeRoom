@@ -113,8 +113,8 @@ def test_receipt_ocr_initialisation_failure_keeps_manual_fallback(monkeypatch):
         "/api/inventory/receipt-preview",
         json={
             "parts": [{
-                "file_name": "receipt.jpg",
-                "file_data": "data:image/jpeg;base64," + ("a" * 24),
+                "file_name": "receipt.png",
+                "file_data": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
             }],
         },
     )

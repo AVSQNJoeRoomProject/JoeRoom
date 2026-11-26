@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { clearMerchSession } from "../lib/merchSessionStorage";
 
 const BACK_TARGETS = {
   "/ordering": "/employee-select",
@@ -7,6 +8,7 @@ const BACK_TARGETS = {
   "/pie-day": "/employee-select",
   "/committee-login": "/employee-select",
   "/committee-dashboard": "/employee-select",
+  "/merch": "/employee-select",
   "/menu-manager": "/committee-dashboard",
   "/employee-management": "/committee-dashboard",
   "/inventory": "/committee-dashboard",
@@ -79,6 +81,9 @@ export default function EscapeNavigation() {
           : BACK_TARGETS[location.pathname];
       if (target) {
         event.preventDefault();
+        if (["/committee-dashboard", "/merch"].includes(location.pathname)) {
+          clearMerchSession();
+        }
         navigate(target);
       }
     };
