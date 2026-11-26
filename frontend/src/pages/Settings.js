@@ -724,7 +724,7 @@ const Settings = () => {
               <h2 id="experience-title" className="text-app-h2 font-semibold text-ink">Theme and experience</h2>
               <StatusBadge variant="pieDay">Seasonal interface</StatusBadge>
             </div>
-            <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Choose a seasonal theme or let JoeRoom follow the calendar. Themes add a restrained decorative layer while status colours, focus states, and touch controls keep their meaning.</p>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Choose a holiday decoration pack or let JoeRoom follow the calendar. Seasonal colours and motifs sit around the existing screens, while status colours, focus states, and touch controls keep their meaning.</p>
           </div>
         </div>
 
@@ -732,7 +732,7 @@ const Settings = () => {
           <div className="grid gap-4">
             <label className="block rounded-panel border border-primary/20 bg-primary/5 p-4">
               <span className="block text-sm font-semibold text-ink">JoeRoom theme</span>
-              <span className="mt-1 block text-sm leading-6 text-muted-foreground">Choose a seasonal theme or let JoeRoom follow the calendar. The decorative treatment stays subtle on the touch surface.</span>
+              <span className="mt-1 block text-sm leading-6 text-muted-foreground">Auto seasonal uses Christmas in December and January, Halloween in October, and Matariki in June and July. Pick a pack to preview it any time.</span>
               <select
                 data-testid="theme-mode-select"
                 value={themeMode}

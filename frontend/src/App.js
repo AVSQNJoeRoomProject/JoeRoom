@@ -31,6 +31,7 @@ import PieDay from './pages/PieDay';
 import PieDayAdmin from './pages/PieDayAdmin';
 import Merch from './pages/Merch';
 import EscapeNavigation from './components/EscapeNavigation';
+import { resolveSeasonalTheme } from './styles/theme';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
 const API = `${BACKEND_URL}/api`;
@@ -47,16 +48,8 @@ function App() {
   useEffect(() => {
     if (setupCompleted !== true) return undefined;
 
-    const resolveTheme = (mode) => {
-      if (mode && mode !== 'auto') return mode;
-      const month = new Date().getMonth() + 1;
-      if (month === 12 || month === 1) return 'christmas';
-      if (month === 10) return 'halloween';
-      if (month === 6 || month === 7) return 'matariki';
-      return 'standard';
-    };
     const applyTheme = (mode) => {
-      document.documentElement.dataset.theme = resolveTheme(mode);
+      document.documentElement.dataset.theme = resolveSeasonalTheme(mode);
     };
 
     let storedMode = 'standard';

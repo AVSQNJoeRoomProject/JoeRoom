@@ -49,3 +49,16 @@ export const UI_TOKENS = Object.freeze({
     slow: "220ms",
   }),
 });
+
+const AUTO_THEME_BY_MONTH = Object.freeze({
+  1: "christmas",
+  6: "matariki",
+  7: "matariki",
+  10: "halloween",
+  12: "christmas",
+});
+
+export const resolveSeasonalTheme = (mode, date = new Date()) => {
+  if (mode && mode !== "auto") return mode;
+  return AUTO_THEME_BY_MONTH[date.getMonth() + 1] || "standard";
+};

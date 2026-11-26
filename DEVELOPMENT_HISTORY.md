@@ -193,6 +193,19 @@ block.
 {
   "archive": [
     {
+      "version": "2.3.3",
+      "releasedOn": "2026-11-27",
+      "major": [],
+      "minor": [
+        {
+          "text": "Holiday themes now add rich, recognisable decorations around existing screens, with Auto seasonal switching Christmas, Halloween, and Matariki by calendar.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
+    {
       "version": "2.3.2",
       "releasedOn": "2026-11-27",
       "major": [],
@@ -586,6 +599,19 @@ block.
   }
 }
 JOE_ROOM_UPDATE_END -->
+
+## Holiday decoration packs — 27 November 2026
+
+- Reworked the seasonal decoration layer into three recognisable packs around
+  the existing page content: Kiwi summer Christmas picnic, friendly Halloween,
+  and Matariki star sky.
+- Kept the packs inert and outside the content layer so navigation, data,
+  status meaning, focus states, and touch controls remain unchanged.
+- Moved automatic theme resolution into a shared helper. Auto mode continues
+  to use Christmas in December/January, Halloween in October, and Matariki in
+  June/July.
+- Verification completed: focused theme and decoration tests, production
+  frontend build, and desktop/mobile headless visual checks.
 
 ## Remote Surface updates (26 July 2026 source change)
 

@@ -93,16 +93,16 @@
     }
 
     :root[data-theme="christmas"] {
-        --canvas: 247 244 238;
-        --surface: 255 255 252;
-        --primary: 169 38 56;
-        --secondary: 229 242 232;
+        --canvas: 249 245 235;
+        --surface: 255 253 245;
+        --primary: 181 40 61;
+        --secondary: 226 239 222;
         --secondary-foreground: 20 52 36;
-        --muted: 239 244 238;
-        --accent: 250 231 215;
+        --muted: 241 239 226;
+        --accent: 255 228 185;
         --accent-foreground: 111 38 26;
-        --border: 211 222 211;
-        --ring: 169 38 56;
+        --border: 211 220 201;
+        --ring: 181 40 61;
     }
 
     :root[data-theme="halloween"] {
