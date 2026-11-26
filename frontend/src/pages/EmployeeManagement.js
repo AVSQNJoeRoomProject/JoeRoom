@@ -117,6 +117,12 @@ const EmployeeManagement = () => {
   const [rosterQuery, setRosterQuery] = useState("");
   const [rosterFilter, setRosterFilter] = useState("all");
   const [rosterUpdateSummary, setRosterUpdateSummary] = useState(null);
+  const [duplicateSurvivorId, setDuplicateSurvivorId] = useState("");
+  const [duplicateId, setDuplicateId] = useState("");
+  const [duplicateReason, setDuplicateReason] = useState("Joe Bill roster identity is authoritative");
+  const [duplicatePreview, setDuplicatePreview] = useState(null);
+  const [duplicatePreviewLoading, setDuplicatePreviewLoading] = useState(false);
+  const [duplicateConfirmOpen, setDuplicateConfirmOpen] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -422,7 +428,8 @@ const EmployeeManagement = () => {
   };
 
   const commitMasterWorkbookImport = async () => {
-    if (!masterWorkbookFile || !masterWorkbookPreview?.new_count || masterImporting) return;
+    const previewableCount = Number(masterWorkbookPreview?.new_count || 0) + Number(masterWorkbookPreview?.already_exists_count || 0);
+    if (!masterWorkbookFile || !masterWorkbookPreview || previewableCount === 0 || masterImporting) return;
     setMasterImporting(true);
     const formData = new FormData();
     formData.append("file", masterWorkbookFile);
@@ -452,6 +459,46 @@ const EmployeeManagement = () => {
     setMasterImportResult(null);
     setMasterPreviewLoading(false);
     if (masterWorkbookInputRef.current) masterWorkbookInputRef.current.value = "";
+  };
+
+  const previewDuplicate = async () => {
+    if (!duplicateSurvivorId || !duplicateId || duplicateSurvivorId === duplicateId) {
+      toast.error("Choose two different employee cards first.");
+      return;
+    }
+    setDuplicatePreviewLoading(true);
+    try {
+      const response = await axios.get(`${API}/employees/duplicate-preview`, { params: { survivor_id: duplicateSurvivorId, duplicate_id: duplicateId } });
+      setDuplicatePreview(response.data);
+    } catch (error) {
+      setDuplicatePreview(null);
+      toast.error(error.response?.data?.detail || "Could not compare those cards.");
+    } finally {
+      setDuplicatePreviewLoading(false);
+    }
+  };
+
+  const confirmDuplicateMerge = async () => {
+    if (!duplicatePreview || duplicateReason.trim().length < 3 || mutationKey) return;
+    setMutationKey("resolve-duplicate");
+    try {
+      const response = await axios.post(`${API}/employees/resolve-duplicate`, {
+        survivor_id: duplicateSurvivorId,
+        duplicate_id: duplicateId,
+        reason: duplicateReason.trim(),
+      });
+      toast.success(response.data.message);
+      setSuccessMessage("Duplicate cards resolved");
+      setDuplicatePreview(null);
+      setDuplicateConfirmOpen(false);
+      setDuplicateSurvivorId("");
+      setDuplicateId("");
+      await loadEmployees(false);
+    } catch (error) {
+      toast.error(error.response?.data?.detail || "Could not resolve those cards.");
+    } finally {
+      setMutationKey("");
+    }
   };
 
   const rosterCounts = useMemo(() => ({
@@ -547,6 +594,19 @@ const EmployeeManagement = () => {
             </div>
             <p className="mt-3 text-sm text-muted-foreground">Showing {visibleEmployees.length} of {rosterCounts.all} employees, sorted alphabetically.</p>
           </div>
+        </section>
+
+        <section className="mb-5 rounded-panel border border-warning/25 bg-warning/5 p-4 shadow-panel sm:p-5" aria-labelledby="duplicate-resolution-title">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-warning/10 text-warning"><UsersRound className="h-5 w-5" aria-hidden="true" /></div>
+            <div><div className="flex flex-wrap items-center gap-2"><h2 id="duplicate-resolution-title" className="text-app-h2 font-semibold text-ink">Resolve duplicate cards</h2><StatusBadge variant="warning">History-safe</StatusBadge></div><p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Use this when a self-registered card and a Joe Bill import represent the same person. Choose the canonical Joe Bill card as the survivor; the duplicate is archived as a linked audit record.</p></div>
+          </div>
+          <div className="mt-5 grid gap-3 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
+            <label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Surviving card</span><select value={duplicateSurvivorId} onChange={(event) => { setDuplicateSurvivorId(event.target.value); setDuplicatePreview(null); }} className="touch-select w-full rounded-control border border-input bg-surface px-4 text-ink shadow-control"><option value="">Choose canonical Joe Bill card</option>{employees.filter((employee) => !employee.merged_into_employee_id).map((employee) => <option key={employee.id} value={employee.id}>{employee.display_name}</option>)}</select></label>
+            <label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Duplicate card to archive</span><select value={duplicateId} onChange={(event) => { setDuplicateId(event.target.value); setDuplicatePreview(null); }} className="touch-select w-full rounded-control border border-input bg-surface px-4 text-ink shadow-control"><option value="">Choose duplicate card</option>{employees.filter((employee) => !employee.merged_into_employee_id).map((employee) => <option key={employee.id} value={employee.id}>{employee.display_name}</option>)}</select></label>
+            <Button type="button" variant="outline" onClick={previewDuplicate} loading={duplicatePreviewLoading} loadingLabel="Comparing">Compare cards</Button>
+          </div>
+          {duplicatePreview ? <div className="mt-4 rounded-control border border-warning/25 bg-surface p-4"><div className="grid gap-3 md:grid-cols-2"><div><p className="text-sm font-semibold text-muted-foreground">Survivor</p><p className="mt-1 text-lg font-semibold text-ink">{duplicatePreview.survivor.display_name}</p><p className="text-sm text-muted-foreground">Balance ${Number(duplicatePreview.survivor.balance || 0).toFixed(2)} · {duplicatePreview.survivor_summary.orders} orders</p></div><div><p className="text-sm font-semibold text-muted-foreground">Duplicate</p><p className="mt-1 text-lg font-semibold text-ink">{duplicatePreview.duplicate.display_name}</p><p className="text-sm text-muted-foreground">Balance ${Number(duplicatePreview.duplicate.balance || 0).toFixed(2)} · {duplicatePreview.duplicate_summary.orders} orders</p></div></div><p className="mt-4 text-sm leading-6 text-warning">{duplicatePreview.warning}</p><label className="mt-4 block"><span className="mb-2 block text-sm font-semibold text-ink">Audit reason</span><Input value={duplicateReason} onChange={(event) => setDuplicateReason(event.target.value)} maxLength={500} /></label><Button type="button" className="mt-4 w-full bg-warning text-warning-foreground hover:bg-warning/90" disabled={duplicateReason.trim().length < 3 || Boolean(mutationKey)} onClick={() => setDuplicateConfirmOpen(true)}>Resolve and archive duplicate</Button></div> : null}
         </section>
 
         {loadError && employees.length > 0 ? (
@@ -687,8 +747,8 @@ const EmployeeManagement = () => {
               {masterWorkbookPreview && !masterImportResult ? <div>
                 <section className="rounded-panel border border-primary/20 bg-primary/5 p-4 text-ink"><div className="font-semibold">{masterWorkbookFile?.name}</div><div className="mt-2 text-sm">Source sheet: <strong>{masterWorkbookPreview.source_sheet}</strong> · {masterWorkbookPreview.new_count} new · {masterWorkbookPreview.already_exists_count} already in JoeRoom</div></section>
                 {masterWorkbookPreview.duplicate_names?.length > 0 ? <div className="mt-4 rounded-panel border border-warning/25 bg-warning/5 p-4 text-sm text-ink"><strong>Duplicates in Master:</strong> {masterWorkbookPreview.duplicate_names.join(", ")}. They will not be imported.</div> : null}
-                <div className="mt-4 overflow-hidden rounded-panel border border-border"><Table containerClassName="max-h-80 overflow-auto" className="min-w-[680px]"><TableHeader className="sticky top-0 z-10 bg-muted"><TableRow><TableHead>Master display name</TableHead><TableHead>First name</TableHead><TableHead>Last name</TableHead><TableHead>Action</TableHead></TableRow></TableHeader><TableBody>{masterWorkbookPreview.employees.map((employee) => <TableRow key={employee.display_name}><TableCell className="font-medium">{employee.display_name}</TableCell><TableCell>{employee.first_name}</TableCell><TableCell>{employee.last_name}</TableCell><TableCell><StatusBadge variant={employee.status === "new" ? "success" : "neutral"}>{employee.status === "new" ? "Add" : "Skip"}</StatusBadge></TableCell></TableRow>)}</TableBody></Table></div>
-                <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end"><Button variant="outline" onClick={closeMasterImportModal}>Cancel</Button><Button data-testid="commit-master-workbook-import-btn" onClick={commitMasterWorkbookImport} disabled={!masterWorkbookPreview.new_count} loading={masterImporting} loadingLabel="Importing…">{`Import ${masterWorkbookPreview.new_count} employees`}</Button></div>
+                <div className="mt-4 overflow-hidden rounded-panel border border-border"><Table containerClassName="max-h-80 overflow-auto" className="min-w-[680px]"><TableHeader className="sticky top-0 z-10 bg-muted"><TableRow><TableHead>Master display name</TableHead><TableHead>First name</TableHead><TableHead>Last name</TableHead><TableHead>Action</TableHead></TableRow></TableHeader><TableBody>{masterWorkbookPreview.employees.map((employee) => { const action = employee.status === "new" ? "Add" : employee.status === "potential_duplicate" ? "Update canonical" : employee.status === "ambiguous_duplicate" ? "Resolve first" : "Refresh"; return <TableRow key={employee.display_name}><TableCell className="font-medium">{employee.display_name}</TableCell><TableCell>{employee.first_name}</TableCell><TableCell>{employee.last_name}</TableCell><TableCell><StatusBadge variant={employee.status === "new" ? "success" : employee.status === "ambiguous_duplicate" ? "warning" : "neutral"}>{action}</StatusBadge></TableCell></TableRow>; })}</TableBody></Table></div>
+                <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end"><Button variant="outline" onClick={closeMasterImportModal}>Cancel</Button><Button data-testid="commit-master-workbook-import-btn" onClick={commitMasterWorkbookImport} disabled={!((Number(masterWorkbookPreview.new_count) || 0) + (Number(masterWorkbookPreview.already_exists_count) || 0))} loading={masterImporting} loadingLabel="Importing…">{`Import or refresh ${((Number(masterWorkbookPreview.new_count) || 0) + (Number(masterWorkbookPreview.already_exists_count) || 0))} employees`}</Button></div>
               </div> : null}
               {masterImportResult ? <div><section className="rounded-panel border border-success/25 bg-success/5 p-5"><StatusBadge variant="success">Employee import complete</StatusBadge><p className="mt-3 text-sm text-ink"><strong>Added:</strong> {masterImportResult.added} employees</p><p className="text-sm text-ink"><strong>Skipped:</strong> {masterImportResult.skipped}</p></section><Button onClick={closeMasterImportModal} className="mt-5 w-full">Close</Button></div> : null}
             </div>
@@ -699,6 +759,7 @@ const EmployeeManagement = () => {
       <EmployeeConfirmation open={Boolean(archiveTarget)} title={archiveTarget ? `Archive ${archiveTarget.display_name}?` : "Archive employee"} description="They will be hidden from ordering, but their history will be kept and they can be restored later." actionLabel="Archive employee" busy={Boolean(mutationKey)} onOpenChange={(open) => { if (!open && !mutationKey) setArchiveTarget(null); }} onConfirm={confirmArchive} />
       <EmployeeConfirmation open={Boolean(permanentTarget)} title={permanentTarget ? `Permanently remove ${permanentTarget.display_name}?` : "Remove employee"} description="This cannot be undone." actionLabel="Continue" busy={Boolean(mutationKey)} onOpenChange={(open) => { if (!open && !mutationKey) setPermanentTarget(null); }} onConfirm={continuePermanentDelete} destructive />
       <EmployeeConfirmation open={Boolean(permanentFinalTarget)} title={permanentFinalTarget ? `Final check: remove ${permanentFinalTarget.display_name} from JoeRoom permanently?` : "Remove employee permanently"} description="This removes the archived employee permanently and cannot be reversed." actionLabel="Remove permanently" busy={Boolean(mutationKey)} onOpenChange={(open) => { if (!open && !mutationKey) setPermanentFinalTarget(null); }} onConfirm={confirmPermanentDelete} destructive />
+      <EmployeeConfirmation open={duplicateConfirmOpen} title="Resolve these duplicate cards?" description="The selected Joe Bill card will stay active. The other card will be archived as merged, current unexported charges will be linked to the survivor, and frozen history will remain unchanged." actionLabel="Resolve duplicate" busy={Boolean(mutationKey)} onOpenChange={(open) => { if (!open && !mutationKey) setDuplicateConfirmOpen(false); }} onConfirm={confirmDuplicateMerge} />
     </div>
   );
 };

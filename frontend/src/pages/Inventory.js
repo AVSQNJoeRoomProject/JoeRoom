@@ -38,6 +38,8 @@ const Inventory = () => {
   const [menuItems, setMenuItems] = useState([]);
   const [lowStockItems, setLowStockItems] = useState([]);
   const [shoppingList, setShoppingList] = useState([]);
+  const [assetSummary, setAssetSummary] = useState(null);
+  const [variances, setVariances] = useState([]);
   const [activeTab, setActiveTab] = useState('all');
   const [stockLocation, setStockLocation] = useState('ready');
   const [inventoryQuery, setInventoryQuery] = useState('');
@@ -59,6 +61,11 @@ const Inventory = () => {
   const [moveLinesLoaded, setMoveLinesLoaded] = useState(false);
   const [movingStock, setMovingStock] = useState(false);
   const [priceConflict, setPriceConflict] = useState(null);
+  const [reconcileItem, setReconcileItem] = useState(null);
+  const [reconcileLocation, setReconcileLocation] = useState('ready');
+  const [reconcileQuantity, setReconcileQuantity] = useState('0');
+  const [reconcileNote, setReconcileNote] = useState('');
+  const [reconciling, setReconciling] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [exportingShoppingList, setExportingShoppingList] = useState(false);
@@ -73,14 +80,18 @@ const Inventory = () => {
     setLoading(true);
     setLoadError(false);
     try {
-      const [itemsRes, lowStockRes, shoppingRes] = await Promise.all([
+      const [itemsRes, lowStockRes, shoppingRes, assetsRes, variancesRes] = await Promise.all([
         axios.get(`${API}/menu-items`),
         axios.get(`${API}/inventory/low-stock`),
         axios.get(`${API}/inventory/shopping-list`),
+        axios.get(`${API}/inventory/assets`),
+        axios.get(`${API}/inventory/variances`),
       ]);
       setMenuItems(itemsRes.data);
       setLowStockItems(lowStockRes.data);
       setShoppingList(shoppingRes.data);
+      setAssetSummary(assetsRes.data);
+      setVariances(Array.isArray(variancesRes.data) ? variancesRes.data.filter((record) => record && record.menu_item_name) : []);
       setLoadError(false);
     } catch (error) {
       setLoadError(true);
@@ -161,6 +172,40 @@ const Inventory = () => {
   const selectStockLocation = (location) => {
     setStockLocation(location);
     setDeltaInputs({});
+  };
+
+  const openPhysicalCheck = (item) => {
+    setReconcileItem(item);
+    setReconcileLocation(stockLocation);
+    setReconcileQuantity(String(stockLocation === 'ready' ? item.current_stock : (item.storage_stock || 0)));
+    setReconcileNote('');
+  };
+
+  const submitPhysicalCheck = async () => {
+    if (!reconcileItem || reconciling) return;
+    const actualQuantity = Number.parseInt(reconcileQuantity, 10);
+    if (!Number.isInteger(actualQuantity) || actualQuantity < 0) {
+      toast.error('Enter a whole number of items found.');
+      return;
+    }
+    setReconciling(true);
+    try {
+      const response = await axios.post(`${API}/inventory/reconcile`, {
+        menu_item_id: reconcileItem.id,
+        stock_location: reconcileLocation,
+        actual_quantity: actualQuantity,
+        note: reconcileNote,
+        confirmed: true,
+      });
+      const variance = Number(response.data.variance?.variance_quantity || 0);
+      toast.success(variance < 0 ? `Physical check saved. ${Math.abs(variance)} missing from digital stock.` : 'Physical check saved.');
+      setReconcileItem(null);
+      await loadData();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || 'The physical check could not be saved.');
+    } finally {
+      setReconciling(false);
+    }
   };
 
   const resetMove = () => {
@@ -413,7 +458,7 @@ const Inventory = () => {
         <TableCell className="min-w-[220px]"><div className="font-semibold text-ink">{item.name}</div><div className="text-sm text-muted-foreground">{item.category}</div><div className="mt-2 flex flex-wrap gap-2"><StatusBadge variant="success">Ready {item.current_stock}</StatusBadge><StatusBadge variant="credit">Storage {item.storage_stock || 0}</StatusBadge></div></TableCell>
         <TableCell className="min-w-[330px]"><div className="flex items-center gap-3"><div className={`min-w-20 rounded-control border px-3 py-2 text-center text-xl font-bold tabular-nums ${stockTone}`}>{projectedStock}{hasPending && <div className="text-xs font-medium">({delta > 0 ? '+' : ''}{delta})</div>}</div>{renderAdjustmentControls(item)}</div></TableCell>
         <TableCell className="min-w-[170px] text-muted-foreground"><div>Flag at <span className="font-semibold text-warning">{getReorderTrigger(item)}</span></div><div className="mt-1 text-sm">Target <span className="font-semibold text-ink">{item.reorder_level}</span></div></TableCell>
-        <TableCell className="min-w-[260px] text-right"><div className="flex flex-col items-end gap-2"><Button type="button" variant="outline" data-testid={`move-to-sale-${item.id}`} onClick={() => openMoveModal(item)} disabled={(item.storage_stock || 0) === 0} className="border-credit/30 text-credit hover:border-credit hover:bg-credit/10"><ArrowRightLeft className="h-4 w-4" /> Move from storage</Button>{renderPendingActions(item)}</div></TableCell>
+        <TableCell className="min-w-[260px] text-right"><div className="flex flex-col items-end gap-2"><Button type="button" variant="outline" data-testid={`physical-check-${item.id}`} onClick={() => openPhysicalCheck(item)} className="border-warning/30 text-warning hover:border-warning hover:bg-warning/10"><ClipboardList className="h-4 w-4" /> Physical check</Button><Button type="button" variant="outline" data-testid={`move-to-sale-${item.id}`} onClick={() => openMoveModal(item)} disabled={(item.storage_stock || 0) === 0} className="border-credit/30 text-credit hover:border-credit hover:bg-credit/10"><ArrowRightLeft className="h-4 w-4" /> Move from storage</Button>{renderPendingActions(item)}</div></TableCell>
       </TableRow>
     );
   };
@@ -431,7 +476,7 @@ const Inventory = () => {
         <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h2 className="truncate text-app-h3 font-semibold text-ink">{item.name}</h2><p className="text-sm text-muted-foreground">{item.category}</p></div><div className="shrink-0 text-right text-sm text-muted-foreground">Flag at <span className="font-bold text-warning">{getReorderTrigger(item)}</span><br />Target <span className="font-bold text-ink">{item.reorder_level}</span></div></div>
         <div className="mt-3 grid grid-cols-2 gap-2"><StatusBadge variant="success" className="justify-center">Ready {item.current_stock}</StatusBadge><StatusBadge variant="credit" className="justify-center">Storage {item.storage_stock || 0}</StatusBadge></div>
         <div className="mt-4 flex items-center justify-between gap-2"><div className={`min-w-16 rounded-control border px-3 py-2 text-center text-xl font-bold tabular-nums ${stockTone}`}>{projectedStock}{hasPending && <div className="text-xs font-medium">({delta > 0 ? '+' : ''}{delta})</div>}</div>{renderAdjustmentControls(item)}</div>
-        <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-border pt-3"><Button type="button" variant="outline" data-testid={`move-to-sale-${item.id}`} onClick={() => openMoveModal(item)} disabled={(item.storage_stock || 0) === 0} className="w-full border-credit/30 text-credit hover:border-credit hover:bg-credit/10"><ArrowRightLeft className="h-4 w-4" /> Move to shelf/fridge</Button>{renderPendingActions(item)}</div>
+        <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-border pt-3"><Button type="button" variant="outline" data-testid={`physical-check-${item.id}`} onClick={() => openPhysicalCheck(item)} className="w-full border-warning/30 text-warning hover:border-warning hover:bg-warning/10"><ClipboardList className="h-4 w-4" /> Physical check</Button><Button type="button" variant="outline" data-testid={`move-to-sale-${item.id}`} onClick={() => openMoveModal(item)} disabled={(item.storage_stock || 0) === 0} className="w-full border-credit/30 text-credit hover:border-credit hover:bg-credit/10"><ArrowRightLeft className="h-4 w-4" /> Move to shelf/fridge</Button>{renderPendingActions(item)}</div>
       </article>
     );
   };
@@ -452,7 +497,10 @@ const Inventory = () => {
           <div className="grid grid-cols-2 gap-2 sm:flex"><Button type="button" variant="outline" onClick={() => navigate('/storage')} className="border-credit/30 text-credit hover:border-credit hover:bg-credit/10"><ClipboardList /> Restock history</Button><Button type="button" onClick={() => navigate('/restock')} className="bg-success text-white hover:bg-success/90"><Plus /> Record a restock</Button></div>
         </header>
 
-        <section className="grid gap-3 sm:grid-cols-3" aria-label="Inventory summary"><div className="rounded-panel border border-border bg-surface p-4 shadow-panel"><p className="text-app-sm font-semibold text-muted-foreground">Tracked items</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{menuItems.length}</p><p className="mt-1 text-sm text-muted-foreground">Ready and storage quantities</p></div><div className="rounded-panel border border-warning/20 bg-warning/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-warning">Low stock</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{lowStockItems.length}</p><p className="mt-1 text-sm text-muted-foreground">Items at or below their trigger</p></div><div className="rounded-panel border border-credit/20 bg-credit/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-credit">Shopping list</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{shoppingList.length}</p><p className="mt-1 text-sm text-muted-foreground">Suggested quantities ready to print</p></div></section>
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6" aria-label="Inventory summary"><div className="rounded-panel border border-border bg-surface p-4 shadow-panel"><p className="text-app-sm font-semibold text-muted-foreground">Tracked items</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{menuItems.length}</p><p className="mt-1 text-sm text-muted-foreground">Ready and storage quantities</p></div><div className="rounded-panel border border-warning/20 bg-warning/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-warning">Low stock</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{lowStockItems.length}</p><p className="mt-1 text-sm text-muted-foreground">Items at or below their trigger</p></div><div className="rounded-panel border border-credit/20 bg-credit/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-credit">Shopping list</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{shoppingList.length}</p><p className="mt-1 text-sm text-muted-foreground">Suggested quantities ready to print</p></div><div className="rounded-panel border border-success/20 bg-success/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-success">Stock at cost</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">${Number(assetSummary?.physical_cost_value || 0).toFixed(2)}</p><p className="mt-1 text-sm text-muted-foreground">Current physical asset value</p></div><div className="rounded-panel border border-primary/20 bg-primary/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-primary">Stock at retail</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">${Number(assetSummary?.physical_retail_value || 0).toFixed(2)}</p><p className="mt-1 text-sm text-muted-foreground">Potential sale value</p></div><div className="rounded-panel border border-pie-day/20 bg-pie-day/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-pie-day">Outstanding bills</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">${Number(assetSummary?.outstanding_employee_bills || 0).toFixed(2)}</p><p className="mt-1 text-sm text-muted-foreground">Employee Joe Bills</p></div></section>
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6" aria-label="Inventory summary"><div className="rounded-panel border border-border bg-surface p-4 shadow-panel"><p className="text-app-sm font-semibold text-muted-foreground">Tracked items</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{menuItems.length}</p><p className="mt-1 text-sm text-muted-foreground">Ready and storage quantities</p></div><div className="rounded-panel border border-warning/20 bg-warning/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-warning">Low stock</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{lowStockItems.length}</p><p className="mt-1 text-sm text-muted-foreground">Items at or below their trigger</p></div><div className="rounded-panel border border-credit/20 bg-credit/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-credit">Shopping list</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{shoppingList.length}</p><p className="mt-1 text-sm text-muted-foreground">Suggested quantities ready to print</p></div><div className="rounded-panel border border-success/20 bg-success/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-success">Stock at cost</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">${Number(assetSummary?.physical_cost_value || 0).toFixed(2)}</p><p className="mt-1 text-sm text-muted-foreground">Current physical asset value</p></div><div className="rounded-panel border border-primary/20 bg-primary/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-primary">Stock at retail</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">${Number(assetSummary?.physical_retail_value || 0).toFixed(2)}</p><p className="mt-1 text-sm text-muted-foreground">Potential sale value</p></div><div className="rounded-panel border border-pie-day/20 bg-pie-day/5 p-4 shadow-panel"><p className="text-app-sm font-semibold text-pie-day">Outstanding bills</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">${Number(assetSummary?.outstanding_employee_bills || 0).toFixed(2)}</p><p className="mt-1 text-sm text-muted-foreground">Employee Joe Bills</p></div></section>
+
+        {variances.length > 0 ? <section className="rounded-panel border border-warning/20 bg-warning/5 p-4 shadow-panel sm:p-5" aria-labelledby="physical-check-history-title"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-app-sm font-semibold uppercase tracking-[0.12em] text-warning">Loss tracking</p><h2 id="physical-check-history-title" className="mt-1 text-app-h2 font-semibold text-ink">Recent physical checks</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">Every confirmed count stays here so unexplained shortages can be followed up.</p></div><StatusBadge variant="warning">{variances.length} recorded</StatusBadge></div><div className="mt-4 divide-y divide-warning/15 rounded-control border border-warning/15 bg-surface">{variances.slice(0, 8).map((record) => { const missing = Number(record.variance_quantity) < 0; return <div key={record.id} className="flex flex-wrap items-center justify-between gap-3 p-3"><div><p className="font-semibold text-ink">{record.menu_item_name}</p><p className="text-sm text-muted-foreground">{record.stock_location === 'ready' ? 'Ready / fridge' : 'Storage'} · Expected {record.expected_quantity}, found {record.actual_quantity}{record.note ? ` · ${record.note}` : ''}</p></div><div className="text-right"><StatusBadge variant={record.attention ? 'warning' : missing ? 'danger' : 'success'}>{missing ? `${Math.abs(record.variance_quantity)} missing` : record.variance_quantity > 0 ? `+${record.variance_quantity} found` : 'No variance'}</StatusBadge><p className="mt-1 text-xs text-muted-foreground">{record.loss_value ? `$${Number(record.loss_value).toFixed(2)} loss value` : 'No loss value'}</p></div></div>; })}</div></section> : null}
 
         <Tabs value={activeTab} onValueChange={(value) => { setActiveTab(value); if (value === 'low-stock') setStatusFilter('active'); }}><TabsList className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto"><TabsTrigger value="all" data-testid="tab-all-items"><Package className="mr-2 h-4 w-4" />All items ({menuItems.length})</TabsTrigger><TabsTrigger value="low-stock" data-testid="tab-low-stock"><AlertTriangle className="mr-2 h-4 w-4" />Low stock ({lowStockItems.length})</TabsTrigger><TabsTrigger value="shopping-list" data-testid="tab-shopping-list">Shopping list ({shoppingList.length})</TabsTrigger></TabsList></Tabs>
 
@@ -490,6 +538,8 @@ const Inventory = () => {
 
         {canRenderSnapshot && activeTab !== 'shopping-list' ? displayItems.length === 0 ? <StatePanel variant="empty" title="No inventory items match" description="Try clearing a filter or searching for another item." /> : <><div className="space-y-3 md:hidden"><div className="rounded-control border border-primary/20 bg-primary/5 p-3 text-sm text-primary"><strong>Adjusting {stockLocation === 'ready' ? 'ready-to-sell shelf/fridge' : 'storage'} stock:</strong> Enter a positive or negative number, then tap Save.</div>{displayItems.map(renderStockCard)}</div><section className="hidden overflow-hidden rounded-panel border border-border bg-surface shadow-panel md:block" aria-label="Inventory table"><div className="border-b border-primary/20 bg-primary/5 p-4 text-sm text-primary"><strong>Adjusting {stockLocation === 'ready' ? 'ready-to-sell shelf/fridge' : 'storage'} stock:</strong> Type the amount to add (for example, <code className="rounded bg-surface px-2 py-0.5">12</code>) or remove (for example, <code className="rounded bg-surface px-2 py-0.5">-30</code>) directly, or use +/− for one-at-a-time changes. Save commits the adjustment.</div><Table><TableHeader className="bg-muted/60"><TableRow><TableHead>Item</TableHead><TableHead>{stockLocation === 'ready' ? 'Ready-to-sell' : 'Storage'} adjustment</TableHead><TableHead>Low-stock trigger / target</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{displayItems.map(renderStockRow)}</TableBody></Table></section></> : null}
       </div>
+
+      <Dialog open={Boolean(reconcileItem)} onOpenChange={(open) => { if (!open && !reconciling) setReconcileItem(null); }}><DialogContent onEscapeKeyDown={(event) => { if (reconciling) event.preventDefault(); }} onPointerDownOutside={(event) => { if (reconciling) event.preventDefault(); }}>{reconcileItem ? <><DialogHeader><DialogTitle className="flex items-center gap-3"><span className="flex h-11 w-11 items-center justify-center rounded-control bg-warning/10 text-warning"><ClipboardList className="h-5 w-5" /></span>Physical stock check</DialogTitle><DialogDescription>{reconcileItem.name} · confirm what is physically present. Saving replaces the digital quantity and records the variance for audit.</DialogDescription></DialogHeader><div className="grid gap-3 sm:grid-cols-2"><div className="rounded-control border border-border bg-muted/50 p-4"><p className="text-sm font-semibold text-muted-foreground">Location</p><select value={reconcileLocation} onChange={(event) => { const nextLocation = event.target.value; setReconcileLocation(nextLocation); setReconcileQuantity(String(nextLocation === 'ready' ? reconcileItem.current_stock : (reconcileItem.storage_stock || 0))); }} className="touch-select mt-2 w-full rounded-control border border-input bg-surface px-3 text-ink"><option value="ready">Ready / fridge</option><option value="storage">Storage</option></select></div><div className="rounded-control border border-border bg-muted/50 p-4"><p className="text-sm font-semibold text-muted-foreground">Digital quantity</p><p className="mt-2 text-2xl font-semibold tabular-nums text-ink">{reconcileLocation === 'ready' ? reconcileItem.current_stock : (reconcileItem.storage_stock || 0)}</p></div></div><label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Actual quantity found</span><Input data-testid="physical-check-quantity" type="number" min="0" step="1" inputMode="numeric" value={reconcileQuantity} onChange={(event) => setReconcileQuantity(event.target.value)} autoFocus /></label><label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Note (optional)</span><Input data-testid="physical-check-note" value={reconcileNote} onChange={(event) => setReconcileNote(event.target.value)} placeholder="For example: checked during restock day" /></label><div className="rounded-control border border-warning/25 bg-warning/5 p-4 text-sm leading-6 text-warning">Difference: <strong>{Number(reconcileQuantity || 0) - Number(reconcileLocation === 'ready' ? reconcileItem.current_stock : (reconcileItem.storage_stock || 0))}</strong>. The check is saved as an append-only audit record.</div><DialogFooter className="grid grid-cols-2"><Button type="button" variant="outline" data-escape-close onClick={() => setReconcileItem(null)} disabled={reconciling}>Cancel</Button><Button type="button" data-testid="physical-check-save-btn" onClick={submitPhysicalCheck} loading={reconciling} loadingLabel="Saving">Confirm check</Button></DialogFooter></> : null}</DialogContent></Dialog>
 
       <Dialog open={showReasonModal !== null} onOpenChange={(open) => { if (!open && !savingIds.has(showReasonModal)) { setShowReasonModal(null); setReasonInput(''); } }}><DialogContent onEscapeKeyDown={(event) => { if (savingIds.has(showReasonModal)) event.preventDefault(); }} onPointerDownOutside={(event) => { if (savingIds.has(showReasonModal)) event.preventDefault(); }}><DialogHeader><DialogTitle>Add a note (optional)</DialogTitle><DialogDescription>Add a reason for this adjustment, such as “Damaged” or “Correction after audit”. You can leave it blank.</DialogDescription></DialogHeader><Input data-testid="reason-modal-input" type="text" placeholder="Reason (optional)" value={reasonInput} onChange={(e) => setReasonInput(e.target.value)} autoFocus /><DialogFooter><Button type="button" variant="outline" data-escape-close onClick={() => { setShowReasonModal(null); setReasonInput(''); }} disabled={savingIds.has(showReasonModal)}>Cancel</Button><Button type="button" data-testid="reason-modal-save-btn" onClick={() => commitAdjustment(showReasonModal, reasonInput)} loading={savingIds.has(showReasonModal)} loadingLabel="Saving" className="bg-success text-white hover:bg-success/90">Save adjustment</Button></DialogFooter></DialogContent></Dialog>
 

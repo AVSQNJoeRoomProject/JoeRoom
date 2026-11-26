@@ -10,6 +10,7 @@ import {
   Package,
   Settings,
   ShoppingBag,
+  Tag,
   TriangleAlert,
   UserRoundCog,
   UserX,
@@ -365,6 +366,14 @@ const CommitteeDashboard = () => {
                 description="Products, prices, stock, and availability"
                 testId="menu-manager-btn"
                 onClick={() => navigate('/menu-manager')}
+              />
+              <ActionRow
+                icon={Tag}
+                title="SQN Merch"
+                tone="pieDay"
+                description="Manage merch and add purchases to employee Joe Bills"
+                testId="merch-btn"
+                onClick={() => navigate('/merch')}
               />
               <ActionRow
                 icon={UserRoundCog}

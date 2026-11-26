@@ -50,6 +50,10 @@ class SettingsDB(SQLModel, table=True):
     blacklist_days_threshold: int = 28
     immediate_blacklist_balance_threshold: float = 200.0
     committee_notification_email: str = ""
+    social_club_pin: str = ""
+    theme_mode: str = "standard"
+    variance_missing_units_threshold: int = 2
+    variance_loss_value_threshold: float = 10.0
 
 
 class EmployeeDB(SQLModel, table=True):
@@ -74,6 +78,10 @@ class EmployeeDB(SQLModel, table=True):
     # is included in the displayed balance, then released (without changing
     # the balance) when the immutable Pie Day charge is finalized.
     pie_day_reserved: float = 0.0
+    merged_into_employee_id: Optional[str] = None
+    merged_at: Optional[str] = None
+    merge_reason: Optional[str] = None
+    merged_balance_snapshot: Optional[float] = None
 
 
 class MenuItemDB(SQLModel, table=True):
@@ -118,6 +126,51 @@ class OrderDB(SQLModel, table=True):
     total_amount: float
     exported: bool = False
     export_date: Optional[str] = None
+
+
+class MerchItemDB(SQLModel, table=True):
+    __tablename__ = "merch_items"
+
+    id: str = Field(primary_key=True)
+    name: str
+    category: str = "SQN Merch"
+    price: float
+    cost_price: Optional[float] = None
+    current_stock: int = 0
+    active: bool = True
+    created_at: str
+    updated_at: str
+
+
+class MerchPurchaseDB(SQLModel, table=True):
+    __tablename__ = "merch_purchases"
+
+    id: str = Field(primary_key=True)
+    employee_id: str
+    employee_name: str
+    items: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    total_amount: float
+    purchased_at: str
+    exported: bool = False
+    exported_cycle_id: Optional[str] = None
+
+
+class InventoryVarianceDB(SQLModel, table=True):
+    __tablename__ = "inventory_variances"
+
+    id: str = Field(primary_key=True)
+    menu_item_id: str
+    menu_item_name: str
+    stock_location: str
+    expected_quantity: int
+    actual_quantity: int
+    variance_quantity: int
+    unit_cost: float
+    retail_price: float
+    loss_value: float
+    attention: bool = False
+    note: str = ""
+    confirmed_at: str
 
 
 class InventoryHistoryDB(SQLModel, table=True):
@@ -229,6 +282,8 @@ class BillingCycleDB(SQLModel, table=True):
         default_factory=list,
         sa_column=Column(JSON, nullable=False),
     )
+    merch_purchase_ids: List[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    merch_billing_snapshot: List[Dict[str, Any]] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     transfer_snapshot: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
     transfer_filename: str
     final_bills_snapshot: Optional[bytes] = Field(
@@ -413,10 +468,10 @@ class PieDayAuditDB(SQLModel, table=True):
 COMPATIBILITY_COLUMNS = {
     "menu_items": {"price_group", "storage_stock", "reorder_trigger_level", "discount_active", "discount_price", "created_at", "cost_price", "pending_sale_price", "pending_sale_price_context"},
     "export_history": {"cycle_name"},
-    "settings": {"committee_notification_email", "immediate_blacklist_balance_threshold"},
-    "employees": {"blacklist_exceeded_since", "temporary", "temporary_expires_at", "self_registered", "pie_day_reserved"},
+    "settings": {"committee_notification_email", "immediate_blacklist_balance_threshold", "social_club_pin", "theme_mode", "variance_missing_units_threshold", "variance_loss_value_threshold"},
+    "employees": {"blacklist_exceeded_since", "temporary", "temporary_expires_at", "self_registered", "pie_day_reserved", "merged_into_employee_id", "merged_at", "merge_reason", "merged_balance_snapshot"},
     "inventory_history": {"stock_location"},
-    "billing_cycles": {"removed_from_print_bills", "beer_shout_settlement_ids", "beer_shout_settlement_snapshot", "pie_day_ledger_entry_ids", "pie_day_billing_snapshot"},
+    "billing_cycles": {"removed_from_print_bills", "beer_shout_settlement_ids", "beer_shout_settlement_snapshot", "pie_day_ledger_entry_ids", "pie_day_billing_snapshot", "merch_purchase_ids", "merch_billing_snapshot"},
     "pie_day_events": {"bakery_id"},
     "beer_shouts": {"settlement_amount", "settlement_finalized_at"},
 }
@@ -543,6 +598,14 @@ def create_db_and_tables():
                     "ADD COLUMN immediate_blacklist_balance_threshold FLOAT NOT NULL DEFAULT 200"
                 )
             )
+        if "social_club_pin" not in settings_columns:
+            connection.execute(text("ALTER TABLE settings ADD COLUMN social_club_pin VARCHAR NOT NULL DEFAULT ''"))
+        if "theme_mode" not in settings_columns:
+            connection.execute(text("ALTER TABLE settings ADD COLUMN theme_mode VARCHAR NOT NULL DEFAULT 'standard'"))
+        if "variance_missing_units_threshold" not in settings_columns:
+            connection.execute(text("ALTER TABLE settings ADD COLUMN variance_missing_units_threshold INTEGER NOT NULL DEFAULT 2"))
+        if "variance_loss_value_threshold" not in settings_columns:
+            connection.execute(text("ALTER TABLE settings ADD COLUMN variance_loss_value_threshold FLOAT NOT NULL DEFAULT 10"))
         if "stock_location" not in inventory_history_columns:
             # Older history only recorded sellable stock, so classify it clearly.
             connection.execute(
@@ -588,6 +651,10 @@ def create_db_and_tables():
                     "ADD COLUMN pie_day_billing_snapshot JSON NOT NULL DEFAULT '[]'"
                 )
             )
+        if "merch_purchase_ids" not in billing_cycle_columns:
+            connection.execute(text("ALTER TABLE billing_cycles ADD COLUMN merch_purchase_ids JSON NOT NULL DEFAULT '[]'"))
+        if "merch_billing_snapshot" not in billing_cycle_columns:
+            connection.execute(text("ALTER TABLE billing_cycles ADD COLUMN merch_billing_snapshot JSON NOT NULL DEFAULT '[]'"))
         if "settlement_amount" not in beer_shout_columns:
             # A pre-settlement development database has no finalized charge.
             # NULL preserves that state without inventing an amount.
@@ -619,6 +686,14 @@ def create_db_and_tables():
             connection.execute(
                 text("ALTER TABLE employees ADD COLUMN pie_day_reserved FLOAT NOT NULL DEFAULT 0")
             )
+        if "merged_into_employee_id" not in employee_columns:
+            connection.execute(text("ALTER TABLE employees ADD COLUMN merged_into_employee_id VARCHAR"))
+        if "merged_at" not in employee_columns:
+            connection.execute(text("ALTER TABLE employees ADD COLUMN merged_at VARCHAR"))
+        if "merge_reason" not in employee_columns:
+            connection.execute(text("ALTER TABLE employees ADD COLUMN merge_reason VARCHAR"))
+        if "merged_balance_snapshot" not in employee_columns:
+            connection.execute(text("ALTER TABLE employees ADD COLUMN merged_balance_snapshot FLOAT"))
         if "bakery_id" not in pie_day_event_columns:
             connection.execute(text("ALTER TABLE pie_day_events ADD COLUMN bakery_id VARCHAR"))
         if blacklist_timer_added:
@@ -773,6 +848,9 @@ class SQLiteDatabase:
         self.employees = SQLiteCollection(EmployeeDB)
         self.menu_items = SQLiteCollection(MenuItemDB)
         self.orders = SQLiteCollection(OrderDB)
+        self.merch_items = SQLiteCollection(MerchItemDB)
+        self.merch_purchases = SQLiteCollection(MerchPurchaseDB)
+        self.inventory_variances = SQLiteCollection(InventoryVarianceDB)
         self.inventory_history = SQLiteCollection(InventoryHistoryDB)
         self.restock_runs = SQLiteCollection(RestockRunDB)
         self.restock_lines = SQLiteCollection(RestockLineDB)

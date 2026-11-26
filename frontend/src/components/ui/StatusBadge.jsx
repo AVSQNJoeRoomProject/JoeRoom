@@ -11,6 +11,7 @@ const variantClasses = Object.freeze({
   neutral: "border-border bg-muted text-muted-foreground",
   credit: "border-credit/20 bg-credit/10 text-credit",
   shout: "border-shout/20 bg-shout/10 text-shout",
+  pieDay: "border-pie-day/20 bg-pie-day/10 text-pie-day",
 });
 
 const StatusBadge = React.forwardRef(
@@ -22,6 +23,7 @@ const StatusBadge = React.forwardRef(
         variantClasses[variant] || variantClasses.neutral,
         className,
       )}
+      data-status={variant}
       {...props}
     >
       {icon}

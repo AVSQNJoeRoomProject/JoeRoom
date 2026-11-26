@@ -9,6 +9,7 @@ import {
   Info,
   Lock,
   Mail,
+  Palette,
   RefreshCcw,
   Save,
   Send,
@@ -43,11 +44,14 @@ const DEFAULT_THRESHOLDS = {
   blacklist_balance_threshold: 100,
   blacklist_days_threshold: 28,
   immediate_blacklist_balance_threshold: 200,
+  variance_missing_units_threshold: 2,
+  variance_loss_value_threshold: 10,
 };
 
 const SETTINGS_SECTION_OPTIONS = [
   { value: 'alerts', label: 'Alerts' },
   { value: 'rules', label: 'Rules' },
+  { value: 'experience', label: 'Experience' },
   { value: 'data', label: 'Data' },
   { value: 'security', label: 'Security' },
 ];
@@ -61,6 +65,9 @@ const Settings = () => {
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsLoadError, setSettingsLoadError] = useState('');
   const [savingThresholds, setSavingThresholds] = useState(false);
+  const [savingExperience, setSavingExperience] = useState(false);
+  const [socialClubPin, setSocialClubPin] = useState('');
+  const [themeMode, setThemeMode] = useState('standard');
   const [backupBusy, setBackupBusy] = useState('');
   const [restoreFile, setRestoreFile] = useState(null);
   const [restoreConfirmation, setRestoreConfirmation] = useState('');
@@ -86,12 +93,23 @@ const Settings = () => {
       const response = await axios.get(`${API}/settings`);
       setSettings(response.data);
       setNotificationEmail(response.data.committee_notification_email || '');
+      setSocialClubPin(response.data.social_club_pin || '');
+      const loadedThemeMode = response.data.theme_mode || 'standard';
+      setThemeMode(loadedThemeMode);
+      try {
+        window.localStorage.setItem('joeroom-theme-mode', loadedThemeMode);
+      } catch {
+        // Local storage is optional; the backend remains the source of truth.
+      }
+      window.dispatchEvent(new CustomEvent('joeroom-theme-change', { detail: loadedThemeMode }));
       setThresholds({
         warning_balance_threshold: response.data.warning_balance_threshold ?? 40,
         warning_days_threshold: response.data.warning_days_threshold ?? 14,
         blacklist_balance_threshold: response.data.blacklist_balance_threshold ?? 100,
         blacklist_days_threshold: response.data.blacklist_days_threshold ?? 28,
         immediate_blacklist_balance_threshold: response.data.immediate_blacklist_balance_threshold ?? 200,
+        variance_missing_units_threshold: response.data.variance_missing_units_threshold ?? 2,
+        variance_loss_value_threshold: response.data.variance_loss_value_threshold ?? 10,
       });
     } catch (error) {
       console.error('Failed to load settings');
@@ -212,6 +230,8 @@ const Settings = () => {
         blacklist_balance_threshold: parseFloat(thresholds.blacklist_balance_threshold),
         blacklist_days_threshold: parseInt(thresholds.blacklist_days_threshold),
         immediate_blacklist_balance_threshold: parseFloat(thresholds.immediate_blacklist_balance_threshold),
+        variance_missing_units_threshold: parseInt(thresholds.variance_missing_units_threshold, 10),
+        variance_loss_value_threshold: parseFloat(thresholds.variance_loss_value_threshold),
       });
       toast.success('Thresholds updated successfully');
       loadSettings();
@@ -219,6 +239,30 @@ const Settings = () => {
       toast.error('Failed to update thresholds');
     } finally {
       setSavingThresholds(false);
+    }
+  };
+
+  const handleExperienceSave = async (event) => {
+    event.preventDefault();
+    if (savingExperience) return;
+    setSavingExperience(true);
+    try {
+      await axios.put(`${API}/settings`, {
+        social_club_pin: socialClubPin.trim(),
+        theme_mode: themeMode,
+      });
+      try {
+        window.localStorage.setItem('joeroom-theme-mode', themeMode);
+      } catch {
+        // Local storage is optional; the backend remains the source of truth.
+      }
+      window.dispatchEvent(new CustomEvent('joeroom-theme-change', { detail: themeMode }));
+      toast.success('Merch access and theme settings saved');
+      await loadSettings();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || 'Could not save these settings');
+    } finally {
+      setSavingExperience(false);
     }
   };
 
@@ -670,6 +714,75 @@ const Settings = () => {
             <Save aria-hidden="true" />
             Save thresholds
           </Button>
+        </form>
+      </section>
+
+      <section id="settings-experience" className="scroll-mt-4 rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-5" aria-labelledby="experience-title">
+        <div className="flex items-start gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-pie-day/10 text-pie-day">
+            <Palette className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="experience-title" className="text-app-h2 font-semibold text-ink">Merch access and themes</h2>
+              <StatusBadge variant="pieDay">Shared Social Club controls</StatusBadge>
+            </div>
+            <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Set the one shared PIN used for the Merch screen and choose a decorative seasonal theme. Themes change accents only; status colours keep their meaning.</p>
+          </div>
+        </div>
+
+        <form onSubmit={handleExperienceSave} className="mt-5 space-y-4" aria-busy={savingExperience || undefined}>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <label className="block rounded-panel border border-pie-day/25 bg-pie-day/5 p-4">
+              <span className="block text-sm font-semibold text-ink">Social Club Merch PIN</span>
+              <span className="mt-1 block text-sm leading-6 text-muted-foreground">Members enter this shared PIN before selecting an employee. Leave blank to disable Merch access.</span>
+              <Input
+                data-testid="social-club-pin-input"
+                type="password"
+                inputMode="numeric"
+                maxLength={8}
+                value={socialClubPin}
+                onChange={(event) => setSocialClubPin(event.target.value)}
+                placeholder="Shared PIN"
+                className="mt-4 text-center text-2xl font-bold tracking-widest"
+              />
+            </label>
+            <label className="block rounded-panel border border-primary/20 bg-primary/5 p-4">
+              <span className="block text-sm font-semibold text-ink">JoeRoom theme</span>
+              <span className="mt-1 block text-sm leading-6 text-muted-foreground">Choose a seasonal accent set or let JoeRoom follow the calendar.</span>
+              <select
+                data-testid="theme-mode-select"
+                value={themeMode}
+                onChange={(event) => setThemeMode(event.target.value)}
+                className="touch-select mt-4 w-full rounded-control border border-input bg-surface px-4 text-ink shadow-control"
+              >
+                <option value="standard">Standard</option>
+                <option value="auto">Auto seasonal</option>
+                <option value="christmas">Christmas</option>
+                <option value="halloween">Halloween</option>
+                <option value="matariki">Matariki</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="rounded-panel border border-warning/25 bg-warning/5 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-app-h3 font-semibold text-ink">Physical stock variance alerts</h3>
+                <p className="mt-1 text-sm leading-6 text-muted-foreground">A physical check is marked for attention when the unexplained shortage reaches either threshold.</p>
+              </div>
+              <StatusBadge variant="warning">Recommended defaults</StatusBadge>
+            </div>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Missing units</span><TouchNumberInput data-testid="variance-units-input" value={thresholds.variance_missing_units_threshold} onChange={(variance_missing_units_threshold) => setThresholds({ ...thresholds, variance_missing_units_threshold })} min={1} ariaLabel="Missing unit threshold" disabled={savingThresholds} /><span className="mt-2 block text-sm text-muted-foreground">Default: 2 units</span></label>
+              <label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Loss value ($)</span><TouchNumberInput data-testid="variance-value-input" value={thresholds.variance_loss_value_threshold} onChange={(variance_loss_value_threshold) => setThresholds({ ...thresholds, variance_loss_value_threshold })} step={1} allowDecimal ariaLabel="Loss value threshold" disabled={savingThresholds} /><span className="mt-2 block text-sm text-muted-foreground">Default: $10</span></label>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Button type="submit" variant="pieDay" disabled={savingExperience} loading={savingExperience} loadingLabel="Saving…"><Save aria-hidden="true" /> Save access and theme</Button>
+            <Button type="button" variant="outline" onClick={handleThresholdsSave} disabled={savingThresholds} loading={savingThresholds} loadingLabel="Saving…"><Save aria-hidden="true" /> Save variance threshold</Button>
+          </div>
         </form>
       </section>
 

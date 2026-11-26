@@ -5,7 +5,10 @@ from database import (
     BillingCycleDB,
     EmployeeDB,
     InventoryHistoryDB,
+    InventoryVarianceDB,
     MenuItemDB,
+    MerchItemDB,
+    MerchPurchaseDB,
     OrderDB,
     PieDayAuditDB,
     PieDayBakeryDB,
@@ -21,7 +24,7 @@ from database import (
     db,
     engine,
 )
-from fastapi import FastAPI, APIRouter, File, HTTPException, UploadFile
+from fastapi import FastAPI, APIRouter, File, Header, HTTPException, UploadFile
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import asyncio
@@ -82,6 +85,7 @@ GMAIL_OAUTH_REDIRECT_URI = "http://127.0.0.1:8000/api/settings/gmail/oauth-callb
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 GMAIL_OAUTH_STATES: Dict[str, datetime] = {}
 LOCAL_RECEIPT_OCR: Optional[RapidOCR] = None
+MERCH_SESSIONS: Dict[str, datetime] = {}
 
 
 def _parse_timestamp(value: Optional[str]) -> Optional[datetime]:
@@ -623,6 +627,10 @@ class Settings(BaseModel):
     gmail_oauth_client_configured: bool = False
     gmail_api_ready: bool = False
     gmail_account_email: str = ""
+    social_club_pin: str = ""
+    theme_mode: str = "standard"
+    variance_missing_units_threshold: int = 2
+    variance_loss_value_threshold: float = 10.0
 
 class SettingsUpdate(BaseModel):
     committee_pin: Optional[str] = None
@@ -633,6 +641,10 @@ class SettingsUpdate(BaseModel):
     blacklist_days_threshold: Optional[int] = None
     immediate_blacklist_balance_threshold: Optional[float] = None
     committee_notification_email: Optional[str] = None
+    social_club_pin: Optional[str] = None
+    theme_mode: Optional[Literal["standard", "christmas", "halloween", "matariki", "auto"]] = None
+    variance_missing_units_threshold: Optional[int] = Field(default=None, ge=1)
+    variance_loss_value_threshold: Optional[float] = Field(default=None, ge=0)
 
 class SetupRequest(BaseModel):
     committee_pin: str
@@ -661,6 +673,10 @@ class Employee(BaseModel):
     self_registered: bool = False
     photo: Optional[str] = None
     pie_day_reserved: float = 0.0
+    merged_into_employee_id: Optional[str] = None
+    merged_at: Optional[str] = None
+    merge_reason: Optional[str] = None
+    merged_balance_snapshot: Optional[float] = None
 
 class EmployeeCreate(BaseModel):
     service_number: Optional[str] = ""
@@ -682,6 +698,49 @@ class EmployeeUpdate(BaseModel):
     temporary: Optional[bool] = None
     temporary_expires_at: Optional[str] = None
     photo: Optional[str] = None
+
+
+class EmployeeMergeRequest(BaseModel):
+    survivor_id: str
+    duplicate_id: str
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class MerchSessionRequest(BaseModel):
+    pin: str = Field(min_length=1, max_length=20)
+
+
+class MerchItemCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=180)
+    price: float = Field(ge=0)
+    cost_price: Optional[float] = Field(default=None, ge=0)
+    current_stock: int = Field(default=0, ge=0)
+
+
+class MerchItemUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=180)
+    price: Optional[float] = Field(default=None, ge=0)
+    cost_price: Optional[float] = Field(default=None, ge=0)
+    current_stock: Optional[int] = Field(default=None, ge=0)
+    active: Optional[bool] = None
+
+
+class MerchPurchaseLine(BaseModel):
+    merch_item_id: str
+    quantity: int = Field(gt=0)
+
+
+class MerchPurchaseRequest(BaseModel):
+    employee_id: str
+    items: List[MerchPurchaseLine] = Field(min_length=1)
+
+
+class InventoryReconciliationRequest(BaseModel):
+    menu_item_id: str
+    stock_location: Literal["ready", "storage"] = "ready"
+    actual_quantity: int = Field(ge=0)
+    note: str = Field(default="", max_length=500)
+    confirmed: bool = False
 
 
 class SelfRegistrationRequest(BaseModel):
@@ -1018,6 +1077,30 @@ def _normalise_name(value: Any) -> str:
     return " ".join(str(value or "").split()).casefold()
 
 
+_EMPLOYEE_RANK_TOKENS = {
+    "ab", "ac", "brig", "cct", "cdt", "cfn", "cpl", "col", "corporal",
+    "fsgt", "flgoff", "fltltn", "fltl t", "fo", "lcpl", "lt", "ltcol",
+    "maj", "mne", "od", "po", "pte", "sbf", "sgt", "sqnldr", "wo1", "wo2",
+    "wgcd r", "wgcdr", "warrant", "aircraftman", "lancecorporal",
+}
+
+
+def _name_tokens(value: Any) -> List[str]:
+    cleaned = re.sub(r"[^A-Za-z0-9]+", " ", str(value or "")).casefold()
+    return [token for token in cleaned.split() if token]
+
+
+def _looks_like_rank(value: Any) -> bool:
+    tokens = _name_tokens(value)
+    return bool(tokens) and all(token in _EMPLOYEE_RANK_TOKENS for token in tokens)
+
+
+def _employee_identity_key(value: Any) -> str:
+    """Match a person across case, punctuation, surname order, and rank suffixes."""
+    tokens = [token for token in _name_tokens(value) if token not in _EMPLOYEE_RANK_TOKENS]
+    return " ".join(sorted(tokens))
+
+
 def _find_print_bills_columns(sheet) -> Tuple[int, int, int]:
     """Locate the actual data header, not a decorative grouping header."""
     candidates = []
@@ -1062,6 +1145,11 @@ def _employee_name_parts(display_name: str) -> Tuple[str, str]:
     """Keep the Master display name intact while providing JoeRoom name fields."""
     comma_parts = [part.strip() for part in display_name.split(",") if part.strip()]
     if len(comma_parts) >= 2:
+        if len(comma_parts) == 2 and _looks_like_rank(comma_parts[1]):
+            word_parts = comma_parts[0].split()
+            if len(word_parts) == 1:
+                return word_parts[0], word_parts[0]
+            return word_parts[0], " ".join(word_parts[1:])
         return comma_parts[1].split()[0], comma_parts[0]
     word_parts = display_name.split()
     if len(word_parts) == 1:
@@ -1147,6 +1235,10 @@ async def complete_setup(request: SetupRequest):
         "blacklist_days_threshold": 28,
         "immediate_blacklist_balance_threshold": 200.0,
         "committee_notification_email": "",
+        "social_club_pin": "",
+        "theme_mode": "standard",
+        "variance_missing_units_threshold": 2,
+        "variance_loss_value_threshold": 10.0,
     }
     await db.settings.delete_many({})
     await db.settings.insert_one(settings)
@@ -1166,6 +1258,10 @@ async def get_settings():
         "blacklist_days_threshold": 28,
         "immediate_blacklist_balance_threshold": 200.0,
         "committee_notification_email": "",
+        "social_club_pin": "",
+        "theme_mode": "standard",
+        "variance_missing_units_threshold": 2,
+        "variance_loss_value_threshold": 10.0,
     }
     updates = {}
     for k, v in defaults.items():
@@ -1206,6 +1302,121 @@ async def update_settings(update: SettingsUpdate):
         for employee in employees:
             await check_and_update_blacklist(employee["id"])
     return {"message": "Settings updated successfully"}
+
+
+def _merch_session_valid(token: Optional[str]) -> bool:
+    if not token:
+        return False
+    expires_at = MERCH_SESSIONS.get(token)
+    if not expires_at:
+        return False
+    if expires_at <= datetime.now(timezone.utc):
+        MERCH_SESSIONS.pop(token, None)
+        return False
+    return True
+
+
+def _require_merch_session(token: Optional[str]) -> None:
+    if not _merch_session_valid(token):
+        raise HTTPException(status_code=401, detail="Enter the Social Club PIN to use Merch.")
+
+
+@api_router.post("/merch/access")
+async def open_merch_session(request: MerchSessionRequest):
+    settings = await db.settings.find_one({}, {"_id": 0}) or {}
+    configured_pin = str(settings.get("social_club_pin") or "").strip()
+    if not configured_pin:
+        raise HTTPException(status_code=503, detail="The Social Club Merch PIN has not been configured in Settings.")
+    if request.pin.strip() != configured_pin:
+        raise HTTPException(status_code=401, detail="Invalid Social Club PIN.")
+    token = secrets.token_urlsafe(24)
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    MERCH_SESSIONS[token] = expires_at
+    return {"session_token": token, "expires_at": expires_at.isoformat(), "duration_minutes": 5}
+
+
+@api_router.get("/merch/items")
+async def get_merch_items(x_merch_session: Optional[str] = Header(default=None, alias="x-merch-session")):
+    _require_merch_session(x_merch_session)
+    return await db.merch_items.find({}, {"_id": 0}).sort("name", 1).to_list(1000)
+
+
+@api_router.post("/merch/items")
+async def create_merch_item(item: MerchItemCreate, x_merch_session: Optional[str] = Header(default=None, alias="x-merch-session")):
+    _require_merch_session(x_merch_session)
+    now = datetime.now(timezone.utc).isoformat()
+    record = MerchItemDB(
+        id=str(uuid.uuid4()), name=item.name.strip(), price=float(item.price),
+        cost_price=item.cost_price, current_stock=item.current_stock,
+        created_at=now, updated_at=now,
+    )
+    await db.merch_items.insert_one(record.model_dump())
+    return record.model_dump()
+
+
+@api_router.put("/merch/items/{item_id}")
+async def update_merch_item(item_id: str, update: MerchItemUpdate, x_merch_session: Optional[str] = Header(default=None, alias="x-merch-session")):
+    _require_merch_session(x_merch_session)
+    item = await db.merch_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Merch item not found.")
+    raw_values = update.model_dump(exclude_unset=True)
+    values = {
+        key: value for key, value in raw_values.items()
+        if value is not None or key == "cost_price"
+    }
+    if "name" in values:
+        values["name"] = values["name"].strip()
+    values["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.merch_items.update_one({"id": item_id}, {"$set": values})
+    return await db.merch_items.find_one({"id": item_id}, {"_id": 0})
+
+
+@api_router.delete("/merch/items/{item_id}")
+async def archive_merch_item(item_id: str, x_merch_session: Optional[str] = Header(default=None, alias="x-merch-session")):
+    _require_merch_session(x_merch_session)
+    item = await db.merch_items.find_one({"id": item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Merch item not found.")
+    await db.merch_items.update_one({"id": item_id}, {"$set": {"active": False, "updated_at": datetime.now(timezone.utc).isoformat()}})
+    return {"message": "Merch item archived. Purchase history remains available."}
+
+
+@api_router.post("/merch/purchases")
+async def create_merch_purchase(request: MerchPurchaseRequest, x_merch_session: Optional[str] = Header(default=None, alias="x-merch-session")):
+    _require_merch_session(x_merch_session)
+    employee = await db.employees.find_one({"id": request.employee_id}, {"_id": 0})
+    if not employee or not employee.get("active", True) or employee.get("merged_into_employee_id"):
+        raise HTTPException(status_code=404, detail="Choose an active employee card.")
+    if employee.get("blacklisted"):
+        raise HTTPException(status_code=403, detail="This employee is blacklisted.")
+    lines = []
+    total = Decimal("0.00")
+    for requested in request.items:
+        item = await db.merch_items.find_one({"id": requested.merch_item_id}, {"_id": 0})
+        if not item or not item.get("active", True):
+            raise HTTPException(status_code=404, detail="A selected merch item is no longer available.")
+        if int(item.get("current_stock", 0)) < requested.quantity:
+            raise HTTPException(status_code=409, detail=f"Not enough stock for {item['name']}.")
+        line_total = _money(float(item["price"]) * requested.quantity)
+        total += line_total
+        lines.append({"merch_item_id": item["id"], "merch_item_name": item["name"], "quantity": requested.quantity, "price_at_time": float(_money(item["price"])), "line_total": float(line_total)})
+    if total <= 0:
+        raise HTTPException(status_code=422, detail="Choose at least one merch item with a price.")
+    now = datetime.now(timezone.utc).isoformat()
+    for line in lines:
+        await db.merch_items.update_one({"id": line["merch_item_id"]}, {"$inc": {"current_stock": -line["quantity"]}, "$set": {"updated_at": now}})
+    purchase = MerchPurchaseDB(id=str(uuid.uuid4()), employee_id=employee["id"], employee_name=employee["display_name"], items=lines, total_amount=float(total), purchased_at=now)
+    await db.merch_purchases.insert_one(purchase.model_dump())
+    await db.employees.update_one({"id": employee["id"]}, {"$inc": {"balance": float(total)}})
+    await check_and_update_blacklist(employee["id"])
+    return purchase.model_dump()
+
+
+@api_router.get("/merch/purchases")
+async def get_merch_purchases(x_merch_session: Optional[str] = Header(default=None, alias="x-merch-session")):
+    _require_merch_session(x_merch_session)
+    return await db.merch_purchases.find({}, {"_id": 0}).sort("purchased_at", -1).to_list(2000)
 
 
 @api_router.post("/settings/gmail/client-configuration")
@@ -1404,6 +1615,115 @@ async def committee_login(request: CommitteeLoginRequest):
 # EMPLOYEES
 # =====================
 
+@api_router.get("/employees/duplicate-preview")
+async def preview_employee_duplicate(survivor_id: str, duplicate_id: str):
+    if survivor_id == duplicate_id:
+        raise HTTPException(status_code=422, detail="Choose two different employee cards.")
+    survivor = await db.employees.find_one({"id": survivor_id}, {"_id": 0})
+    duplicate = await db.employees.find_one({"id": duplicate_id}, {"_id": 0})
+    if not survivor or not duplicate:
+        raise HTTPException(status_code=404, detail="Both employee cards must exist before they can be compared.")
+    orders = await db.orders.find({}, {"_id": 0}).to_list(10000)
+    pie_orders = await db.pie_day_orders.find({}, {"_id": 0}).to_list(10000)
+    merch = await db.merch_purchases.find({}, {"_id": 0}).to_list(10000)
+    cycles = await db.billing_cycles.find({}, {"_id": 0}).to_list(1000)
+    def summary(employee_id: str):
+        return {
+            "orders": sum(1 for row in orders if row.get("employee_id") == employee_id),
+            "pie_day_orders": sum(1 for row in pie_orders if row.get("employee_id") == employee_id),
+            "merch_purchases": sum(1 for row in merch if row.get("employee_id") == employee_id),
+            "billing_cycles": sum(1 for cycle in cycles for row in cycle.get("employee_snapshot", []) if row.get("employee_id") == employee_id),
+            "unexported_order_total": float(sum((_money(row.get("total_amount", 0)) for row in orders if row.get("employee_id") == employee_id and not row.get("exported")), Decimal("0.00"))),
+        }
+    return {
+        "survivor": survivor,
+        "duplicate": duplicate,
+        "survivor_summary": summary(survivor_id),
+        "duplicate_summary": summary(duplicate_id),
+        "warning": "The selected survivor's identity and balance will win. Frozen history will remain unchanged; the duplicate will be archived as merged.",
+    }
+
+
+@api_router.post("/employees/resolve-duplicate")
+async def resolve_employee_duplicate(request: EmployeeMergeRequest):
+    if request.survivor_id == request.duplicate_id:
+        raise HTTPException(status_code=422, detail="Choose two different employee cards.")
+    survivor = await db.employees.find_one({"id": request.survivor_id}, {"_id": 0})
+    duplicate = await db.employees.find_one({"id": request.duplicate_id}, {"_id": 0})
+    if not survivor or not duplicate:
+        raise HTTPException(status_code=404, detail="Both employee cards must exist before they can be merged.")
+    if duplicate.get("merged_into_employee_id"):
+        raise HTTPException(status_code=409, detail="That card has already been merged into another card.")
+    if survivor.get("merged_into_employee_id"):
+        raise HTTPException(status_code=409, detail="The selected survivor is already a merged card.")
+    now = datetime.now(timezone.utc).isoformat()
+    duplicate_balance = _money(duplicate.get("balance", 0))
+    duplicate_reserved = _money(duplicate.get("pie_day_reserved", 0))
+    pending_orders = await db.orders.find({"employee_id": duplicate["id"], "exported": False}, {"_id": 0}).to_list(10000)
+    pending_total = _money(sum((_money(row.get("total_amount", 0)) for row in pending_orders), Decimal("0.00")))
+    for order in pending_orders:
+        await db.orders.update_one({"id": order["id"]}, {"$set": {"employee_id": survivor["id"], "employee_name": survivor["display_name"]}})
+
+    # Current Pie Day orders and unexported ledger entries are still live
+    # account data. Frozen/finalized history remains immutable and keeps its
+    # original employee identity for audit purposes.
+    live_events = await db.pie_day_events.find({"status": {"$in": ["not_started", "active", "final_review"]}}, {"_id": 0, "id": 1}).to_list(1000)
+    live_event_ids = {event["id"] for event in live_events}
+    pie_orders = await db.pie_day_orders.find({"employee_id": duplicate["id"]}, {"_id": 0}).to_list(10000)
+    for pie_order in pie_orders:
+        if pie_order.get("event_id") in live_event_ids:
+            await db.pie_day_orders.update_one(
+                {"id": pie_order["id"]},
+                {"$set": {"employee_id": survivor["id"], "employee_name": survivor["display_name"]}},
+            )
+    unexported_ledger_entries = await db.pie_day_ledger_entries.find({"employee_id": duplicate["id"], "exported": False}, {"_id": 0}).to_list(10000)
+    for entry in unexported_ledger_entries:
+        await db.pie_day_ledger_entries.update_one(
+            {"id": entry["id"]},
+            {"$set": {"employee_id": survivor["id"], "employee_name": survivor["display_name"]}},
+        )
+    unexported_merch_purchases = await db.merch_purchases.find({"employee_id": duplicate["id"], "exported": False}, {"_id": 0}).to_list(10000)
+    for purchase in unexported_merch_purchases:
+        await db.merch_purchases.update_one(
+            {"id": purchase["id"]},
+            {"$set": {"employee_id": survivor["id"], "employee_name": survivor["display_name"]}},
+        )
+
+    # Move the duplicate card's current balance rather than only counting
+    # pending orders. This preserves older charges and credits already on the
+    # self-registered card without rewriting any frozen cycle.
+    if duplicate_balance or duplicate_reserved:
+        await db.employees.update_one(
+            {"id": survivor["id"]},
+            {"$inc": {"balance": float(duplicate_balance), "pie_day_reserved": float(duplicate_reserved)}},
+        )
+    await db.employees.update_one(
+        {"id": duplicate["id"]},
+        {"$set": {
+            "active": False,
+            "merged_into_employee_id": survivor["id"],
+            "merged_at": now,
+            "merge_reason": request.reason.strip(),
+            "merged_balance_snapshot": float(duplicate.get("balance", 0)),
+            "balance": 0.0,
+        }},
+    )
+    await db.employees.update_one({"id": survivor["id"]}, {"$set": {"active": True}})
+    await check_and_update_blacklist(survivor["id"])
+    return {
+        "message": f"{duplicate['display_name']} was archived as merged into {survivor['display_name']}.",
+        "survivor_id": survivor["id"],
+        "duplicate_id": duplicate["id"],
+        "pending_orders_reassigned": len(pending_orders),
+        "pending_order_total_reassigned": float(pending_total),
+        "balance_transferred": float(duplicate_balance),
+        "pie_day_reserved_transferred": float(duplicate_reserved),
+        "live_pie_day_orders_reassigned": sum(1 for order in pie_orders if order.get("event_id") in live_event_ids),
+        "unexported_pie_day_entries_reassigned": len(unexported_ledger_entries),
+        "unexported_merch_purchases_reassigned": len(unexported_merch_purchases),
+        "historical_records_preserved": True,
+    }
+
 @api_router.get("/employees", response_model=List[Employee])
 async def get_employees(active_only: bool = False):
     await _archive_expired_temporary_employees()
@@ -1412,6 +1732,8 @@ async def get_employees(active_only: bool = False):
         await check_and_update_blacklist(employee["id"])
     query = {"active": True} if active_only else {}
     employees = await db.employees.find(query, {"_id": 0}).sort("display_name", 1).to_list(1000)
+    if active_only:
+        employees = [employee for employee in employees if not employee.get("merged_into_employee_id")]
     return employees
 
 @api_router.get("/employees/{employee_id}", response_model=Employee)
@@ -1573,17 +1895,37 @@ async def preview_master_employee_import(file: UploadFile = File(...)):
     contents = await file.read()
     source_sheet, names, workbook_duplicates = _read_master_employee_names(contents, filename)
     existing_employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
-    existing_names = {_normalise_name(employee["display_name"]) for employee in existing_employees}
+    existing_names = {
+        _normalise_name(employee["display_name"])
+        for employee in existing_employees
+        if not employee.get("merged_into_employee_id")
+    }
+    existing_by_identity: Dict[str, List[Dict[str, Any]]] = {}
+    for employee in existing_employees:
+        if employee.get("merged_into_employee_id"):
+            continue
+        existing_by_identity.setdefault(_employee_identity_key(employee["display_name"]), []).append(employee)
 
     employees = []
     for display_name in names:
         first_name, last_name = _employee_name_parts(display_name)
+        exact_match = next(
+            (employee for employee in existing_employees
+             if not employee.get("merged_into_employee_id")
+             if _normalise_name(employee["display_name"]) == _normalise_name(display_name)),
+            None,
+        )
+        identity_matches = existing_by_identity.get(_employee_identity_key(display_name), [])
+        status = "already_exists" if exact_match else (
+            "potential_duplicate" if len(identity_matches) == 1 else "ambiguous_duplicate" if identity_matches else "new"
+        )
         employees.append({
             "service_number": "",
             "first_name": first_name,
             "last_name": last_name,
             "display_name": display_name,
-            "status": "already_exists" if _normalise_name(display_name) in existing_names else "new",
+            "status": status,
+            "matched_employee_id": (exact_match or identity_matches[0]).get("id") if exact_match or len(identity_matches) == 1 else None,
         })
 
     return {
@@ -1591,7 +1933,8 @@ async def preview_master_employee_import(file: UploadFile = File(...)):
         "source_sheet": source_sheet,
         "employees": employees,
         "new_count": sum(employee["status"] == "new" for employee in employees),
-        "already_exists_count": sum(employee["status"] == "already_exists" for employee in employees),
+        "already_exists_count": sum(employee["status"] in {"already_exists", "potential_duplicate"} for employee in employees),
+        "potential_duplicate_count": sum(employee["status"] in {"potential_duplicate", "ambiguous_duplicate"} for employee in employees),
         "duplicate_names": workbook_duplicates,
     }
 
@@ -1603,7 +1946,16 @@ async def import_master_employees(file: UploadFile = File(...)):
     contents = await file.read()
     _, names, workbook_duplicates = _read_master_employee_names(contents, filename)
     existing_employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
-    existing_names = {_normalise_name(employee["display_name"]) for employee in existing_employees}
+    existing_names = {
+        _normalise_name(employee["display_name"])
+        for employee in existing_employees
+        if not employee.get("merged_into_employee_id")
+    }
+    existing_by_identity: Dict[str, List[Dict[str, Any]]] = {}
+    for employee in existing_employees:
+        if employee.get("merged_into_employee_id"):
+            continue
+        existing_by_identity.setdefault(_employee_identity_key(employee["display_name"]), []).append(employee)
 
     added = 0
     skipped = 0
@@ -1611,6 +1963,49 @@ async def import_master_employees(file: UploadFile = File(...)):
     for display_name in names:
         normalised = _normalise_name(display_name)
         if normalised in existing_names:
+            existing = next(
+                employee for employee in existing_employees
+                if not employee.get("merged_into_employee_id")
+                if _normalise_name(employee["display_name"]) == normalised
+            )
+            if not existing.get("merged_into_employee_id"):
+                first_name, last_name = _employee_name_parts(display_name)
+                await db.employees.update_one(
+                    {"id": existing["id"]},
+                    {"$set": {
+                        "first_name": first_name,
+                        "last_name": last_name,
+                        "display_name": display_name,
+                        "active": True,
+                        "temporary": False,
+                        "temporary_expires_at": None,
+                        "self_registered": False,
+                    }},
+                )
+            skipped += 1
+            continue
+        identity_matches = existing_by_identity.get(_employee_identity_key(display_name), [])
+        if len(identity_matches) > 1:
+            errors.append(f"Ambiguous existing cards for {display_name}; resolve the duplicate cards first.")
+            skipped += 1
+            continue
+        if len(identity_matches) == 1:
+            existing = identity_matches[0]
+            first_name, last_name = _employee_name_parts(display_name)
+            await db.employees.update_one(
+                {"id": existing["id"]},
+                {"$set": {
+                    "first_name": first_name,
+                    "last_name": last_name,
+                    "display_name": display_name,
+                    "active": True,
+                    "temporary": False,
+                    "temporary_expires_at": None,
+                    "self_registered": False,
+                }},
+            )
+            existing_names.add(normalised)
+            existing["display_name"] = display_name
             skipped += 1
             continue
         first_name, last_name = _employee_name_parts(display_name)
@@ -1638,6 +2033,8 @@ async def update_employee(employee_id: str, update: EmployeeUpdate):
     employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
+    if employee.get("merged_into_employee_id") and update.active is True:
+        raise HTTPException(status_code=409, detail="This card was merged into another card. Activate the surviving card or use duplicate resolution again.")
     
     update_dict = {k: v for k, v in update.model_dump().items() if v is not None}
     if not update_dict:
@@ -1678,6 +2075,8 @@ async def permanently_delete_employee(employee_id: str):
     employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
+    if employee.get("merged_into_employee_id"):
+        raise HTTPException(status_code=409, detail="This card was merged and must remain as an audit record. It cannot be permanently deleted.")
     if employee.get("active", True):
         raise HTTPException(
             status_code=400,
@@ -1696,7 +2095,7 @@ async def permanently_delete_employee(employee_id: str):
     if await db.orders.find_one({"employee_id": employee_id}, {"_id": 0}):
         raise HTTPException(
             status_code=409,
-            detail="This employee has order history, so their card must stay archived to protect billing history.",
+            detail="This employee has order history, so their card must stay archived to protect billing history. If this is a duplicate, use Resolve duplicate cards instead.",
         )
     for collection, label in (
         (db.pie_day_orders, "Pie Day order history"),
@@ -2760,6 +3159,87 @@ async def adjust_inventory(adjustment: InventoryAdjustment):
     await db.inventory_history.insert_one(inv_history.model_dump())
 
     return {"message": f"{location_label.title()} stock adjusted successfully"}
+
+
+@api_router.post("/inventory/reconcile")
+async def reconcile_physical_inventory(request: InventoryReconciliationRequest):
+    item = await db.menu_items.find_one({"id": request.menu_item_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Menu item not found.")
+    stock_field = "current_stock" if request.stock_location == "ready" else "storage_stock"
+    expected = int(item.get(stock_field, 0))
+    variance = int(request.actual_quantity) - expected
+    settings = await db.settings.find_one({}, {"_id": 0}) or {}
+    unit_cost = float(item.get("cost_price") or item.get("price") or 0)
+    retail_price = float(_sale_price(item))
+    loss_value = float(_money(max(0, -variance) * unit_cost))
+    attention = (
+        variance <= -int(settings.get("variance_missing_units_threshold", 2))
+        or loss_value >= float(settings.get("variance_loss_value_threshold", 10))
+    )
+    if not request.confirmed:
+        return {
+            "requires_confirmation": True,
+            "item_name": item["name"],
+            "stock_location": request.stock_location,
+            "expected_quantity": expected,
+            "actual_quantity": request.actual_quantity,
+            "variance_quantity": variance,
+            "loss_value": loss_value,
+            "attention": attention,
+        }
+    now = datetime.now(timezone.utc).isoformat()
+    await db.menu_items.update_one({"id": item["id"]}, {"$set": {stock_field: int(request.actual_quantity)}})
+    variance_record = InventoryVarianceDB(
+        id=str(uuid.uuid4()), menu_item_id=item["id"], menu_item_name=item["name"],
+        stock_location=request.stock_location, expected_quantity=expected,
+        actual_quantity=request.actual_quantity, variance_quantity=variance,
+        unit_cost=unit_cost, retail_price=retail_price, loss_value=loss_value,
+        attention=attention, note=request.note.strip(), confirmed_at=now,
+    )
+    await db.inventory_variances.insert_one(variance_record.model_dump())
+    await db.inventory_history.insert_one(InventoryHistory(
+        menu_item_id=item["id"], menu_item_name=item["name"], action="physical_check",
+        quantity_change=variance, stock_location=request.stock_location,
+        reason=request.note.strip() or "Physical stock check confirmed", date=now,
+    ).model_dump())
+    return {"message": "Physical count saved and digital stock corrected.", "variance": variance_record.model_dump()}
+
+
+@api_router.get("/inventory/variances")
+async def get_inventory_variances():
+    return await db.inventory_variances.find({}, {"_id": 0}).sort("confirmed_at", -1).to_list(2000)
+
+
+@api_router.get("/inventory/assets")
+async def get_inventory_assets():
+    items = await db.menu_items.find({}, {"_id": 0}).to_list(2000)
+    merch = await db.merch_items.find({}, {"_id": 0}).to_list(1000)
+    employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
+    def values(row: Dict[str, Any], quantity: int):
+        cost = float(row.get("cost_price") or row.get("price") or 0)
+        retail = float(_sale_price(row) if "price" in row else row.get("price", 0))
+        return quantity * cost, quantity * retail
+    inventory_cost = inventory_retail = 0.0
+    for item in items:
+        cost, retail = values(item, int(item.get("current_stock", 0)) + int(item.get("storage_stock", 0)))
+        inventory_cost += cost
+        inventory_retail += retail
+    merch_cost = merch_retail = 0.0
+    for item in merch:
+        cost, retail = values(item, int(item.get("current_stock", 0)))
+        merch_cost += cost
+        merch_retail += retail
+    outstanding = sum((float(employee.get("balance", 0)) for employee in employees if employee.get("active", True) and not employee.get("merged_into_employee_id") and float(employee.get("balance", 0)) > 0), 0.0)
+    return {
+        "inventory_cost_value": round(inventory_cost, 2),
+        "inventory_retail_value": round(inventory_retail, 2),
+        "merch_cost_value": round(merch_cost, 2),
+        "merch_retail_value": round(merch_retail, 2),
+        "physical_cost_value": round(inventory_cost + merch_cost, 2),
+        "physical_retail_value": round(inventory_retail + merch_retail, 2),
+        "outstanding_employee_bills": round(outstanding, 2),
+    }
 
 
 @api_router.post("/inventory/move-to-sale")
@@ -5532,6 +6012,11 @@ def _serialize_cycle(cycle: Dict[str, Any]) -> Dict[str, Any]:
             (_money(row.get("amount", 0)) for row in cycle.get("pie_day_billing_snapshot", [])),
             Decimal("0.00"),
         )),
+        "merch_purchase_count": len(cycle.get("merch_purchase_ids", [])),
+        "merch_billing_amount": float(sum(
+            (_money(row.get("amount", 0)) for row in cycle.get("merch_billing_snapshot", [])),
+            Decimal("0.00"),
+        )),
         "employee_count": len(cycle.get("employee_snapshot", [])),
         "transfer_filename": cycle["transfer_filename"],
         "final_bills_filename": cycle.get("final_bills_filename"),
@@ -5593,6 +6078,7 @@ def _build_tick_transfer_data(
     employees: List[Dict[str, Any]],
     shout_order_ids: set[str],
     pie_day_entries: Optional[List[Dict[str, Any]]] = None,
+    merch_purchases: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
     """Build a full, alphabetised Joe Cabinet tick block and immutable order audit."""
     employee_billing: Dict[str, Dict[str, Any]] = {}
@@ -5611,6 +6097,7 @@ def _build_tick_transfer_data(
                 "order_total": Decimal("0.00"),
                 "ticks": {price: 0 for price in TICK_PRICES},
                 "pie_day_total": Decimal("0.00"),
+                "merch_total": Decimal("0.00"),
             }
         return employee_billing[employee_id]
 
@@ -5677,6 +6164,15 @@ def _build_tick_transfer_data(
         billing_row = add_employee_row(employee)
         billing_row["pie_day_total"] += _money(entry.get("amount", 0))
 
+    for purchase in merch_purchases or []:
+        employee_id = purchase["employee_id"]
+        employee = employees_by_id.get(employee_id)
+        if not employee:
+            missing_employees.append(purchase.get("employee_name", employee_id))
+            continue
+        billing_row = add_employee_row(employee)
+        billing_row["merch_total"] += _money(purchase.get("total_amount", 0))
+
     if missing_employees:
         names = ", ".join(sorted(set(missing_employees)))
         raise HTTPException(
@@ -5719,6 +6215,7 @@ def _create_tick_transfer_workbook(
     end_date: str,
     beer_shout_settlement_snapshot: List[Dict[str, Any]],
     pie_day_billing_snapshot: Optional[List[Dict[str, Any]]] = None,
+    merch_billing_snapshot: Optional[List[Dict[str, Any]]] = None,
 ) -> bytes:
     """Create a paste-ready tick sheet without modifying the Master workbook."""
     workbook = Workbook()
@@ -5759,7 +6256,7 @@ def _create_tick_transfer_workbook(
     ticks_sheet.freeze_panes = "A2"
     ticks_sheet.sheet_view.showGridLines = False
 
-    headers = ["Service Number", "Employee Name"] + TICK_HEADERS + ["Pie Day Bills"]
+    headers = ["Service Number", "Employee Name"] + TICK_HEADERS + ["Pie Day Bills", "Merch Bills"]
     ticks_sheet.append(headers)
     for cell in ticks_sheet[1]:
         cell.font = Font(bold=True, color="FFFFFF")
@@ -5773,6 +6270,7 @@ def _create_tick_transfer_workbook(
             billing_row["employee_name"],
             *[billing_row["ticks"][price] for price in TICK_PRICES],
             float(billing_row.get("pie_day_total", Decimal("0.00"))),
+            float(billing_row.get("merch_total", Decimal("0.00"))),
         ])
 
     ticks_sheet.column_dimensions["A"].width = 18
@@ -5781,6 +6279,28 @@ def _create_tick_transfer_workbook(
         ticks_sheet.column_dimensions[get_column_letter(column)].width = 11
         for row in range(2, len(employee_billing) + 2):
             ticks_sheet.cell(row=row, column=column).alignment = Alignment(horizontal="center")
+
+    if merch_billing_snapshot:
+        merch_sheet = workbook.create_sheet("Merch Bills")
+        merch_sheet.sheet_view.showGridLines = False
+        merch_sheet.append(["Purchase date", "Employee", "Item", "Quantity", "Unit price", "Line total"])
+        for cell in merch_sheet[1]:
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="7C3AED")
+        for purchase in merch_billing_snapshot:
+            for line in purchase.get("items", []):
+                merch_sheet.append([
+                    purchase.get("purchased_at", ""), purchase.get("employee_name", ""),
+                    line.get("merch_item_name", ""), line.get("quantity", 0),
+                    line.get("price_at_time", 0), line.get("line_total", 0),
+                ])
+        merch_sheet.freeze_panes = "A2"
+        merch_sheet.auto_filter.ref = f"A1:F{max(1, merch_sheet.max_row)}"
+        for column, width in {"A": 28, "B": 28, "C": 28, "D": 12, "E": 14, "F": 14}.items():
+            merch_sheet.column_dimensions[column].width = width
+        for row in range(2, merch_sheet.max_row + 1):
+            merch_sheet.cell(row=row, column=5).number_format = '$#,##0.00'
+            merch_sheet.cell(row=row, column=6).number_format = '$#,##0.00'
 
     audit_sheet = workbook.create_sheet("Cycle Snapshot")
     audit_sheet.sheet_view.showGridLines = False
@@ -5795,7 +6315,9 @@ def _create_tick_transfer_workbook(
     joe_cabinet_total = sum((_money(row.get("line_total", 0)) for row in order_snapshot), Decimal("0.00"))
     audit_sheet.append(["Joe Cabinet total", float(joe_cabinet_total)])
     audit_sheet.append(["Pie Day total", float(pie_day_total)])
-    audit_sheet.append(["Combined total", float(joe_cabinet_total + pie_day_total)])
+    merch_total = sum((_money(row.get("amount", 0)) for row in (merch_billing_snapshot or [])), Decimal("0.00"))
+    audit_sheet.append(["Merch total", float(merch_total)])
+    audit_sheet.append(["Combined total", float(joe_cabinet_total + pie_day_total + merch_total)])
     audit_sheet.append([])
     audit_headers = [
         "Order Date", "Service Number", "Employee Name", "Item", "Unit Price",
@@ -5878,6 +6400,10 @@ async def _unexported_beer_shout_settlements() -> List[Dict[str, Any]]:
 async def _unexported_pie_day_ledger_entries() -> List[Dict[str, Any]]:
     """Return every finalized Pie Day charge or credit not yet in a cycle."""
     return await db.pie_day_ledger_entries.find({"exported": False}, {"_id": 0}).sort("created_at", 1).to_list(10000)
+
+
+async def _unexported_merch_purchases() -> List[Dict[str, Any]]:
+    return await db.merch_purchases.find({"exported": False}, {"_id": 0}).sort("purchased_at", 1).to_list(10000)
 
 
 async def _open_pie_day_ledger_amounts(frozen_at: str) -> Dict[str, Decimal]:
@@ -5971,16 +6497,19 @@ async def _parse_print_bills_upload(contents: bytes, filename: str) -> Dict[str,
 async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) -> Dict[str, Any]:
     employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
     employees_by_id = {employee["id"]: employee for employee in employees}
+    live_employees = [employee for employee in employees if not employee.get("merged_into_employee_id")]
     active_employee_ids = {
-        employee["id"] for employee in employees if employee.get("active", True)
+        employee["id"] for employee in live_employees if employee.get("active", True)
     }
     employees_by_name: Dict[str, List[Dict[str, Any]]] = {}
-    for employee in employees:
+    employees_by_identity: Dict[str, List[Dict[str, Any]]] = {}
+    for employee in live_employees:
         employees_by_name.setdefault(_normalise_name(employee["display_name"]), []).append(employee)
+        employees_by_identity.setdefault(_employee_identity_key(employee["display_name"]), []).append(employee)
     frozen_names: Dict[str, List[Dict[str, Any]]] = {}
     for snapshot in cycle.get("employee_snapshot", []):
         employee = employees_by_id.get(snapshot["employee_id"])
-        if employee:
+        if employee and not employee.get("merged_into_employee_id"):
             frozen_names.setdefault(_normalise_name(snapshot["employee_name"]), []).append(employee)
 
     duplicate_rows: List[str] = []
@@ -6002,6 +6531,10 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
         # Prefer the name frozen into this cycle. This lets a committee rename an
         # employee after the transfer without making the returned Master bill fail.
         matches = frozen_names.get(normalised) or employees_by_name.get(normalised, [])
+        match_type = "exact"
+        if not matches:
+            matches = employees_by_identity.get(_employee_identity_key(row["employee_name"]), [])
+            match_type = "identity" if matches else "unknown"
         if not matches:
             unknown_names.append(row["employee_name"])
             continue
@@ -6016,13 +6549,17 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
             + open_pie_day_amounts.get(employee["id"], Decimal("0.00"))
             + pie_day_reservations.get(employee["id"], Decimal("0.00"))
         )
-        matched_rows.append({
+        matched_row = {
             "employee_id": employee["id"],
             "employee_name": employee["display_name"],
             "official_total": float(official_total),
             "post_export_amount": float(post_export_amount),
             "resulting_balance": float(official_total + post_export_amount),
-        })
+        }
+        if match_type != "exact" or row["employee_name"] != employee["display_name"]:
+            matched_row["imported_name"] = row["employee_name"]
+            matched_row["name_match_type"] = match_type
+        matched_rows.append(matched_row)
 
     imported_ids = {row["employee_id"] for row in matched_rows}
     removed_from_print_bills = []
@@ -6100,22 +6637,26 @@ async def get_current_billing_cycle():
     open_orders = await db.orders.find({"exported": False}, {"_id": 0}).to_list(10000)
     open_shout_settlements = await _unexported_beer_shout_settlements()
     open_pie_day_entries = await _unexported_pie_day_ledger_entries()
+    open_merch_purchases = await _unexported_merch_purchases()
     pending_cycle = await _frozen_cycle()
     start_date, end_date = await _default_billing_period(open_orders)
+    waiting_orders_total = sum((_to_money(order["total_amount"]) for order in open_orders), Decimal("0.00"))
+    waiting_shout_total = sum((_to_money(shout["settlement_amount"]) for shout in open_shout_settlements), Decimal("0.00"))
+    waiting_pie_day_total = sum((_money(entry.get("amount", 0)) for entry in open_pie_day_entries), Decimal("0.00"))
+    waiting_merch_total = sum((_money(row.get("total_amount", 0)) for row in open_merch_purchases), Decimal("0.00"))
     return {
         "start_date": start_date,
         "end_date": end_date,
         "orders_waiting": len(open_orders),
-        "total_amount": float(sum((_to_money(order["total_amount"]) for order in open_orders), Decimal("0.00"))),
+        "total_amount": float(waiting_orders_total + waiting_shout_total + waiting_pie_day_total + waiting_merch_total),
         "beer_shout_settlements_waiting": len(open_shout_settlements),
-        "beer_shout_settlement_amount": float(sum(
-            (_to_money(shout["settlement_amount"]) for shout in open_shout_settlements),
-            Decimal("0.00"),
-        )),
+        "beer_shout_settlement_amount": float(waiting_shout_total),
         "pie_day_ledger_entries_waiting": len(open_pie_day_entries),
-        "pie_day_billing_amount": float(sum((_money(entry.get("amount", 0)) for entry in open_pie_day_entries), Decimal("0.00"))),
+        "pie_day_billing_amount": float(waiting_pie_day_total),
+        "merch_purchases_waiting": len(open_merch_purchases),
+        "merch_billing_amount": float(waiting_merch_total),
         "pending_frozen_cycle": _serialize_cycle(pending_cycle) if pending_cycle else None,
-        "can_freeze": pending_cycle is None and bool(open_orders or open_shout_settlements or open_pie_day_entries),
+        "can_freeze": pending_cycle is None and bool(open_orders or open_shout_settlements or open_pie_day_entries or open_merch_purchases),
     }
 
 
@@ -6189,8 +6730,15 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
             key=lambda entry: (_parse_iso_datetime(entry.created_at), _normalise_name(entry.employee_name)),
         )
         pie_day_entries = [entry.model_dump() for entry in pie_day_records]
+        merch_records = sorted(
+            session.exec(
+                select(MerchPurchaseDB).where(MerchPurchaseDB.exported == False)  # noqa: E712
+            ).all(),
+            key=lambda purchase: (_parse_iso_datetime(purchase.purchased_at), _normalise_name(purchase.employee_name)),
+        )
+        merch_purchases = [purchase.model_dump() for purchase in merch_records]
 
-        if not orders and not settlement_records and not pie_day_entries:
+        if not orders and not settlement_records and not pie_day_entries and not merch_purchases:
             # Expiry finalization is still a valid lifecycle write even when it
             # produced a zero settlement and therefore no billing export.
             session.commit()
@@ -6206,7 +6754,7 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 shout_order_ids = {use.order_id for use in shout_uses}
 
             employee_billing, order_snapshot = _build_tick_transfer_data(
-                orders, employees, shout_order_ids, pie_day_entries
+                orders, employees, shout_order_ids, pie_day_entries, merch_purchases
             )
             default_start_date, default_end_date = _billing_period_from_records(
                 orders, completed_cycles
@@ -6250,6 +6798,17 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 }
                 for entry in pie_day_entries
             ]
+            merch_billing_snapshot = [
+                {
+                    "id": purchase["id"],
+                    "purchased_at": purchase["purchased_at"],
+                    "employee_id": purchase["employee_id"],
+                    "employee_name": purchase["employee_name"],
+                    "amount": float(_money(purchase.get("total_amount", 0))),
+                    "items": purchase.get("items", []),
+                }
+                for purchase in merch_purchases
+            ]
             transfer_snapshot = _create_tick_transfer_workbook(
                 employee_billing,
                 order_snapshot,
@@ -6258,6 +6817,7 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 end_date,
                 beer_shout_settlement_snapshot,
                 pie_day_billing_snapshot,
+                merch_billing_snapshot,
             )
             cycle_id = str(uuid.uuid4())
             employee_snapshot = [
@@ -6267,11 +6827,12 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                     "service_number": row["service_number"],
                     "order_total": float(row["order_total"]),
                     "pie_day_total": float(row.get("pie_day_total", Decimal("0.00"))),
+                    "merch_total": float(row.get("merch_total", Decimal("0.00"))),
                     "ticks": {f"${price:.2f}": row["ticks"][price] for price in TICK_PRICES},
                 }
                 for row in sorted(employee_billing.values(), key=lambda item: _normalise_name(item["employee_name"]))
             ]
-            total_amount = sum((row["order_total"] for row in employee_billing.values()), Decimal("0.00"))
+            total_amount = sum((row["order_total"] + row.get("pie_day_total", Decimal("0.00")) + row.get("merch_total", Decimal("0.00")) for row in employee_billing.values()), Decimal("0.00"))
             cycle = {
                 "id": cycle_id,
                 "cycle_name": cycle_name,
@@ -6287,6 +6848,8 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 "beer_shout_settlement_snapshot": beer_shout_settlement_snapshot,
                 "pie_day_ledger_entry_ids": [entry["id"] for entry in pie_day_entries],
                 "pie_day_billing_snapshot": pie_day_billing_snapshot,
+                "merch_purchase_ids": [purchase["id"] for purchase in merch_purchases],
+                "merch_billing_snapshot": merch_billing_snapshot,
                 "transfer_snapshot": transfer_snapshot,
                 "transfer_filename": transfer_filename,
                 "final_bills_snapshot": None,
@@ -6304,6 +6867,10 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 pie_day_record.exported = True
                 pie_day_record.exported_cycle_id = cycle_id
                 session.add(pie_day_record)
+            for merch_record in merch_records:
+                merch_record.exported = True
+                merch_record.exported_cycle_id = cycle_id
+                session.add(merch_record)
             session.commit()
 
     for employee_id in set(finalized_shouter_ids):
@@ -6400,10 +6967,24 @@ async def reconcile_billing_cycle(cycle_id: str, file: UploadFile = File(...)):
             },
         )
 
+    identity_updates = 0
     for row in validation["matched_rows"]:
+        employee_updates = {"balance": row["resulting_balance"]}
+        imported_name = str(row.get("imported_name") or "").strip()
+        if imported_name and imported_name != row.get("employee_name"):
+            first_name, last_name = _employee_name_parts(imported_name)
+            employee_updates.update({
+                "first_name": first_name,
+                "last_name": last_name,
+                "display_name": imported_name,
+                "self_registered": False,
+                "temporary": False,
+                "temporary_expires_at": None,
+            })
+            identity_updates += 1
         await db.employees.update_one(
             {"id": row["employee_id"]},
-            {"$set": {"balance": row["resulting_balance"]}},
+            {"$set": employee_updates},
         )
         await check_and_update_blacklist(row["employee_id"])
 
@@ -6444,6 +7025,7 @@ async def reconcile_billing_cycle(cycle_id: str, file: UploadFile = File(...)):
         "cycle_id": cycle_id,
         "reconciled_at": reconciled_at,
         "updated_employees": len(validation["matched_rows"]),
+        "canonical_names_updated": identity_updates,
         "archived_removed_employees": archived_removed_employees,
     }
 

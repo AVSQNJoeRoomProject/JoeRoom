@@ -65,6 +65,7 @@ const SegmentedControl = React.forwardRef(
               aria-checked={selected}
               tabIndex={selected || (selectedIndex < 0 && index === firstEnabledIndex) ? 0 : -1}
               disabled={disabled}
+              data-value={resolvedValue}
               data-testid={optionData.testId || optionData["data-testid"]}
               onClick={() => choose(index)}
               onKeyDown={(event) => move(event, index)}

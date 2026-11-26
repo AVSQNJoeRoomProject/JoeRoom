@@ -15,6 +15,7 @@ import {
   Search,
   Send,
   Settings,
+  ShoppingBag,
   Tag,
   UserPlus,
   Utensils,
@@ -445,6 +446,16 @@ const EmployeeSelect = () => {
           className="!mb-3"
           actions={(
             <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                data-testid="merch-top-btn"
+                variant="outline"
+                onClick={() => navigate("/merch")}
+                className="border-pie-day/40 bg-pie-day/10 text-pie-day hover:bg-pie-day/20"
+              >
+                <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+                Merch
+              </Button>
               {pieDaySetupVisible || pieDayEventVisible ? (
                 <Button
                   type="button"

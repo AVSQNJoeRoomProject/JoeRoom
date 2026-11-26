@@ -92,6 +92,45 @@
         --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     }
 
+    :root[data-theme="christmas"] {
+        --canvas: 247 244 238;
+        --surface: 255 255 252;
+        --primary: 169 38 56;
+        --secondary: 229 242 232;
+        --secondary-foreground: 20 52 36;
+        --muted: 239 244 238;
+        --accent: 250 231 215;
+        --accent-foreground: 111 38 26;
+        --border: 211 222 211;
+        --ring: 169 38 56;
+    }
+
+    :root[data-theme="halloween"] {
+        --canvas: 247 244 239;
+        --surface: 255 253 249;
+        --primary: 111 58 181;
+        --secondary: 241 229 210;
+        --secondary-foreground: 54 35 18;
+        --muted: 244 239 231;
+        --accent: 255 232 196;
+        --accent-foreground: 102 52 0;
+        --border: 224 210 192;
+        --ring: 111 58 181;
+    }
+
+    :root[data-theme="matariki"] {
+        --canvas: 242 247 248;
+        --surface: 255 255 255;
+        --primary: 0 108 113;
+        --secondary: 224 239 239;
+        --secondary-foreground: 15 54 60;
+        --muted: 235 244 244;
+        --accent: 255 232 188;
+        --accent-foreground: 83 52 0;
+        --border: 202 222 224;
+        --ring: 0 108 113;
+    }
+
     *,
     *::before,
     *::after {

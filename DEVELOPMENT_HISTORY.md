@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Merch, inventory audit, and employee identity safeguards — 26 November 2026
+
+- **Purpose:** Add the requested Social Club merch workflow, physical stock reconciliation, asset-value visibility, seasonal themes, and a safe repair path for duplicate employee cards.
+- **Affected area:** Added PIN-gated SQN Merch management and employee purchases, separate auditable Merch Bills in billing exports, physical-count variance records, asset summaries, Settings controls, and duplicate-card resolution/import matching.
+- **Data and workflow safety:** Merch purchases retain price-at-time snapshots and join the next billing cycle; physical checks replace only the confirmed location quantity and append an audit record; frozen billing history remains unchanged; merged cards become linked audit tombstones rather than being deleted.
+- **Verification:** Focused new-workflow backend tests passed (4 tests), the full safe backend suite passed (63 tests), and the frontend production build compiled successfully.
+
 ## Pie Day reusable menu persistence - 10 November 2026
 
 - **Purpose:** Replaced implicit Pie Day menu synchronization with an explicit committee save so event edits remain event-scoped until staff choose to update a reusable bakery profile.
@@ -169,6 +176,21 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.3.0",
+      "releasedOn": "2026-11-26",
+      "major": [
+        {
+          "title": "Merch, stock checks, and safer employee records",
+          "bullets": [
+            "Social Club members can manage SQN Merch and add auditable purchases to an employee's Joe Bill.",
+            "Physical stock checks show asset values and record unexplained variances while correcting the confirmed quantity.",
+            "Joe Bill imports recognise case and rank variants, and duplicate cards can be resolved without deleting history."
+          ]
+        }
+      ],
+      "minor": []
+    },
     {
       "version": "2.2.2",
       "releasedOn": "2026-11-10",

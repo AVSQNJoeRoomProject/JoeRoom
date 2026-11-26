@@ -5,6 +5,20 @@ import { Search } from "lucide-react"
 import { cn } from "../../lib/utils"
 import { Dialog, DialogContent } from "./dialog"
 
+// cmdk observes its list size. Electron/Chromium provides this natively, but
+// the no-op fallback keeps the shared dropdown usable in older WebViews and
+// non-layout test environments that do not expose ResizeObserver.
+if (typeof globalThis !== "undefined" && typeof globalThis.ResizeObserver !== "function") {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+if (typeof globalThis !== "undefined" && globalThis.Element && typeof globalThis.Element.prototype.scrollIntoView !== "function") {
+  globalThis.Element.prototype.scrollIntoView = () => {};
+}
+
 const Command = React.forwardRef(({ className, ...props }, ref) => (
   <CommandPrimitive
     ref={ref}

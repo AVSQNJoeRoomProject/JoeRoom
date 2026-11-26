@@ -29,6 +29,7 @@ import RestockWizard from './pages/RestockWizard';
 import Storage from './pages/Storage';
 import PieDay from './pages/PieDay';
 import PieDayAdmin from './pages/PieDayAdmin';
+import Merch from './pages/Merch';
 import EscapeNavigation from './components/EscapeNavigation';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL || 'http://127.0.0.1:8000';
@@ -42,6 +43,33 @@ function App() {
   useEffect(() => {
     checkSetupStatus();
   }, []);
+
+  useEffect(() => {
+    if (setupCompleted !== true) return undefined;
+
+    const resolveTheme = (mode) => {
+      if (mode && mode !== 'auto') return mode;
+      const month = new Date().getMonth() + 1;
+      if (month === 12 || month === 1) return 'christmas';
+      if (month === 10) return 'halloween';
+      if (month === 6 || month === 7) return 'matariki';
+      return 'standard';
+    };
+    const applyTheme = (mode) => {
+      document.documentElement.dataset.theme = resolveTheme(mode);
+    };
+
+    let storedMode = 'standard';
+    try {
+      storedMode = window.localStorage.getItem('joeroom-theme-mode') || 'standard';
+    } catch {
+      storedMode = 'standard';
+    }
+    applyTheme(storedMode);
+    const handleThemeChange = (event) => applyTheme(event.detail || 'standard');
+    window.addEventListener('joeroom-theme-change', handleThemeChange);
+    return () => window.removeEventListener('joeroom-theme-change', handleThemeChange);
+  }, [setupCompleted]);
 
   const checkSetupStatus = async () => {
     setLoading(true);
@@ -157,6 +185,7 @@ function App() {
                 <Route path="/pie-day" element={<PieDay />} />
                 <Route path="/pie-day-admin" element={<PieDayAdmin />} />
                 <Route path="/pie-day-review" element={<PieDayAdmin />} />
+                <Route path="/merch" element={<Merch />} />
                 <Route path="/billing-export" element={<BillingExport />} />
                 <Route path="/export-history" element={<ExportHistory />} />
                 <Route path="/sales-reports" element={<SalesReports />} />
