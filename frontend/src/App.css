@@ -825,6 +825,7 @@
   }
 }
 
+
 .app-header {
   margin-bottom: var(--space-5);
 }
@@ -1419,6 +1420,628 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+@media (forced-colors: active) {
+  .theme-decor,
+  .theme-banner {
+    display: none;
+  }
+}
+/* Immersive seasonal packs
+   Each pack uses the same inert frame, banner, field, and corner slots so the
+   live React layout stays untouched while the app still feels transformed. */
+:root[data-theme="christmas"] .theme-banner,
+:root[data-theme="halloween"] .theme-banner,
+:root[data-theme="matariki"] .theme-banner {
+  width: calc(100% - 2rem);
+  max-width: var(--surface-width);
+  min-height: 4.85rem;
+  margin: 0.35rem auto 0;
+  align-items: flex-start;
+  justify-content: center;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+:root[data-theme="christmas"] .theme-banner::after,
+:root[data-theme="halloween"] .theme-banner::after,
+:root[data-theme="matariki"] .theme-banner::after {
+  inset: auto;
+  display: block;
+  width: 1rem;
+  height: 1rem;
+  background: rgb(255 228 185);
+  box-shadow: 5.8rem 0.15rem 0 -0.14rem rgb(181 40 61 / 0.86);
+  clip-path: polygon(50% 0, 61% 35%, 100% 35%, 70% 57%, 81% 100%, 50% 73%, 19% 100%, 30% 57%, 0 35%, 39% 35%);
+  opacity: 0.95;
+}
+
+:root[data-theme="christmas"] .theme-banner__mark,
+:root[data-theme="halloween"] .theme-banner__mark,
+:root[data-theme="matariki"] .theme-banner__mark {
+  display: none;
+}
+
+:root[data-theme="christmas"] .theme-banner__copy,
+:root[data-theme="halloween"] .theme-banner__copy,
+:root[data-theme="matariki"] .theme-banner__copy {
+  z-index: 3;
+  min-width: 10rem;
+  margin-top: 2.12rem;
+  border: 1px solid rgb(var(--border) / 0.9);
+  border-radius: 999px;
+  padding: 0.25rem 1.25rem 0.3rem;
+  background: rgb(var(--surface) / 0.96);
+  box-shadow: 0 0.2rem 0.55rem rgb(var(--ink) / 0.14);
+  text-align: center;
+}
+
+:root[data-theme="christmas"] .theme-banner__label,
+:root[data-theme="halloween"] .theme-banner__label,
+:root[data-theme="matariki"] .theme-banner__label {
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+:root[data-theme="christmas"] .theme-banner__detail,
+:root[data-theme="halloween"] .theme-banner__detail,
+:root[data-theme="matariki"] .theme-banner__detail {
+  display: none;
+}
+
+:root[data-theme="christmas"] .theme-decor__field {
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgb(181 40 61 / 0.045) 50%, transparent 50%) 0 0 / 3.25rem 3.25rem,
+    linear-gradient(rgb(181 40 61 / 0.045) 50%, transparent 50%) 0 0 / 3.25rem 3.25rem,
+    radial-gradient(ellipse at 7% 0%, rgb(38 102 70 / 0.14), transparent 24rem),
+    radial-gradient(ellipse at 94% 100%, rgb(181 40 61 / 0.1), transparent 28rem);
+}
+
+:root[data-theme="christmas"] .theme-decor__field::before {
+  inset: 0;
+  background:
+    radial-gradient(circle at 9% 22%, rgb(255 255 255 / 0.8) 0 0.12rem, transparent 0.2rem),
+    radial-gradient(circle at 22% 72%, rgb(38 102 70 / 0.2) 0 0.2rem, transparent 0.28rem),
+    radial-gradient(circle at 48% 34%, rgb(181 40 61 / 0.19) 0 0.2rem, transparent 0.28rem),
+    radial-gradient(circle at 77% 77%, rgb(221 155 54 / 0.26) 0 0.18rem, transparent 0.25rem),
+    radial-gradient(circle at 94% 28%, rgb(255 255 255 / 0.62) 0 0.1rem, transparent 0.17rem);
+  background-size: 14rem 12rem, 18rem 15rem, 20rem 17rem, 17rem 14rem, 23rem 18rem;
+  opacity: 0.76;
+}
+
+:root[data-theme="christmas"] .theme-decor__field::after {
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgb(181 40 61 / 0.065) 1px, transparent 1px) 0 0 / 3.25rem 3.25rem,
+    linear-gradient(rgb(181 40 61 / 0.065) 1px, transparent 1px) 0 0 / 3.25rem 3.25rem;
+  mask-image: linear-gradient(to bottom, black 0%, transparent 95%);
+  opacity: 0.7;
+}
+
+:root[data-theme="christmas"] .theme-decor__seasonal {
+  inset: 0 0 auto;
+  display: block;
+  height: 5.25rem;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 2px solid rgb(15 120 87 / 0.52);
+  border-radius: 0;
+  transform: none;
+  background:
+    radial-gradient(circle at 16% 22%, rgb(226 53 71 / 0.98) 0 0.24rem, transparent 0.29rem),
+    radial-gradient(circle at 17.2% 18%, rgb(226 53 71 / 0.9) 0 0.22rem, transparent 0.27rem),
+    radial-gradient(circle at 31% 32%, rgb(226 53 71 / 0.96) 0 0.28rem, transparent 0.33rem),
+    radial-gradient(circle at 32.2% 27%, rgb(226 53 71 / 0.9) 0 0.23rem, transparent 0.29rem),
+    radial-gradient(circle at 72% 25%, rgb(226 53 71 / 0.96) 0 0.26rem, transparent 0.31rem),
+    radial-gradient(circle at 73.2% 20%, rgb(226 53 71 / 0.88) 0 0.22rem, transparent 0.28rem),
+    radial-gradient(ellipse at 7% 5%, rgb(62 141 98) 0 1.05rem, transparent 1.11rem),
+    radial-gradient(ellipse at 19% -6%, rgb(30 107 76) 0 1rem, transparent 1.06rem),
+    radial-gradient(ellipse at 31% 5%, rgb(62 141 98) 0 1.12rem, transparent 1.18rem),
+    radial-gradient(ellipse at 44% -7%, rgb(30 107 76) 0 1.03rem, transparent 1.09rem),
+    radial-gradient(ellipse at 57% 4%, rgb(62 141 98) 0 1.12rem, transparent 1.18rem),
+    radial-gradient(ellipse at 70% -6%, rgb(30 107 76) 0 1.03rem, transparent 1.09rem),
+    radial-gradient(ellipse at 84% 5%, rgb(62 141 98) 0 1.12rem, transparent 1.18rem),
+    radial-gradient(ellipse at 97% -4%, rgb(30 107 76) 0 1.04rem, transparent 1.1rem),
+    linear-gradient(to bottom, rgb(39 107 77) 0 66%, rgb(15 120 87) 67% 100%);
+  opacity: 1;
+}
+
+:root[data-theme="christmas"] .theme-decor__seasonal::before {
+  top: 3.15rem;
+  right: 0.85rem;
+  left: 0.85rem;
+  width: auto;
+  height: 1.7rem;
+  border-top: 2px solid rgb(15 120 87 / 0.78);
+  border-radius: 0;
+  background:
+    linear-gradient(135deg, transparent 0 48%, rgb(181 40 61) 49% 100%) 0 0.12rem / 3.6rem 1.5rem repeat-x,
+    linear-gradient(45deg, rgb(71 160 108) 0 48%, transparent 49% 100%) 1.8rem 0.12rem / 3.6rem 1.5rem repeat-x,
+    linear-gradient(135deg, transparent 0 48%, rgb(221 155 54) 49% 100%) 3.6rem 0.12rem / 3.6rem 1.5rem repeat-x;
+  box-shadow: none;
+  clip-path: none;
+  opacity: 0.98;
+}
+
+:root[data-theme="christmas"] .theme-decor__seasonal::after {
+  top: 2.18rem;
+  right: 1.2rem;
+  left: 1.2rem;
+  width: auto;
+  height: 0.85rem;
+  border-top: 2px solid rgb(255 228 185 / 0.6);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 4% 50%, rgb(255 228 185) 0 0.25rem, transparent 0.32rem),
+    radial-gradient(circle at 16% 50%, rgb(226 53 71) 0 0.24rem, transparent 0.31rem),
+    radial-gradient(circle at 28% 50%, rgb(221 155 54) 0 0.24rem, transparent 0.31rem),
+    radial-gradient(circle at 40% 50%, rgb(93 185 118) 0 0.24rem, transparent 0.31rem),
+    radial-gradient(circle at 52% 50%, rgb(255 228 185) 0 0.25rem, transparent 0.32rem),
+    radial-gradient(circle at 64% 50%, rgb(226 53 71) 0 0.24rem, transparent 0.31rem),
+    radial-gradient(circle at 76% 50%, rgb(221 155 54) 0 0.24rem, transparent 0.31rem),
+    radial-gradient(circle at 88% 50%, rgb(93 185 118) 0 0.24rem, transparent 0.31rem),
+    radial-gradient(circle at 99% 50%, rgb(255 228 185) 0 0.25rem, transparent 0.32rem);
+  opacity: 1;
+}
+
+:root[data-theme="christmas"] .theme-banner {
+  --theme-decor-line: 15 120 87;
+  --theme-decor-dark: 20 52 36;
+}
+
+:root[data-theme="christmas"] .theme-banner__copy {
+  border-color: rgb(15 120 87 / 0.42);
+  background: rgb(255 253 245 / 0.97);
+}
+
+:root[data-theme="christmas"] .theme-banner__label {
+  color: rgb(181 40 61);
+}
+
+:root[data-theme="christmas"] .theme-banner::after {
+  top: 2.7rem;
+  left: 1.2rem;
+  background: rgb(255 228 185);
+  box-shadow:
+    7.5rem 0.1rem 0 -0.12rem rgb(181 40 61 / 0.82),
+    calc(100vw - 4rem) 0.2rem 0 -0.18rem rgb(221 155 54 / 0.82);
+}
+
+:root[data-theme="christmas"] .theme-decor__edge {
+  inset: 0;
+  display: block;
+  overflow: visible;
+  border: 0.68rem solid transparent;
+  border-image: repeating-linear-gradient(
+    135deg,
+    rgb(181 40 61) 0 0.62rem,
+    rgb(255 253 245) 0.62rem 1.24rem,
+    rgb(38 102 70) 1.24rem 1.86rem,
+    rgb(255 253 245) 1.86rem 2.48rem
+  ) 14;
+  background:
+    radial-gradient(circle at 7% 22%, rgb(255 228 185 / 0.35) 0 0.18rem, transparent 0.24rem),
+    radial-gradient(circle at 94% 34%, rgb(255 228 185 / 0.32) 0 0.18rem, transparent 0.24rem);
+  mask-image: none;
+  opacity: 0.96;
+}
+
+:root[data-theme="christmas"] .theme-decor__edge::before {
+  bottom: -1.2rem;
+  left: 0.35rem;
+  width: 6.1rem;
+  height: 5rem;
+  border-radius: 0.55rem 0.55rem 0.25rem 0.25rem;
+  background:
+    linear-gradient(90deg, transparent 43%, rgb(255 228 185) 44% 56%, transparent 57%),
+    linear-gradient(0deg, transparent 40%, rgb(255 228 185) 41% 55%, transparent 56%),
+    linear-gradient(rgb(181 40 61) 0 100%);
+  box-shadow: inset 0 0.35rem 0 rgb(255 255 255 / 0.2);
+  clip-path: polygon(0 12%, 21% 12%, 27% 0, 73% 0, 79% 12%, 100% 12%, 100% 100%, 0 100%);
+  opacity: 0.98;
+}
+
+:root[data-theme="christmas"] .theme-decor__edge::after {
+  top: auto;
+  right: 0.35rem;
+  bottom: -1.2rem;
+  width: 6.8rem;
+  height: 5.2rem;
+  border-radius: 0.55rem 0.55rem 0.25rem 0.25rem;
+  background:
+    linear-gradient(90deg, transparent 43%, rgb(181 40 61) 44% 56%, transparent 57%),
+    linear-gradient(0deg, transparent 40%, rgb(181 40 61) 41% 55%, transparent 56%),
+    linear-gradient(rgb(221 155 54) 0 100%);
+  box-shadow: inset 0 0.35rem 0 rgb(255 255 255 / 0.22);
+  clip-path: polygon(0 12%, 21% 12%, 27% 0, 73% 0, 79% 12%, 100% 12%, 100% 100%, 0 100%);
+  opacity: 0.98;
+}
+
+:root[data-theme="halloween"] .theme-decor__field {
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgb(111 58 181 / 0.04) 50%, transparent 50%) 0 0 / 3.5rem 3.5rem,
+    linear-gradient(rgb(111 58 181 / 0.04) 50%, transparent 50%) 0 0 / 3.5rem 3.5rem,
+    radial-gradient(ellipse at 92% 0%, rgb(224 126 43 / 0.14), transparent 23rem),
+    radial-gradient(ellipse at 5% 100%, rgb(111 58 181 / 0.12), transparent 25rem);
+}
+
+:root[data-theme="halloween"] .theme-decor__field::before {
+  inset: 0;
+  background:
+    radial-gradient(circle at 11% 25%, rgb(255 214 135 / 0.78) 0 0.1rem, transparent 0.17rem),
+    radial-gradient(circle at 32% 68%, rgb(224 126 43 / 0.24) 0 0.2rem, transparent 0.28rem),
+    radial-gradient(circle at 67% 28%, rgb(255 214 135 / 0.62) 0 0.1rem, transparent 0.17rem),
+    radial-gradient(circle at 90% 72%, rgb(111 58 181 / 0.22) 0 0.2rem, transparent 0.28rem);
+  background-size: 15rem 13rem, 18rem 16rem, 21rem 18rem, 19rem 17rem;
+  opacity: 0.78;
+}
+
+:root[data-theme="halloween"] .theme-decor__field::after {
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgb(111 58 181 / 0.07) 1px, transparent 1px) 0 0 / 3.5rem 3.5rem,
+    linear-gradient(rgb(111 58 181 / 0.07) 1px, transparent 1px) 0 0 / 3.5rem 3.5rem;
+  mask-image: linear-gradient(to bottom, black, transparent 96%);
+  opacity: 0.7;
+}
+
+:root[data-theme="halloween"] .theme-decor__seasonal {
+  inset: 0 0 auto;
+  display: block;
+  height: 5.25rem;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 2px solid rgb(224 126 43 / 0.82);
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 84% 23%, rgb(255 214 135 / 0.72) 0 1.75rem, transparent 1.82rem),
+    radial-gradient(circle at 85% 23%, rgb(42 27 54 / 0.32) 0 1.42rem, transparent 1.48rem),
+    radial-gradient(circle at 10% 24%, rgb(224 126 43 / 0.95) 0 0.38rem, transparent 0.44rem),
+    radial-gradient(circle at 24% 12%, rgb(224 126 43 / 0.9) 0 0.33rem, transparent 0.4rem),
+    radial-gradient(circle at 40% 28%, rgb(224 126 43 / 0.88) 0 0.36rem, transparent 0.43rem),
+    radial-gradient(circle at 59% 13%, rgb(224 126 43 / 0.9) 0 0.33rem, transparent 0.4rem),
+    radial-gradient(circle at 75% 28%, rgb(224 126 43 / 0.88) 0 0.36rem, transparent 0.43rem),
+    linear-gradient(to bottom, rgb(42 27 54) 0 67%, rgb(91 47 99) 68% 100%);
+}
+
+:root[data-theme="halloween"] .theme-decor__seasonal::before {
+  top: 0.35rem;
+  left: 1rem;
+  width: 8rem;
+  height: 3.5rem;
+  border: 2px solid rgb(255 224 169 / 0.36);
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+  border-radius: 50%;
+  background:
+    repeating-radial-gradient(circle at 0 0, transparent 0 0.62rem, rgb(255 224 169 / 0.24) 0.68rem 0.74rem, transparent 0.8rem 1.1rem),
+    linear-gradient(35deg, transparent 48%, rgb(255 224 169 / 0.3) 49% 51%, transparent 52%);
+  opacity: 0.92;
+}
+
+:root[data-theme="halloween"] .theme-decor__seasonal::after {
+  top: 3.12rem;
+  right: 0.8rem;
+  left: 0.8rem;
+  width: auto;
+  height: 1.65rem;
+  border-top: 2px solid rgb(224 126 43 / 0.72);
+  background:
+    linear-gradient(135deg, transparent 0 48%, rgb(224 126 43) 49% 100%) 0 0.12rem / 3.8rem 1.45rem repeat-x,
+    linear-gradient(45deg, rgb(111 58 181) 0 48%, transparent 49% 100%) 1.9rem 0.12rem / 3.8rem 1.45rem repeat-x;
+}
+
+:root[data-theme="halloween"] .theme-banner {
+  --theme-decor-line: 224 126 43;
+  --theme-decor-dark: 42 27 54;
+}
+
+:root[data-theme="halloween"] .theme-banner__copy {
+  border-color: rgb(224 126 43 / 0.72);
+  background: rgb(255 238 207 / 0.97);
+}
+
+:root[data-theme="halloween"] .theme-banner__label {
+  color: rgb(78 38 102);
+}
+
+:root[data-theme="halloween"] .theme-banner::after {
+  top: 2.65rem;
+  left: 1.2rem;
+  background: rgb(224 126 43);
+  box-shadow:
+    7.8rem 0.18rem 0 -0.12rem rgb(111 58 181),
+    calc(100vw - 4rem) 0.08rem 0 -0.18rem rgb(224 126 43);
+  clip-path: polygon(50% 38%, 40% 8%, 29% 28%, 13% 10%, 17% 55%, 0 39%, 7% 82%, 30% 65%, 42% 100%, 50% 72%, 58% 100%, 70% 65%, 93% 82%, 100% 39%, 83% 55%, 87% 10%, 71% 28%, 60% 8%);
+}
+
+:root[data-theme="halloween"] .theme-decor__edge {
+  inset: 0;
+  display: block;
+  overflow: visible;
+  border: 0.68rem solid transparent;
+  border-image: repeating-linear-gradient(
+    135deg,
+    rgb(42 27 54) 0 0.7rem,
+    rgb(224 126 43) 0.7rem 1.4rem,
+    rgb(111 58 181) 1.4rem 2.1rem,
+    rgb(255 238 207) 2.1rem 2.8rem
+  ) 14;
+  background:
+    radial-gradient(circle at 91% 16%, rgb(255 214 135 / 0.18) 0 3.6rem, transparent 3.7rem),
+    linear-gradient(to bottom, transparent 0 72%, rgb(78 54 92 / 0.08) 100%);
+  mask-image: none;
+  opacity: 0.98;
+}
+
+:root[data-theme="halloween"] .theme-decor__edge::before {
+  top: auto;
+  right: auto;
+  bottom: -1.15rem;
+  left: 0.35rem;
+  width: 6.2rem;
+  height: 4.7rem;
+  border-radius: 48% 48% 40% 40%;
+  background:
+    radial-gradient(ellipse at 32% 45%, rgb(42 27 54) 0 0.22rem, transparent 0.29rem),
+    radial-gradient(ellipse at 68% 45%, rgb(42 27 54) 0 0.22rem, transparent 0.29rem),
+    linear-gradient(90deg, rgb(224 126 43) 0 24%, rgb(245 157 60) 25% 42%, rgb(224 126 43) 43% 58%, rgb(245 157 60) 59% 76%, rgb(224 126 43) 77%);
+  clip-path: polygon(50% 0, 59% 9%, 75% 3%, 72% 18%, 94% 20%, 82% 33%, 100% 46%, 82% 55%, 88% 77%, 67% 72%, 55% 100%, 43% 72%, 20% 78%, 24% 56%, 0 48%, 20% 33%, 7% 18%, 29% 17%, 25% 3%, 41% 9%);
+  opacity: 1;
+}
+
+:root[data-theme="halloween"] .theme-decor__edge::after {
+  top: auto;
+  right: 0.5rem;
+  bottom: -1.15rem;
+  left: auto;
+  width: 5.8rem;
+  height: 4.5rem;
+  border-radius: 0.6rem;
+  background:
+    linear-gradient(90deg, transparent 43%, rgb(224 126 43) 44% 56%, transparent 57%),
+    linear-gradient(0deg, transparent 40%, rgb(224 126 43) 41% 55%, transparent 56%),
+    linear-gradient(rgb(111 58 181) 0 100%);
+  clip-path: polygon(0 15%, 22% 15%, 28% 0, 72% 0, 78% 15%, 100% 15%, 100% 100%, 0 100%);
+  opacity: 0.98;
+}
+
+:root[data-theme="matariki"] .theme-decor__field {
+  inset: 0;
+  background:
+    radial-gradient(circle at 10% 18%, rgb(224 181 92 / 0.22) 0 0.14rem, transparent 0.2rem),
+    radial-gradient(circle at 84% 7%, rgb(224 181 92 / 0.22) 0 0.14rem, transparent 0.2rem),
+    linear-gradient(135deg, rgb(0 108 113 / 0.045) 25%, transparent 25% 75%, rgb(0 63 73 / 0.045) 75%) 0 0 / 4rem 4rem,
+    rgb(232 242 243);
+}
+
+:root[data-theme="matariki"] .theme-decor__field::before {
+  inset: 0;
+  background:
+    radial-gradient(circle at 12% 22%, rgb(255 235 174) 0 0.18rem, transparent 0.25rem),
+    radial-gradient(circle at 31% 9%, rgb(224 181 92 / 0.82) 0 0.12rem, transparent 0.19rem),
+    radial-gradient(circle at 55% 27%, rgb(224 181 92 / 0.8) 0 0.14rem, transparent 0.21rem),
+    radial-gradient(circle at 78% 14%, rgb(224 181 92 / 0.72) 0 0.12rem, transparent 0.19rem),
+    radial-gradient(circle at 91% 38%, rgb(255 235 174) 0 0.16rem, transparent 0.23rem);
+  background-size: 13rem 12rem, 17rem 16rem, 20rem 18rem, 23rem 19rem, 19rem 17rem;
+  opacity: 0.88;
+}
+
+:root[data-theme="matariki"] .theme-decor__field::after {
+  inset: 0;
+  background:
+    linear-gradient(45deg, transparent 0 47%, rgb(0 108 113 / 0.08) 48% 52%, transparent 53%) 0 0 / 4rem 4rem,
+    linear-gradient(-45deg, transparent 0 47%, rgb(224 181 92 / 0.08) 48% 52%, transparent 53%) 2rem 0 / 4rem 4rem;
+  mask-image: linear-gradient(to bottom, black, transparent 96%);
+  opacity: 0.82;
+}
+
+:root[data-theme="matariki"] .theme-decor__seasonal {
+  inset: 0 0 auto;
+  display: block;
+  height: 5.25rem;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 2px solid rgb(224 181 92 / 0.72);
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 5% 22%, rgb(255 235 174) 0 0.24rem, transparent 0.32rem),
+    radial-gradient(circle at 15% 36%, rgb(224 181 92) 0 0.18rem, transparent 0.26rem),
+    radial-gradient(circle at 28% 15%, rgb(224 181 92) 0 0.15rem, transparent 0.23rem),
+    radial-gradient(circle at 40% 31%, rgb(255 235 174) 0 0.2rem, transparent 0.28rem),
+    radial-gradient(circle at 53% 13%, rgb(224 181 92) 0 0.16rem, transparent 0.24rem),
+    radial-gradient(circle at 66% 28%, rgb(224 181 92) 0 0.2rem, transparent 0.28rem),
+    radial-gradient(circle at 79% 12%, rgb(255 235 174) 0 0.24rem, transparent 0.32rem),
+    radial-gradient(circle at 91% 34%, rgb(224 181 92) 0 0.18rem, transparent 0.26rem),
+    linear-gradient(to bottom, rgb(0 43 58) 0 68%, rgb(0 80 91) 69% 100%);
+}
+
+:root[data-theme="matariki"] .theme-decor__seasonal::before {
+  top: 3.15rem;
+  right: 0.8rem;
+  left: 0.8rem;
+  width: auto;
+  height: 1.65rem;
+  border-top: 1px solid rgb(224 181 92 / 0.68);
+  background:
+    linear-gradient(45deg, transparent 0 46%, rgb(224 181 92 / 0.72) 47% 53%, transparent 54%) 0 0 / 2.8rem 1.55rem repeat-x,
+    linear-gradient(-45deg, transparent 0 46%, rgb(0 167 161 / 0.78) 47% 53%, transparent 54%) 1.4rem 0 / 2.8rem 1.55rem repeat-x;
+}
+
+:root[data-theme="matariki"] .theme-decor__seasonal::after {
+  top: 1.18rem;
+  right: 1.5rem;
+  left: 1.5rem;
+  width: auto;
+  height: 1rem;
+  border-top: 1px solid rgb(224 181 92 / 0.45);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 6% 50%, rgb(255 235 174) 0 0.27rem, transparent 0.36rem),
+    radial-gradient(circle at 19% 50%, rgb(224 181 92) 0 0.18rem, transparent 0.27rem),
+    radial-gradient(circle at 34% 50%, rgb(224 181 92) 0 0.22rem, transparent 0.31rem),
+    radial-gradient(circle at 49% 50%, rgb(255 235 174) 0 0.25rem, transparent 0.35rem),
+    radial-gradient(circle at 65% 50%, rgb(224 181 92) 0 0.2rem, transparent 0.29rem),
+    radial-gradient(circle at 81% 50%, rgb(224 181 92) 0 0.22rem, transparent 0.31rem),
+    radial-gradient(circle at 96% 50%, rgb(255 235 174) 0 0.26rem, transparent 0.35rem);
+  opacity: 0.96;
+}
+
+:root[data-theme="matariki"] .theme-banner {
+  --theme-decor-line: 224 181 92;
+  --theme-decor-dark: 0 43 58;
+}
+
+:root[data-theme="matariki"] .theme-banner__copy {
+  border-color: rgb(224 181 92 / 0.72);
+  background: rgb(0 63 73 / 0.96);
+  color: rgb(255 235 174);
+}
+
+:root[data-theme="matariki"] .theme-banner__label {
+  color: rgb(255 235 174);
+}
+
+:root[data-theme="matariki"] .theme-banner::after {
+  top: 2.65rem;
+  left: 1.2rem;
+  background: rgb(255 235 174);
+  box-shadow:
+    7.4rem 0.08rem 0 -0.2rem rgb(224 181 92 / 0.9),
+    calc(100vw - 4rem) 0.2rem 0 -0.18rem rgb(255 235 174 / 0.9);
+}
+
+:root[data-theme="matariki"] .theme-decor__edge {
+  inset: 0;
+  display: block;
+  height: auto;
+  overflow: visible;
+  border: 0.68rem solid transparent;
+  border-image: repeating-linear-gradient(
+    135deg,
+    rgb(0 43 58) 0 0.62rem,
+    rgb(0 108 113) 0.62rem 1.24rem,
+    rgb(224 181 92) 1.24rem 1.86rem,
+    rgb(232 242 243) 1.86rem 2.48rem
+  ) 14;
+  background:
+    linear-gradient(45deg, transparent 0 46%, rgb(0 108 113 / 0.08) 47% 53%, transparent 54%) 0 0 / 2.7rem 2.7rem,
+    linear-gradient(-45deg, transparent 0 46%, rgb(224 181 92 / 0.08) 47% 53%, transparent 54%) 1.35rem 0 / 2.7rem 2.7rem;
+  mask-image: none;
+  opacity: 0.96;
+}
+
+:root[data-theme="matariki"] .theme-decor__edge::before {
+  top: auto;
+  right: auto;
+  bottom: -1.1rem;
+  left: 0.35rem;
+  width: 5.5rem;
+  height: 5rem;
+  border: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, rgb(255 235 174) 0 0.2rem, transparent 0.27rem),
+    rgb(0 63 73 / 0.9);
+  clip-path: polygon(50% 0, 61% 34%, 100% 50%, 61% 66%, 50% 100%, 39% 66%, 0 50%, 39% 34%);
+  box-shadow: 0 0 1.3rem rgb(224 181 92 / 0.35);
+}
+
+:root[data-theme="matariki"] .theme-decor__edge::after {
+  top: auto;
+  right: 0.45rem;
+  bottom: -1.2rem;
+  left: auto;
+  width: 6.6rem;
+  height: 5.4rem;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 18% 26%, rgb(255 235 174) 0 0.18rem, transparent 0.26rem),
+    radial-gradient(circle at 52% 12%, rgb(224 181 92) 0 0.21rem, transparent 0.3rem),
+    radial-gradient(circle at 82% 30%, rgb(255 235 174) 0 0.16rem, transparent 0.24rem),
+    radial-gradient(circle at 35% 68%, rgb(224 181 92) 0 0.2rem, transparent 0.28rem),
+    radial-gradient(circle at 70% 78%, rgb(224 181 92) 0 0.18rem, transparent 0.26rem);
+  filter: drop-shadow(0 0 0.7rem rgb(224 181 92 / 0.4));
+}
+
+@media (max-width: 639px) {
+  :root[data-theme="christmas"] .theme-banner,
+  :root[data-theme="halloween"] .theme-banner,
+  :root[data-theme="matariki"] .theme-banner {
+    min-height: 4.35rem;
+  }
+
+  :root[data-theme="christmas"] .theme-banner__copy,
+  :root[data-theme="halloween"] .theme-banner__copy,
+  :root[data-theme="matariki"] .theme-banner__copy {
+    min-width: 8.7rem;
+    margin-top: 1.85rem;
+    padding-inline: 0.8rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__seasonal,
+  :root[data-theme="halloween"] .theme-decor__seasonal,
+  :root[data-theme="matariki"] .theme-decor__seasonal {
+    height: 4.65rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__seasonal::before,
+  :root[data-theme="halloween"] .theme-decor__seasonal::before,
+  :root[data-theme="matariki"] .theme-decor__seasonal::before {
+    top: 2.8rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__seasonal::after,
+  :root[data-theme="halloween"] .theme-decor__seasonal::after,
+  :root[data-theme="matariki"] .theme-decor__seasonal::after {
+    top: 1.95rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__edge,
+  :root[data-theme="halloween"] .theme-decor__edge,
+  :root[data-theme="matariki"] .theme-decor__edge {
+    border-width: 0.42rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__edge::before,
+  :root[data-theme="christmas"] .theme-decor__edge::after,
+  :root[data-theme="halloween"] .theme-decor__edge::before,
+  :root[data-theme="halloween"] .theme-decor__edge::after,
+  :root[data-theme="matariki"] .theme-decor__edge::before,
+  :root[data-theme="matariki"] .theme-decor__edge::after {
+    transform: scale(0.74);
+    transform-origin: bottom;
+  }
+}
+
+@media (max-width: 380px) {
+  :root[data-theme="christmas"] .theme-decor__edge,
+  :root[data-theme="halloween"] .theme-decor__edge,
+  :root[data-theme="matariki"] .theme-decor__edge {
+    display: block;
+    border-width: 0.3rem;
+  }
+}
+
+/* The immersive frame must span the viewport; older motif rules supplied
+   fixed corner widths that would otherwise leave a clipped seasonal strip. */
+:root[data-theme="christmas"] .theme-decor__seasonal,
+:root[data-theme="halloween"] .theme-decor__seasonal,
+:root[data-theme="matariki"] .theme-decor__seasonal,
+:root[data-theme="christmas"] .theme-decor__edge,
+:root[data-theme="halloween"] .theme-decor__edge,
+:root[data-theme="matariki"] .theme-decor__edge {
+  width: auto;
 }
 
 @media (forced-colors: active) {

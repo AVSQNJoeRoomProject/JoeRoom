@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Immersive seasonal frame overhaul — 27 November 2026
+
+- **Purpose:** Bring the approved No.2 seasonal direction into the live app as a full visual frame rather than a colour swap with a few isolated motifs.
+- **Affected area:** The shared PageContainer decoration layer now gives Christmas a Kiwi summer picnic treatment with gingham, canopy, bunting, lights, candy-cane edging, and gifts; Halloween gets a moonlit web, pumpkin, bunting, and striped frame; Matariki gets a starry night, woven geometry, constellations, and star clusters.
+- **Workflow safety:** The overhaul is CSS-only over the existing inert banner and decoration layer. React layout, controls, routes, data, touch targets, semantic status colours, reduced-motion behaviour, and forced-colour fallback remain unchanged.
+- **Verification:** Focused theme and PageContainer decoration tests passed (3 tests), the production frontend build compiled, `git diff --check` passed, and Edge screenshots were inspected at 1440x1000 for all three packs plus 390x844 for Christmas.
+
 ## More visible seasonal themes — 27 November 2026
 
 - **Purpose:** Make the selected holiday theme immediately recognizable instead of relying mainly on a small colour shift.
@@ -192,6 +199,19 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.3.4",
+      "releasedOn": "2026-11-27",
+      "major": [],
+      "minor": [
+        {
+          "text": "Holiday packs now transform the whole screen with a Kiwi summer Christmas frame, a moonlit Halloween frame, and a starry Matariki frame.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.3.3",
       "releasedOn": "2026-11-27",
