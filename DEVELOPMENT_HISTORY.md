@@ -193,6 +193,19 @@ block.
 {
   "archive": [
     {
+      "version": "2.3.2",
+      "releasedOn": "2026-11-27",
+      "major": [],
+      "minor": [
+        {
+          "text": "Seasonal themes now show a clear holiday banner with visible garlands, moon-and-bat, or Matariki star-cluster decorations around existing screens.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
+    {
       "version": "2.3.1",
       "releasedOn": "2026-11-27",
       "major": [],
@@ -569,14 +582,7 @@ block.
   ],
   "unreleased": {
     "major": [],
-    "minor": [
-      {
-        "text": "Seasonal themes now show a clear holiday banner with visible garlands, moon-and-bat, or Matariki star-cluster decorations around existing screens.",
-        "type": "improvement",
-        "origin": "user",
-        "audience": "staff"
-      }
-    ]
+    "minor": []
   }
 }
 JOE_ROOM_UPDATE_END -->
