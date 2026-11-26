@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## More visible seasonal themes — 27 November 2026
+
+- **Purpose:** Make the selected holiday theme immediately recognizable instead of relying mainly on a small colour shift.
+- **Affected area:** Every existing PageContainer now gets a theme-only banner and stronger CSS decoration: garland and lights for Christmas, moon/bats/pumpkin cues for Halloween, and a star-cluster/woven-edge treatment for Matariki.
+- **Workflow safety:** The banner and motifs are decorative, pointer-safe, and outside the content layer; navigation, controls, data cards, status colours, and touch layouts are unchanged. Forced-colour mode hides the decoration, and narrow screens reduce edge density.
+- **Verification:** The focused PageContainer decoration test passed and the production frontend build compiled successfully.
+
 ## Shared committee access, combined stock moves, and seasonal interface — 26 November 2026
 
 - **Purpose:** Simplify the committee's Merch entry, make the supermarket-to-shelf workflow match the way stock is actually handled, repair receipt reading when OCR finds no text, and give the saved themes a restrained decorative treatment.
@@ -562,7 +569,14 @@ block.
   ],
   "unreleased": {
     "major": [],
-    "minor": []
+    "minor": [
+      {
+        "text": "Seasonal themes now show a clear holiday banner with visible garlands, moon-and-bat, or Matariki star-cluster decorations around existing screens.",
+        "type": "improvement",
+        "origin": "user",
+        "audience": "staff"
+      }
+    ]
   }
 }
 JOE_ROOM_UPDATE_END -->

@@ -118,7 +118,7 @@ Use **Update Committee PIN** to replace the existing four-digit PIN. The same PI
 
 ### Theme and experience
 
-Choose **Standard**, a named seasonal theme, or **Auto seasonal** in Settings. Seasonal themes add a quiet decorative layer for Christmas, Halloween, or Matariki while keeping status colours, focus states, and touch controls clear.
+Choose **Standard**, a named seasonal theme, or **Auto seasonal** in Settings. Seasonal themes show a clear holiday banner and themed decorations: garlands and lights for Christmas, moon-and-bat cues for Halloween, and a star cluster for Matariki. Status colours, focus states, and touch controls keep their meaning.
 
 ### Warning and automatic blacklist rules
 

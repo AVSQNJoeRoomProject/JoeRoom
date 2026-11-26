@@ -18,9 +18,13 @@ test('renders one inert decoration layer before the page content', () => {
   });
 
   const decor = container.querySelector('.theme-decor');
+  const banner = container.querySelector('.theme-banner');
   const content = container.querySelector('.page-container');
 
   expect(container.querySelectorAll('.theme-decor')).toHaveLength(1);
+  expect(banner).not.toBeNull();
+  expect(banner.getAttribute('aria-hidden')).toBe('true');
+  expect(banner.nextElementSibling).toBe(decor);
   expect(decor.getAttribute('aria-hidden')).toBe('true');
   expect(decor.classList.contains('pointer-events-none')).toBe(true);
   expect(decor.nextElementSibling).toBe(content);

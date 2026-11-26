@@ -40,7 +40,7 @@ Archive rather than delete a person or product with history. A removal is allowe
 
 The Committee PIN is also the PIN for **SQN Merch**. Open Merch from Committee Home after logging in and JoeRoom carries the short-lived access through without asking for the PIN again. Use **Settings > Update Committee PIN** when it needs to change; there is no separate Merch PIN.
 
-Settings also includes **Standard**, named seasonal themes, and **Auto seasonal**. Seasonal themes add a restrained decorative layer for Christmas, Halloween, or Matariki while preserving the meaning of status colours and keeping touch controls clear.
+Settings also includes **Standard**, named seasonal themes, and **Auto seasonal**. Seasonal themes show a clear holiday banner and themed decorations: garlands and lights for Christmas, moon-and-bat cues for Halloween, and a star cluster for Matariki. Status colours keep their meaning and touch controls stay clear.
 
 ### Stock
 
