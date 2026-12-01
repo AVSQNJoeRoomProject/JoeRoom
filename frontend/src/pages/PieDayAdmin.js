@@ -610,6 +610,32 @@ const PieDayAdmin = () => {
     onConfirm: saveEventMenuToBakeryNow,
   });
 
+  const saveSavedBakeryMenu = async (items) => {
+    if (!bakeryProfile?.id) {
+      toast.error("Choose a saved bakery before editing its menu.");
+      return null;
+    }
+    const payload = {
+      name: bakeryProfile.name.trim(),
+      phone: bakeryProfile.phone || "",
+      address: bakeryProfile.address || "",
+      active: bakeryProfile.active !== false,
+      menu_items: (Array.isArray(items) ? items : []).map((item) => ({
+        id: item.id,
+        name: bakeryItemName(item).trim(),
+        description: item.description || "",
+        price: Number(bakeryItemPrice(item)),
+        available: item.available !== false && item.active !== false,
+      })),
+    };
+    const saved = await updatePieDayBakery(bakeryProfile.id, payload);
+    setBakeries((current) => [...current.filter((item) => item.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)));
+    setBakeryProfile(saved);
+    setBakeryName(saved.name || "");
+    setMenu(normalisePieDayItems(saved.menu_items || []));
+    return saved;
+  };
+
   const saveMenuItem = async (event) => {
     event.preventDefault();
     if (reviewLocked || finalized) {
@@ -621,7 +647,16 @@ const PieDayAdmin = () => {
     const payload = { id: menuItem.id, name: menuItem.name.trim(), description: menuItem.description || "", price: Number(menuItem.price), available: menuItem.available !== false && menuItem.active !== false };
     try {
       if (!eventId) {
-        toast.error("Save bakery settings first to open a Pie Day event");
+        if (!bakeryProfile?.id) {
+          toast.error("Choose a saved bakery before editing its menu.");
+          return;
+        }
+        const nextMenu = menuItem.id
+          ? menu.map((item) => item.id === menuItem.id ? { ...item, ...payload } : item)
+          : [...menu, payload];
+        await saveSavedBakeryMenu(nextMenu);
+        toast.success(menuItem.id ? "Saved bakery item updated" : "Saved bakery item added");
+        setMenuItem(null);
         return;
       }
       if (menuItem.id) await updatePieDayMenuItem(eventId, menuItem.id, payload);
@@ -637,6 +672,13 @@ const PieDayAdmin = () => {
   const removeMenuItemNow = async (item) => {
     setBusy(`delete-${item.id}`);
     try {
+      if (!eventId) {
+        await saveSavedBakeryMenu(menu.map((menuItemToUpdate) => menuItemToUpdate.id === item.id
+          ? { ...menuItemToUpdate, available: false, active: false }
+          : menuItemToUpdate));
+        toast.success("Saved bakery item archived");
+        return;
+      }
       await deletePieDayMenuItem(eventId, item.id);
       toast.success("Bakery item archived");
       await load();
@@ -662,6 +704,11 @@ const PieDayAdmin = () => {
   const permanentlyRemoveMenuItemNow = async (item) => {
     setBusy(`remove-menu-${item.id}`);
     try {
+      if (!eventId) {
+        await saveSavedBakeryMenu(menu.filter((menuItemToRemove) => menuItemToRemove.id !== item.id));
+        toast.success("Saved bakery item permanently removed");
+        return;
+      }
       await permanentlyDeletePieDayMenuItem(eventId, item.id);
       toast.success("Pie Day item permanently removed");
       await load();
@@ -689,6 +736,8 @@ const PieDayAdmin = () => {
       }),
     });
   };
+
+  const canEditMenu = !lifecycleReadOnly && (Boolean(eventId) || Boolean(bakeryProfile?.id));
 
   const generateReview = async () => {
     setBusy("review");
@@ -1031,14 +1080,14 @@ const PieDayAdmin = () => {
             ) : null}
 
             <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-6">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Bakery menu</p><h2 className="mt-1 text-app-h2 font-semibold text-ink">{menu.length} menu item{menu.length === 1 ? "" : "s"}</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">Active items appear in the Pie Day category. Existing orders keep their recorded prices.</p></div><Button type="button" variant="primary" disabled={lifecycleReadOnly} onClick={() => setMenuItem(blankMenuItem())}><Plus aria-hidden="true" className="h-5 w-5" /> Add item</Button></div>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Bakery menu</p><h2 className="mt-1 text-app-h2 font-semibold text-ink">{menu.length} menu item{menu.length === 1 ? "" : "s"}</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">{eventId ? "Active items appear in the Pie Day category. Existing orders keep their recorded prices." : bakeryProfile?.id ? `Editing ${bakeryProfile.name}'s saved menu here does not start Pie Day.` : "Choose a saved bakery above to edit its reusable menu without starting Pie Day."}</p></div><Button type="button" variant="primary" disabled={!canEditMenu} onClick={() => setMenuItem(blankMenuItem())}><Plus aria-hidden="true" className="h-5 w-5" /> Add item</Button></div>
               <div className="mt-5 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto]"><label className="relative block"><span className="sr-only">Search menu</span><Search aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" /><Input type="search" value={menuQuery} onChange={(event) => setMenuQuery(event.target.value)} placeholder="Search menu" className="pl-12" /></label><SegmentedControl ariaLabel="Menu visibility" value={menuVisibility} onValueChange={setMenuVisibility} options={[{ value: "active", label: "Active" }, { value: "all", label: "All" }, { value: "archived", label: "Archived" }]} className="lg:w-[20rem]" /></div>
               {visibleMenu.length ? (
                 <div className="mt-4 divide-y divide-border rounded-panel border border-border">
                   {visibleMenu.map((item) => (
                     <div key={item.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
                       <div className="min-w-0"><p className="truncate font-semibold text-ink">{bakeryItemName(item)}</p><p className="mt-1 text-sm text-muted-foreground tabular-nums">${money(bakeryItemPrice(item))}{item.description ? ` · ${item.description}` : ""}</p></div>
-                      <div className="flex flex-wrap items-center gap-2"><StatusBadge variant={item.available ? "success" : "neutral"}>{item.available ? "Active" : "Archived"}</StatusBadge><Button type="button" variant="outline" size="sm" disabled={lifecycleReadOnly} onClick={() => setMenuItem({ ...item, price: String(item.price), max_quantity: item.max_quantity == null ? "" : String(item.max_quantity) })}><Edit aria-hidden="true" className="h-4 w-4" /> Edit</Button>{item.available ? <Button type="button" variant="destructive" size="sm" disabled={lifecycleReadOnly || busy === `delete-${item.id}`} onClick={() => removeMenuItem(item)}><Archive aria-hidden="true" className="h-4 w-4" /> Archive</Button> : <Button type="button" variant="destructive" size="sm" disabled={lifecycleReadOnly || busy === `remove-menu-${item.id}`} onClick={() => permanentlyRemoveMenuItem(item)}><Trash2 aria-hidden="true" className="h-4 w-4" /> Remove</Button>}</div>
+                      <div className="flex flex-wrap items-center gap-2"><StatusBadge variant={item.available ? "success" : "neutral"}>{item.available ? "Active" : "Archived"}</StatusBadge><Button type="button" variant="outline" size="sm" disabled={!canEditMenu} onClick={() => setMenuItem({ ...item, price: String(item.price), max_quantity: item.max_quantity == null ? "" : String(item.max_quantity) })}><Edit aria-hidden="true" className="h-4 w-4" /> Edit</Button>{item.available ? <Button type="button" variant="destructive" size="sm" disabled={!canEditMenu || busy === `delete-${item.id}`} onClick={() => removeMenuItem(item)}><Archive aria-hidden="true" className="h-4 w-4" /> Archive</Button> : <Button type="button" variant="destructive" size="sm" disabled={!canEditMenu || busy === `remove-menu-${item.id}`} onClick={() => permanentlyRemoveMenuItem(item)}><Trash2 aria-hidden="true" className="h-4 w-4" /> Remove</Button>}</div>
                     </div>
                   ))}
                 </div>

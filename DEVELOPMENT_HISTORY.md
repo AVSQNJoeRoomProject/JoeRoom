@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Surface Go checkout and saved Pie Day menu fixes — 2 December 2026
+
+- **Purpose:** Keep the standard ordering canvas usable under the seasonal frame and let the committee maintain reusable bakery items without opening a Pie Day event.
+- **Affected area:** The ordering page now bounds its fixed POS workspace beneath the decorative holiday band so the cart total and checkout action remain reachable on short Surface Go screens. Pie Day administration can edit, add, archive, and remove items from a selected saved bakery profile while the event is still not started.
+- **Workflow safety:** Seasonal changes remain presentation-only. Saved bakery edits use the existing bakery-profile update route; event menus and finalized or review-locked records remain protected by their existing lifecycle rules.
+- **Verification:** Production frontend build compiled; 20 tracked frontend suites passed (76 tests); the safe backend suite passed (63 tests); and browser QA confirmed the checkout action at 1280x720, 1024x600, and 800x600.
+
 ## Surface Go seasonal layout recovery — 2 December 2026
 
 - **Purpose:** Restore access to lower-page actions after the 2.3.4 holiday frame made the seasonal chrome too tall for the official Surface Go landscape screen.
@@ -206,6 +213,25 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.3.6",
+      "releasedOn": "2026-12-02",
+      "major": [],
+      "minor": [
+        {
+          "text": "Checkout stays fully visible on short Surface Go screens when a holiday theme is active.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        },
+        {
+          "text": "Committee members can edit saved bakery menu items without starting Pie Day.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.3.5",
       "releasedOn": "2026-12-02",

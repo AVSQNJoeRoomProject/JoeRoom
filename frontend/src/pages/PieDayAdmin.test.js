@@ -255,3 +255,41 @@ test("shows a reload-derived dirty menu save and confirms before replacing the s
 
   act(() => root.unmount());
 });
+
+test("edits a saved bakery menu before Pie Day is started", async () => {
+  const profile = {
+    id: "bakery-1",
+    name: "Central Bakery",
+    phone: "09 555 0100",
+    address: "1 Main Street",
+    active: true,
+    menu_items: [{ id: "saved-item", name: "Apple pie", description: "Classic", price: 6, available: true }],
+  };
+  pieDayApi.getPieDayStatus.mockResolvedValue({ status: "not_started" });
+  pieDayApi.getPieDayBakeries.mockResolvedValue([profile]);
+  pieDayApi.updatePieDayBakery.mockResolvedValue({ ...profile, menu_items: [{ ...profile.menu_items[0], price: 7 }] });
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+
+  const bakeryButton = Array.from(container.querySelectorAll("nav button")).find((button) => button.textContent.includes("Bakery & menu"));
+  act(() => bakeryButton.click());
+  const bakerySelect = container.querySelector('button[aria-haspopup="dialog"]');
+  act(() => bakerySelect.click());
+  const bakeryOption = Array.from(document.body.querySelectorAll("[cmdk-item]")).find((option) => option.textContent.includes("Central Bakery"));
+  act(() => bakeryOption.click());
+
+  const editButton = Array.from(container.querySelectorAll("button")).find((button) => button.textContent.trim() === "Edit");
+  act(() => editButton.click());
+  const saveButton = Array.from(document.body.querySelectorAll("button")).find((button) => button.textContent.trim() === "Save item");
+  act(() => saveButton.click());
+  await settleLoad();
+
+  expect(pieDayApi.updatePieDayBakery).toHaveBeenCalledWith("bakery-1", expect.objectContaining({
+    name: "Central Bakery",
+    menu_items: [expect.objectContaining({ id: "saved-item", price: 6 })],
+  }));
+  expect(container.textContent).toContain("Editing Central Bakery's saved menu here does not start Pie Day.");
+  expect(container.textContent).toContain("$7.00");
+  act(() => root.unmount());
+});

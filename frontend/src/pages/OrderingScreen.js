@@ -572,7 +572,7 @@ const OrderingScreen = () => {
 
   return (
     <>
-      <PageContainer as="main" className="!h-dvh !min-h-0 !overflow-hidden" contentClassName="!h-full !min-h-0 !max-w-none !p-0">
+      <PageContainer as="main" className="ordering-screen-root !h-dvh !min-h-0 !overflow-hidden" contentClassName="!h-full !min-h-0 !max-w-none !p-0">
         <div className="flex h-full min-h-0 flex-col bg-canvas" onTouchStart={updateActivity} onClick={updateActivity}>
           <div className="shrink-0 border-b border-border px-3 pt-3 sm:px-4">
             <AppHeader

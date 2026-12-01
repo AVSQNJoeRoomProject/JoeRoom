@@ -32,6 +32,16 @@
   z-index: 1;
 }
 
+/* The seasonal banner is a sibling above the ordering workspace. Its height
+   must be deducted from the fixed-height POS canvas or the cart footer can be
+   clipped below the Surface Go viewport. */
+:root[data-theme="christmas"] .ordering-screen-root > .page-container,
+:root[data-theme="halloween"] .ordering-screen-root > .page-container,
+:root[data-theme="matariki"] .ordering-screen-root > .page-container {
+  height: calc(100% - 4.5rem) !important;
+  min-height: 0 !important;
+}
+
 .theme-decor {
   --theme-decor-glow: var(--primary);
   --theme-decor-grid: var(--primary);
