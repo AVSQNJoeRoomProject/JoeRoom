@@ -12,6 +12,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   background: rgb(var(--canvas));
   isolation: isolate;
@@ -2042,6 +2043,47 @@
 :root[data-theme="halloween"] .theme-decor__edge,
 :root[data-theme="matariki"] .theme-decor__edge {
   width: auto;
+}
+
+/* Surface Go landscape has very little vertical room. Keep the holiday
+   identity visible, but return the saved height to the working controls. */
+@media (max-height: 860px) and (min-width: 640px) {
+  :root[data-theme="christmas"] .theme-banner,
+  :root[data-theme="halloween"] .theme-banner,
+  :root[data-theme="matariki"] .theme-banner {
+    min-height: 3.7rem;
+  }
+
+  :root[data-theme="christmas"] .theme-banner__copy,
+  :root[data-theme="halloween"] .theme-banner__copy,
+  :root[data-theme="matariki"] .theme-banner__copy {
+    margin-top: 1.45rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__seasonal,
+  :root[data-theme="halloween"] .theme-decor__seasonal,
+  :root[data-theme="matariki"] .theme-decor__seasonal {
+    height: 4.1rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__seasonal::before,
+  :root[data-theme="halloween"] .theme-decor__seasonal::after,
+  :root[data-theme="matariki"] .theme-decor__seasonal::before {
+    top: 2.35rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__seasonal::after,
+  :root[data-theme="matariki"] .theme-decor__seasonal::after {
+    top: 1.65rem;
+  }
+
+  :root[data-theme="halloween"] .theme-decor__seasonal::before {
+    top: 0.2rem;
+  }
+
+  .page-container {
+    padding-top: 0.75rem;
+  }
 }
 
 @media (forced-colors: active) {
