@@ -767,7 +767,7 @@ const PieDayAdmin = () => {
   }
 
   return (
-    <main className="page-scroll-root bg-canvas p-4 sm:p-6 [touch-action:pan-y]">
+    <main className="page-scroll-root bg-canvas p-4 sm:p-6 touch-auto">
       <div className="mx-auto max-w-7xl pb-10">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <Button type="button" data-testid="pie-day-admin-back-btn" variant="ghost" size="sm" onClick={() => navigate(returnRoute)}>

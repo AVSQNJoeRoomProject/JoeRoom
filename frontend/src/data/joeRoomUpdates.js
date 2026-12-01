@@ -5,7 +5,7 @@ export const JOE_ROOM_UPDATES = [
     "releasedOn": "2026-12-02",
     "major": [],
     "minor": [
-      "Holiday screens now keep touch controls reachable on smaller Surface displays, with shorter seasonal headers and smoother vertical swiping."
+      "Holiday screens now keep touch controls reachable on smaller Surface displays, with two-axis swiping and an easy full-photo receipt option."
     ]
   },
   {

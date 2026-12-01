@@ -17,9 +17,9 @@ Before making a release from a later working tree, check Git status and commit a
 ## Surface Go seasonal layout recovery — 2 December 2026
 
 - **Purpose:** Restore access to lower-page actions after the 2.3.4 holiday frame made the seasonal chrome too tall for the official Surface Go landscape screen.
-- **Affected area:** The shared app scroller now explicitly permits vertical touch panning, and Christmas, Halloween, and Matariki headers compress below 860px high while retaining their recognisable decorative frame. Existing React layout, routes, controls, keyboard paths, and touch targets remain unchanged.
-- **Workflow safety:** The fix is CSS-only and applies to all three seasonal packs. Decorative layers remain pointer-safe, scrollable content remains in the existing page flow, and larger screens keep the full festive treatment.
-- **Verification:** Production frontend build compiled; 20 tracked frontend suites passed (75 tests); the safe backend suite passed (63 tests); and visual QA covered all three themes at 1280x720 and 800x1280, including scrolling to Finance, Pie Day, and Settings actions.
+- **Affected area:** The shared app scroller allows vertical and horizontal touch gestures, and Christmas, Halloween, and Matariki headers compress below 860px high while retaining their recognisable decorative frame. Inventory filters stack before the large-screen breakpoint, the blacklist checkbox is keyboard-labelled, and receipt cropping offers a full-photo keyboard/touch path.
+- **Workflow safety:** The seasonal changes stay outside the data layer; decorative layers remain pointer-safe, scrollable content remains in the existing page flow, and larger screens keep the full festive treatment. The receipt fallback still sends the original image through the existing OCR path without inventing lines.
+- **Verification:** Production frontend build compiled; 20 tracked frontend suites passed (75 tests); the safe backend suite passed (63 tests); and visual QA covered all three themes at 1280x720 and 800x1280, including scrolling to Finance, Pie Day, and Settings actions. The preserved untracked Inventory fixture still needs to enter the required physical count before asserting its move payload.
 
 ## Immersive seasonal frame overhaul — 27 November 2026
 
@@ -212,7 +212,7 @@ block.
       "major": [],
       "minor": [
         {
-          "text": "Holiday screens now keep touch controls reachable on smaller Surface displays, with shorter seasonal headers and smoother vertical swiping.",
+          "text": "Holiday screens now keep touch controls reachable on smaller Surface displays, with two-axis swiping and an easy full-photo receipt option.",
           "type": "bug",
           "origin": "user",
           "audience": "staff"

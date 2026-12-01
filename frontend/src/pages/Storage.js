@@ -225,7 +225,7 @@ export default function Storage() {
   const correctionLineOptions = correctionRun?.lines?.map(line => ({ value: line.id, label: `${line.menu_item_name} — ${line.receipt_description}` })) || [];
 
   return (
-    <PageContainer as="main" className="touch-pan-y" contentClassName="gap-5">
+    <PageContainer as="main" className="touch-auto" contentClassName="gap-5">
       <div aria-busy={loading || undefined}>
         <header className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between"><div><button type="button" onClick={() => navigate('/inventory')} className="mb-3 inline-flex min-h-14 items-center gap-2 rounded-control px-2 text-sm font-semibold text-muted-foreground motion-color hover:bg-accent hover:text-accent-foreground"><ArrowLeft className="h-5 w-5" /> Inventory</button><p className="text-app-sm font-semibold uppercase tracking-[0.12em] text-credit">Inventory records</p><h1 className="mt-1 text-app-h1 font-semibold tracking-tight text-ink">Storage and restock history</h1><p className="mt-2 max-w-2xl text-app-body text-muted-foreground">Storage tells you what is waiting now. History explains where it came from.</p></div><Button type="button" onClick={() => navigate('/restock')} className="bg-success text-white hover:bg-success/90"><ClipboardList /> Record a restock</Button></header>
 

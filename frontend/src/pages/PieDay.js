@@ -351,7 +351,7 @@ const PieDay = () => {
       ref={scrollContainerRef}
       onPointerDown={updateActivity}
       onKeyDown={updateActivity}
-      className="page-scroll-root bg-canvas p-4 sm:p-6 [touch-action:pan-y]"
+      className="page-scroll-root bg-canvas p-4 sm:p-6 touch-auto"
     >
       <div className="mx-auto max-w-6xl pb-10">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

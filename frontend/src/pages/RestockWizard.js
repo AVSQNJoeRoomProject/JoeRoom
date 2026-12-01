@@ -362,7 +362,7 @@ export default function RestockWizard() {
   const manualOnlyReceipts = form.receipts.filter(isManualOnlyReceipt);
 
   return (
-    <PageContainer as="main" className="touch-pan-y" contentClassName="gap-5">
+    <PageContainer as="main" className="touch-auto" contentClassName="gap-5">
       {step > 1 && !croppingReceipt && newItemLineIndex === null && <button data-escape-close type="button" onClick={() => setStep(current => Math.max(1, current - 1))} className="sr-only">Previous restock step</button>}
       <div aria-busy={saving || reading || undefined}>
         <header className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between"><div><button type="button" onClick={() => navigate('/inventory')} className="mb-3 inline-flex min-h-14 items-center gap-2 rounded-control px-2 text-sm font-semibold text-muted-foreground motion-color hover:bg-accent hover:text-accent-foreground"><ArrowLeft className="h-5 w-5" /> Inventory</button><p className="text-app-sm font-semibold uppercase tracking-[0.12em] text-success">Restock workflow</p><h1 className="mt-1 text-app-h1 font-semibold tracking-tight text-ink">Record a restock</h1><p className="mt-2 max-w-2xl text-app-body text-muted-foreground">Everything arrives in Storage first. Prices only change when stock is physically moved to the fridge.</p></div><StatusBadge variant="credit">Step {step} of {STEP_LABELS.length}</StatusBadge></header>
