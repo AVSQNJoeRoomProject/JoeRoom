@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Pie Day chooser and saved-menu draft workflow — 2 December 2026
+
+- **Purpose:** Make the pre-start Pie Day path begin with one clear saved-bakery choice, then separate starting the event from reviewing the reusable menu.
+- **Affected area:** Not-started administration now offers touch-friendly Start Pie Day and Edit/View Menu actions after selection. Saved-menu add, edit, archive, and removal changes stay local until the page-level Save menu action; starting uses the selected bakery and then returns to the active event menu.
+- **Workflow safety:** Saved-menu persistence uses a menu-only bakery update so contact details are not overwritten. A not-started draft event ID never routes saved-menu edits through event menu endpoints, and dirty drafts block starting, switching bakeries, refreshing, or leaving until saved. Active, final-review, and finalized next-event lifecycle rules remain unchanged.
+- **Verification:** Focused `PieDayAdmin` tests passed (15 tests); the production frontend build compiled successfully; and the safe temporary-database backend verification passed (63 tests, with 3 existing deprecation warnings).
+
 ## Surface Go checkout and saved Pie Day menu fixes — 2 December 2026
 
 - **Purpose:** Keep the standard ordering canvas usable under the seasonal frame and let the committee maintain reusable bakery items without opening a Pie Day event.
@@ -213,6 +220,19 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.3.7",
+      "releasedOn": "2026-12-02",
+      "major": [],
+      "minor": [
+        {
+          "text": "Pie Day setup now starts with one saved-bakery choice and keeps menu edits local until staff choose Save menu.",
+          "type": "improvement",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.3.6",
       "releasedOn": "2026-12-02",

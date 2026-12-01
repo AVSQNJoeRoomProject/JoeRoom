@@ -78,6 +78,8 @@ export const createPieDayBakery = async (payload) => unwrap(await axios.post(`${
 
 export const updatePieDayBakery = async (id, payload) => unwrap(await axios.put(`${PIE_DAY_API}/bakeries/${id}`, payload));
 
+export const savePieDayBakeryMenu = async (id, menuItems) => unwrap(await axios.put(`${PIE_DAY_API}/bakeries/${id}`, { menu_items: menuItems }));
+
 export const archivePieDayBakery = async (id) => unwrap(await axios.delete(`${PIE_DAY_API}/bakeries/${id}`));
 
 export const permanentlyDeletePieDayBakery = async (id) => unwrap(await axios.delete(`${PIE_DAY_API}/bakeries/${id}/permanent`));
