@@ -127,6 +127,8 @@ const lifecycleStatusOf = (status) => {
     : "not_started";
 };
 
+const isPreStartLifecycle = (lifecycleStatus) => ["not_started", "setup"].includes(lifecycleStatus);
+
 const lifecyclePresentation = (status, finalized) => {
   const lifecycle = finalized ? "finalized" : lifecycleStatusOf(status);
   const presentations = {
@@ -287,7 +289,7 @@ const PieDayAdmin = () => {
       setBakeryProfile(null);
       setBakeryName(statusResult?.bakery_name || statusResult?.bakery || "");
       if (statusResult?.status !== "finalized") setNextEventDraft(blankNextEventDraft());
-      if (statusResult?.status !== "not_started") setPreStartMode(null);
+      if (!statusResult || !isPreStartLifecycle(lifecycleStatusOf(statusResult))) setPreStartMode(null);
       return true;
     } catch (loadError) {
       const message = loadError.response?.data?.detail || "Could not load Pie Day administration";
@@ -302,6 +304,7 @@ const PieDayAdmin = () => {
   useEffect(() => { load(); }, [load]);
 
   const lifecycleStatus = lifecycleStatusOf(status);
+  const preStartLifecycle = isPreStartLifecycle(lifecycleStatus);
   const finalized = review?.status === "finalized" || review?.finalized || lifecycleStatus === "finalized";
   const reviewLocked = lifecycleStatus === "final_review";
   const lifecycleReadOnly = finalized || reviewLocked;
@@ -322,10 +325,10 @@ const PieDayAdmin = () => {
   const linkedBakeryProfile = status?.bakery_id
     ? bakeries.find((profile) => String(profile.id) === String(status.bakery_id)) || null
     : null;
-  const preStartSelectedBakery = lifecycleStatus === "not_started"
+  const preStartSelectedBakery = preStartLifecycle
     ? bakeryProfile || linkedBakeryProfile
     : null;
-  const savedMenuDraftMode = lifecycleStatus === "not_started" && preStartMode === "edit" && Boolean(bakeryProfile?.id);
+  const savedMenuDraftMode = preStartLifecycle && preStartMode === "edit" && Boolean(bakeryProfile?.id);
   const savedMenuDirty = Boolean(
     savedMenuDraftMode
       && pieDayMenuSignature(menu) !== pieDayMenuSignature(bakeryProfile?.menu_items),
@@ -374,7 +377,7 @@ const PieDayAdmin = () => {
       const draftMenu = finalized ? nextEventDraft.menu : menu;
       const sameBakery = !finalized && status?.bakery_name && status.bakery_name.trim().toLowerCase() === draftName.trim().toLowerCase();
       const payload = { bakery_id: draftProfile?.id || (sameBakery ? status?.bakery_id || null : null), bakery_name: draftName.trim(), bakery_phone: draftProfile?.phone || "", bakery_address: draftProfile?.address || "", menu_items: draftMenu.map((item) => ({ id: item.id, name: item.name, description: item.description || "", price: Number(item.price), available: item.available !== false })) };
-      if (lifecycleStatus === "not_started" || finalized) await startPieDay(payload);
+      if (preStartLifecycle || finalized) await startPieDay(payload);
       else if (!status?.id) await startPieDay(payload);
       else await updatePieDayConfig(payload);
       toast.success(finalized ? "Next Pie Day started" : "Pie Day bakery settings saved");
@@ -401,7 +404,7 @@ const PieDayAdmin = () => {
     setBakeryProfile(profile);
     setBakeryName(profile.name);
     setMenu(profileMenu);
-    if (lifecycleStatus === "not_started") setPreStartMode(null);
+    if (preStartLifecycle) setPreStartMode(null);
   };
 
   const startSelectedPieDay = async () => {
@@ -816,7 +819,7 @@ const PieDayAdmin = () => {
     });
   };
 
-  const canEditMenu = !lifecycleReadOnly && (savedMenuDraftMode || (Boolean(eventId) && lifecycleStatus !== "not_started"));
+  const canEditMenu = !lifecycleReadOnly && (savedMenuDraftMode || (Boolean(eventId) && !preStartLifecycle));
 
   const generateReview = async () => {
     setBusy("review");
@@ -977,7 +980,7 @@ const PieDayAdmin = () => {
           </section>
         ) : null}
 
-        {lifecycleStatus !== "not_started" ? (
+        {!preStartLifecycle ? (
           <nav aria-label="Pie Day admin sections" className="sticky top-0 z-sticky mt-5 rounded-panel border border-border bg-surface/95 p-1.5 shadow-panel backdrop-blur">
             <SegmentedControl
               ariaLabel="Pie Day admin sections"
@@ -992,7 +995,7 @@ const PieDayAdmin = () => {
           </nav>
         ) : null}
 
-        {activePanel === "orders" && lifecycleStatus !== "not_started" ? (
+        {activePanel === "orders" && !preStartLifecycle ? (
           <section className="mt-5 rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-6" aria-labelledby="pie-day-order-review-title">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
@@ -1085,9 +1088,9 @@ const PieDayAdmin = () => {
           </section>
         ) : null}
 
-        {(activePanel === "bakery" || lifecycleStatus === "not_started") ? (
+        {(activePanel === "bakery" || preStartLifecycle) ? (
           <div className="mt-5 space-y-5">
-            {lifecycleStatus === "not_started" ? (
+            {preStartLifecycle ? (
               <section data-testid="pie-day-prestart-chooser" className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-6">
                 <div className="flex items-start gap-3">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-warning/10 text-warning"><Phone aria-hidden="true" className="h-5 w-5" /></div>
@@ -1139,7 +1142,7 @@ const PieDayAdmin = () => {
               </section>
             ) : null}
 
-            {lifecycleStatus !== "not_started" ? (
+            {!preStartLifecycle ? (
               <>
             <section className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-6">
               <div className="flex items-start gap-3">
@@ -1232,7 +1235,7 @@ const PieDayAdmin = () => {
               </>
             ) : null}
 
-            {(lifecycleStatus !== "not_started" || savedMenuDraftMode) ? (
+            {(!preStartLifecycle || savedMenuDraftMode) ? (
             <section data-testid={savedMenuDraftMode ? "pie-day-saved-menu-editor" : "pie-day-event-menu-editor"} className="rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-6">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Bakery menu</p><h2 className="mt-1 text-app-h2 font-semibold text-ink">{menu.length} menu item{menu.length === 1 ? "" : "s"}</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">{savedMenuDraftMode ? `Editing ${bakeryProfile.name}'s saved menu here does not start Pie Day.` : eventId ? "Active items appear in the Pie Day category. Existing orders keep their recorded prices." : bakeryProfile?.id ? `Editing ${bakeryProfile.name}'s saved menu here does not start Pie Day.` : "Choose a saved bakery above to edit its reusable menu without starting Pie Day."}</p></div><Button type="button" data-testid="pie-day-add-menu-item-btn" variant="primary" disabled={!canEditMenu} onClick={() => setMenuItem(blankMenuItem())}><Plus aria-hidden="true" className="h-5 w-5" /> Add item</Button></div>
               <div className="mt-5 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto]"><label className="relative block"><span className="sr-only">Search menu</span><Search aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" /><Input type="search" value={menuQuery} onChange={(event) => setMenuQuery(event.target.value)} placeholder="Search menu" className="pl-12" /></label><SegmentedControl ariaLabel="Menu visibility" value={menuVisibility} onValueChange={setMenuVisibility} options={[{ value: "active", label: "Active" }, { value: "all", label: "All" }, { value: "archived", label: "Archived" }]} className="lg:w-[20rem]" /></div>
@@ -1249,7 +1252,7 @@ const PieDayAdmin = () => {
             </section>
             ) : null}
 
-            {!lifecycleReadOnly && lifecycleStatus !== "not_started" ? (
+            {!lifecycleReadOnly && !preStartLifecycle ? (
               <details className="rounded-panel border border-border bg-surface shadow-panel">
                 <summary className="cursor-pointer list-none px-4 py-4 font-semibold text-ink sm:px-6">Advanced tools · Import bakery workbook</summary>
                 <div className="border-t border-border p-4 sm:p-6"><p className="text-sm leading-6 text-muted-foreground">Import reusable bakery profiles from the workbook Database tab. Preview first; this does not change an active event.</p><div className="mt-4 flex flex-wrap items-center gap-3"><label className="flex min-h-14 cursor-pointer items-center gap-2 rounded-control border border-primary/30 bg-primary/5 px-4 font-semibold text-primary focus-within:ring-[3px] focus-within:ring-primary/40"><Upload aria-hidden="true" className="h-5 w-5" /> Choose workbook<input key={catalogueInputKey} type="file" accept=".xlsx,.xlsm" onChange={previewCatalogue} className="sr-only" /></label>{catalogueFile ? <span className="text-sm font-semibold text-ink">{catalogueFile.name}</span> : null}{busy === "catalogue-preview" ? <span className="text-sm text-primary" role="status">Reading workbook...</span> : null}</div>{cataloguePreview ? <div className="mt-4 rounded-panel border border-primary/20 bg-primary/5 p-4"><p className="font-semibold text-ink">{cataloguePreview.bakeries?.length || 0} profiles ready to import</p><p className="mt-1 text-sm text-muted-foreground">{cataloguePreview.bakeries?.reduce((total, bakery) => total + (bakery.menu_items?.length || 0), 0) || 0} priced items found.</p><Button type="button" variant="primary" className="mt-3" loading={busy === "catalogue-import"} loadingLabel="Importing" onClick={importCatalogue}>Import profiles</Button>{cataloguePreview.warnings?.length > 0 ? <p className="mt-3 text-sm text-warning">{cataloguePreview.warnings.length} warning{cataloguePreview.warnings.length === 1 ? "" : "s"} to review before importing.</p> : null}</div> : null}</div>
@@ -1258,7 +1261,7 @@ const PieDayAdmin = () => {
           </div>
         ) : null}
 
-        {activePanel === "history" && lifecycleStatus !== "not_started" ? (
+        {activePanel === "history" && !preStartLifecycle ? (
           <section className="mt-5 rounded-panel border border-border bg-surface p-4 shadow-panel sm:p-6">
             <div className="flex items-start gap-3"><div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-muted text-muted-foreground"><History aria-hidden="true" className="h-6 w-6" /></div><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">Audit trail</p><h2 className="mt-1 text-app-h2 font-semibold text-ink">History & order corrections</h2><p className="mt-1 text-sm leading-6 text-muted-foreground">Choose the latest finalized Pie Day order to refund missing items, correct quantities, or record a changed price. Every correction is append-only.</p></div></div>
 

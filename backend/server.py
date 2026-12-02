@@ -1684,7 +1684,7 @@ async def resolve_employee_duplicate(request: EmployeeMergeRequest):
     # Current Pie Day orders and unexported ledger entries are still live
     # account data. Frozen/finalized history remains immutable and keeps its
     # original employee identity for audit purposes.
-    live_events = await db.pie_day_events.find({"status": {"$in": ["not_started", "active", "final_review"]}}, {"_id": 0, "id": 1}).to_list(1000)
+    live_events = await db.pie_day_events.find({"status": {"$in": ["not_started", "setup", "active", "final_review"]}}, {"_id": 0, "id": 1}).to_list(1000)
     live_event_ids = {event["id"] for event in live_events}
     pie_orders = await db.pie_day_orders.find({"employee_id": duplicate["id"]}, {"_id": 0}).to_list(10000)
     for pie_order in pie_orders:
@@ -4677,7 +4677,8 @@ async def get_sales_by_category(start_date: Optional[str] = None, end_date: Opti
 # PIE DAY
 # =====================
 
-PIE_DAY_STATUSES = {"not_started", "active", "final_review", "finalized", "cancelled"}
+PIE_DAY_PRE_START_STATUSES = {"not_started", "setup"}
+PIE_DAY_STATUSES = PIE_DAY_PRE_START_STATUSES | {"active", "final_review", "finalized", "cancelled"}
 PIE_DAY_START_LOCK = asyncio.Lock()
 
 
@@ -5154,7 +5155,7 @@ def _validate_pie_day_menu_items(items: List[PieDayMenuItemInput], *, require_av
 
 async def _ensure_no_open_pie_day_event() -> None:
     current = await _latest_pie_day_event()
-    if current and current.get("status") in {"not_started", "active", "final_review"}:
+    if current and current.get("status") in (PIE_DAY_PRE_START_STATUSES | {"active", "final_review"}):
         raise HTTPException(status_code=409, detail="A Pie Day event is already open. Finish or restart it first.")
 
 
@@ -5270,8 +5271,8 @@ async def create_pie_day_event(request: PieDayCreateEventRequest):
 
 
 async def _start_pie_day_event(event: Dict[str, Any], request: Optional[PieDayStartRequest] = None) -> Dict[str, Any]:
-    if event.get("status") != "not_started":
-        raise HTTPException(status_code=409, detail=f"Pie Day event is {event.get('status')}, not not_started.")
+    if event.get("status") not in PIE_DAY_PRE_START_STATUSES:
+        raise HTTPException(status_code=409, detail=f"Pie Day event is {event.get('status')}, not in a pre-start state.")
     now = datetime.now(timezone.utc).isoformat()
     updates: Dict[str, Any] = {"status": "active", "started_at": now}
     if request:
@@ -5314,7 +5315,7 @@ async def start_pie_day(request: PieDayStartRequest):
         # A finalized event is historical.  It must not block the next Tuesday's
         # event; only an unfinished event can be resumed.
         if event and event.get("status") != "finalized":
-            if event.get("status") != "not_started":
+            if event.get("status") not in PIE_DAY_PRE_START_STATUSES:
                 raise HTTPException(status_code=409, detail="A Pie Day event is already open or finalized.")
             started = await _start_pie_day_event(event, request)
             return await _pie_day_payload(started)
@@ -5368,7 +5369,7 @@ async def update_pie_day_config_alias(request: PieDayCreateEventRequest):
     event = await _current_pie_day_or_409()
     if event.get("status") == "final_review":
         raise HTTPException(status_code=409, detail="Cancel the current Pie Day review before changing the bakery or menu.")
-    if event.get("status") not in {"not_started", "active"}:
+    if event.get("status") not in (PIE_DAY_PRE_START_STATUSES | {"active"}):
         raise HTTPException(status_code=409, detail="The Pie Day configuration is closed.")
     selected_bakery = await _get_pie_day_bakery(request.bakery_id) if request.bakery_id else None
     existing_orders = await _pie_day_orders(event["id"])
@@ -5457,7 +5458,7 @@ async def get_pie_day_menu(event_id: str):
 @api_router.post("/pie-day/{event_id}/menu/save-to-bakery")
 async def save_pie_day_menu_to_bakery(event_id: str):
     event = await _get_pie_day_event(event_id)
-    if event.get("status") not in {"not_started", "active"}:
+    if event.get("status") not in (PIE_DAY_PRE_START_STATUSES | {"active"}):
         raise HTTPException(status_code=409, detail="Save the Pie Day menu only while the event is open.")
     bakery_id = event.get("bakery_id")
     if not bakery_id:
@@ -5487,7 +5488,7 @@ async def add_pie_day_menu_item(event_id: str, item: PieDayMenuItemInput):
     event = await _get_pie_day_event(event_id)
     if event.get("status") == "final_review":
         raise HTTPException(status_code=409, detail="Cancel the current Pie Day review before changing the menu.")
-    if event.get("status") not in {"not_started", "active"}:
+    if event.get("status") not in (PIE_DAY_PRE_START_STATUSES | {"active"}):
         raise HTTPException(status_code=409, detail="The Pie Day menu is closed.")
     if not str(event.get("bakery_name") or "").strip():
         raise HTTPException(status_code=422, detail="Choose a bakery before adding Pie Day menu items.")
@@ -5537,7 +5538,7 @@ async def update_pie_day_menu_item(event_id: str, item_id: str, update: PieDayMe
     event = await _get_pie_day_event(event_id)
     if event.get("status") == "final_review":
         raise HTTPException(status_code=409, detail="Cancel the current Pie Day review before changing the menu.")
-    if event.get("status") not in {"not_started", "active"}:
+    if event.get("status") not in (PIE_DAY_PRE_START_STATUSES | {"active"}):
         raise HTTPException(status_code=409, detail="The Pie Day menu is closed.")
     if not str(event.get("bakery_name") or "").strip():
         raise HTTPException(status_code=422, detail="Choose a bakery before changing Pie Day menu items.")
@@ -5569,7 +5570,7 @@ async def permanently_delete_pie_day_menu_item(event_id: str, item_id: str):
     event = await _get_pie_day_event(event_id)
     if event.get("status") == "final_review":
         raise HTTPException(status_code=409, detail="Cancel the current Pie Day review before removing menu items.")
-    if event.get("status") not in {"not_started", "active"}:
+    if event.get("status") not in (PIE_DAY_PRE_START_STATUSES | {"active"}):
         raise HTTPException(status_code=409, detail="The Pie Day menu is closed.")
     item = await db.pie_day_menu_items.find_one({"id": item_id, "event_id": event_id}, {"_id": 0})
     if not item:
@@ -5642,7 +5643,7 @@ async def import_pie_day_menu(event_id: str, file: UploadFile = File(...)):
     event = await _get_pie_day_event(event_id)
     if event.get("status") == "final_review":
         raise HTTPException(status_code=409, detail="Cancel the current Pie Day review before changing the menu.")
-    if event.get("status") not in {"not_started", "active"}:
+    if event.get("status") not in (PIE_DAY_PRE_START_STATUSES | {"active"}):
         raise HTTPException(status_code=409, detail="The Pie Day menu is closed.")
     if not str(event.get("bakery_name") or "").strip():
         raise HTTPException(status_code=422, detail="Choose a bakery before importing the Pie Day menu.")
@@ -6269,7 +6270,7 @@ async def _restart_pie_day(event_id: str, request: Optional[PieDayCreateEventReq
         raise HTTPException(status_code=409, detail="This Pie Day event is already cancelled.")
     if event.get("status") == "finalized":
         raise HTTPException(status_code=409, detail="A finalized Pie Day event is historical and cannot be restarted.")
-    if event.get("status") in {"not_started", "active", "final_review"}:
+    if event.get("status") in (PIE_DAY_PRE_START_STATUSES | {"active", "final_review"}):
         orders = await _pie_day_orders(event_id)
         for order in orders:
             if order.get("status") not in {"cancelled", "finalized"} and _money(order.get("total_amount", 0)):

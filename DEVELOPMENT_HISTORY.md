@@ -21,6 +21,13 @@ Before making a release from a later working tree, check Git status and commit a
 - **Workflow safety:** Saved-menu persistence uses a menu-only bakery update so contact details are not overwritten. A not-started draft event ID never routes saved-menu edits through event menu endpoints, and dirty drafts block starting, switching bakeries, refreshing, or leaving until saved. Active, final-review, and finalized next-event lifecycle rules remain unchanged.
 - **Verification:** Focused `PieDayAdmin` tests passed (15 tests); the production frontend build compiled successfully; and the safe temporary-database backend verification passed (63 tests, with 3 existing deprecation warnings).
 
+## Legacy Pie Day setup-state compatibility — 2 December 2026
+
+- **Purpose:** Restore compatibility for older Pie Day event records saved with `setup` after the 2.3.7 pre-start chooser flow was introduced.
+- **Affected area:** Legacy pre-start drafts now remain in the chooser flow, with saved-bakery menus editable without opening ordering; an explicit Start Pie Day action starts the existing draft.
+- **Workflow safety:** Loading an old draft and saving its reusable bakery menu do not rewrite its lifecycle or run an automatic database migration. The record stays `setup` until staff explicitly start it, while intentional config and active-menu changes retain their existing route semantics.
+- **Verification:** Focused `PieDayAdmin` tests passed (18 tests); focused temporary-database Pie Day backend tests passed (16 tests); safe verification passed (65 tests, 3 existing deprecation warnings); and `git diff --check` passed.
+
 ## Surface Go checkout and saved Pie Day menu fixes — 2 December 2026
 
 - **Purpose:** Keep the standard ordering canvas usable under the seasonal frame and let the committee maintain reusable bakery items without opening a Pie Day event.
@@ -220,6 +227,19 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.3.8",
+      "releasedOn": "2026-12-02",
+      "major": [],
+      "minor": [
+        {
+          "text": "Old Pie Day pre-start drafts remain editable and startable after an update; JoeRoom does not run an automatic database migration.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.3.7",
       "releasedOn": "2026-12-02",

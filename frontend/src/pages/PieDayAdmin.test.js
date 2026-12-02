@@ -306,6 +306,89 @@ test("keeps the not-started flow chooser-only until a bakery is selected", async
   act(() => root.unmount());
 });
 
+test("treats legacy setup status as the pre-start chooser and saved-menu flow", async () => {
+  pieDayApi.getPieDayStatus.mockResolvedValue({ id: "legacy-draft", status: "setup" });
+  pieDayApi.getPieDayBakeries.mockResolvedValue([makeBakery()]);
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+
+  expect(container.querySelector('[data-testid="pie-day-prestart-chooser"]')).not.toBeNull();
+  expect(container.querySelector('nav[aria-label="Pie Day admin sections"]')).toBeNull();
+  expect(pieDayApi.startPieDay).not.toHaveBeenCalled();
+  expect(pieDayApi.updatePieDayConfig).not.toHaveBeenCalled();
+  await selectBakery(container);
+  expect(container.querySelector('[data-testid="pie-day-prestart-actions"]')).not.toBeNull();
+
+  act(() => container.querySelector('[data-testid="pie-day-edit-menu-btn"]').click());
+  expect(container.querySelector('[data-testid="pie-day-saved-menu-editor"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="pie-day-event-menu-editor"]')).toBeNull();
+  act(() => root.unmount());
+});
+
+test("saves a legacy setup bakery menu without starting Pie Day", async () => {
+  const profile = makeBakery();
+  const savedProfile = { ...profile, menu_items: [{ ...profile.menu_items[0], price: 7 }] };
+  pieDayApi.getPieDayStatus.mockResolvedValue({ id: "legacy-draft", status: "setup" });
+  pieDayApi.getPieDayBakeries.mockResolvedValue([profile]);
+  pieDayApi.savePieDayBakeryMenu.mockResolvedValue(savedProfile);
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+  await selectBakery(container);
+  act(() => container.querySelector('[data-testid="pie-day-edit-menu-btn"]').click());
+  const editButton = Array.from(container.querySelectorAll("button")).find((button) => button.textContent.trim() === "Edit");
+  act(() => editButton.click());
+  const priceInput = Array.from(document.body.querySelectorAll("input")).find((input) => input.value === "6");
+  act(() => setInputValue(priceInput, "7"));
+  const saveItemButton = Array.from(document.body.querySelectorAll("button")).find((button) => button.textContent.trim() === "Save item");
+  await act(async () => {
+    saveItemButton.click();
+    await Promise.resolve();
+  });
+
+  expect(pieDayApi.startPieDay).not.toHaveBeenCalled();
+  expect(pieDayApi.updatePieDayConfig).not.toHaveBeenCalled();
+  await act(async () => {
+    container.querySelector('[data-testid="save-pie-day-saved-menu-btn"]').click();
+    await Promise.resolve();
+  });
+
+  expect(pieDayApi.savePieDayBakeryMenu).toHaveBeenCalledWith("bakery-1", [expect.objectContaining({ id: "saved-item", price: 7 })]);
+  expect(pieDayApi.startPieDay).not.toHaveBeenCalled();
+  expect(pieDayApi.updatePieDayConfig).not.toHaveBeenCalled();
+  act(() => root.unmount());
+});
+
+test("starts a legacy setup event only after the selected bakery action", async () => {
+  const profile = makeBakery();
+  pieDayApi.getPieDayStatus
+    .mockResolvedValueOnce({ id: "legacy-draft", status: "setup" })
+    .mockResolvedValue({ id: "legacy-draft", status: "active", bakery_id: "bakery-1", bakery_name: "Central Bakery" });
+  pieDayApi.getPieDayMenu.mockResolvedValue(profile.menu_items);
+  pieDayApi.getPieDayBakeries.mockResolvedValue([profile]);
+  pieDayApi.startPieDay.mockResolvedValue({ id: "legacy-draft", status: "active", bakery_id: "bakery-1" });
+  const { container, root } = renderAdmin();
+
+  await settleLoad();
+  await selectBakery(container);
+  expect(pieDayApi.startPieDay).not.toHaveBeenCalled();
+  expect(pieDayApi.updatePieDayConfig).not.toHaveBeenCalled();
+
+  await act(async () => {
+    container.querySelector('[data-testid="pie-day-start-btn"]').click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await settleLoad();
+
+  expect(pieDayApi.startPieDay).toHaveBeenCalledWith({ bakery_id: "bakery-1" });
+  expect(pieDayApi.updatePieDayConfig).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("Ordering open");
+  expect(container.querySelector('[data-testid="pie-day-event-menu-editor"]')).not.toBeNull();
+  act(() => root.unmount());
+});
+
 test("shows only Start Pie Day and Edit/View Menu after selecting a saved bakery", async () => {
   pieDayApi.getPieDayStatus.mockResolvedValue({ status: "not_started" });
   pieDayApi.getPieDayBakeries.mockResolvedValue([makeBakery()]);

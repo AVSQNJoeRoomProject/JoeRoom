@@ -213,6 +213,91 @@ def test_bakery_catalogue_reuses_location_menu_when_starting():
         assert started.json()["menu_items"][0]["name"] == "Custard"
 
 
+def test_legacy_setup_event_behaves_as_pre_start_until_explicit_start():
+    reset_database()
+    with TestClient(app) as client:
+        bakery = client.post("/api/pie-day/bakeries", json={
+            "name": "Legacy Bakery",
+            "menu_items": [{"name": "Legacy pie", "price": 5.0}],
+        }).json()
+        draft = client.post("/api/pie-day/events", json={"bakery_id": bakery["id"]})
+        assert draft.status_code == 200, draft.text
+        event_id = draft.json()["id"]
+        run(db.pie_day_events.update_one({"id": event_id}, {"$set": {"status": "setup"}}))
+
+        audit_before_load = run(db.pie_day_audit.find({"event_id": event_id}, {}).to_list(100))
+        current = client.get("/api/pie-day/current")
+        assert current.status_code == 200, current.text
+        assert current.json()["status"] == "setup"
+        assert run(db.pie_day_events.find_one({"id": event_id}))["status"] == "setup"
+        assert len(run(db.pie_day_audit.find({"event_id": event_id}, {}).to_list(100))) == len(audit_before_load)
+
+        saved_menu = client.post(f"/api/pie-day/{event_id}/menu/save-to-bakery")
+        assert saved_menu.status_code == 200, saved_menu.text
+        assert client.get("/api/pie-day/current").json()["status"] == "setup"
+
+        config = client.put("/api/pie-day/config", json={"bakery_id": bakery["id"]})
+        assert config.status_code == 200, config.text
+        assert config.json()["status"] == "setup"
+        assert run(db.pie_day_events.find_one({"id": event_id}))["status"] == "setup"
+
+        started = client.post("/api/pie-day/start", json={"bakery_id": bakery["id"]})
+        assert started.status_code == 200, started.text
+        assert started.json()["status"] == "active"
+        assert started.json()["bakery_id"] == bakery["id"]
+
+
+def test_legacy_setup_menu_mutations_are_explicit_and_open_ordering():
+    reset_database()
+    with TestClient(app) as client:
+        bakery = client.post("/api/pie-day/bakeries", json={
+            "name": "Legacy Menu Bakery",
+            "menu_items": [{"name": "Legacy pie", "price": 5.0}],
+        }).json()
+        draft = client.post("/api/pie-day/events", json={"bakery_id": bakery["id"]})
+        assert draft.status_code == 200, draft.text
+        event_id = draft.json()["id"]
+        item_id = draft.json()["menu_items"][0]["id"]
+
+        run(db.pie_day_events.update_one({"id": event_id}, {"$set": {"status": "setup"}}))
+        assert client.get("/api/pie-day/current").json()["status"] == "setup"
+        assert run(db.pie_day_events.find_one({"id": event_id}))["status"] == "setup"
+
+        added = client.post(f"/api/pie-day/{event_id}/menu", json={"name": "Added pie", "price": 4.0})
+        assert added.status_code == 200, added.text
+        assert client.get("/api/pie-day/current").json()["status"] == "active"
+
+        run(db.pie_day_events.update_one({"id": event_id}, {"$set": {"status": "setup"}}))
+        updated = client.put(f"/api/pie-day/{event_id}/menu/{item_id}", json={"price": 6.0, "reason": "Legacy setup edit"})
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["price"] == 6.0
+        assert client.get("/api/pie-day/current").json()["status"] == "active"
+
+        run(db.pie_day_events.update_one({"id": event_id}, {"$set": {"status": "setup"}}))
+        archived = client.put(f"/api/pie-day/{event_id}/menu/{item_id}", json={"available": False})
+        assert archived.status_code == 200, archived.text
+        assert client.get("/api/pie-day/current").json()["status"] == "active"
+
+        run(db.pie_day_events.update_one({"id": event_id}, {"$set": {"status": "setup"}}))
+        removed = client.delete(f"/api/pie-day/{event_id}/menu/{item_id}/permanent")
+        assert removed.status_code == 200, removed.text
+        assert client.get("/api/pie-day/current").json()["status"] == "active"
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Name", "Price"])
+        sheet.append(["Imported legacy pie", 7.0])
+        output = io.BytesIO()
+        workbook.save(output)
+        run(db.pie_day_events.update_one({"id": event_id}, {"$set": {"status": "setup"}}))
+        imported = client.post(
+            f"/api/pie-day/{event_id}/menu/import",
+            files={"file": ("legacy-menu.xlsx", output.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+        assert imported.status_code == 200, imported.text
+        assert client.get("/api/pie-day/current").json()["status"] == "active"
+
+
 def test_one_off_start_detaches_linked_draft_before_later_menu_mutation():
     reset_database()
     with TestClient(app) as client:
