@@ -6545,8 +6545,8 @@ def _build_tick_transfer_data(
         raise HTTPException(
             status_code=422,
             detail=(
-                "Tick-transfer exports support $0.50 to $5.00 items; every $5.00 item "
-                f"is represented as two $2.50 ticks. Update these items before freezing: {items}."
+                "These recorded prices cannot be transferred in $0.50 steps from $0.50 to $5.00: "
+                f"{items}. Check the original orders. Changing the menu won’t change recorded prices."
             ),
         )
 
@@ -6566,6 +6566,22 @@ def _build_tick_transfer_data(
         )
 
     return employee_billing, order_snapshot
+
+
+async def _billing_transfer_employees() -> List[Dict[str, Any]]:
+    """Read the complete local roster without invoking the side-effecting employee route."""
+    return await db.employees.find({}, {"_id": 0}).to_list()
+
+
+async def _billing_transfer_shout_order_ids(orders: List[Dict[str, Any]]) -> set[str]:
+    """Read the open-order shout-use ledger without ending or updating a shout."""
+    order_ids = [order["id"] for order in orders]
+    if not order_ids:
+        return set()
+    shout_uses = await db.beer_shout_uses.find(
+        {"order_id": {"$in": order_ids}}, {"_id": 0}
+    ).to_list()
+    return {use["order_id"] for use in shout_uses if use.get("order_id")}
 
 
 def _create_tick_transfer_workbook(
@@ -6994,7 +7010,7 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
 
 
 @api_router.get("/billing/cycles/current")
-async def get_current_billing_cycle():
+async def get_current_billing_cycle(check_transfer: bool = False):
     open_orders = await db.orders.find({"exported": False}, {"_id": 0}).to_list(10000)
     open_shout_settlements = await _unexported_beer_shout_settlements()
     open_pie_day_entries = await _unexported_pie_day_ledger_entries()
@@ -7005,7 +7021,31 @@ async def get_current_billing_cycle():
     waiting_shout_total = sum((_to_money(shout["settlement_amount"]) for shout in open_shout_settlements), Decimal("0.00"))
     waiting_pie_day_total = sum((_money(entry.get("amount", 0)) for entry in open_pie_day_entries), Decimal("0.00"))
     waiting_merch_total = sum((_money(row.get("total_amount", 0)) for row in open_merch_purchases), Decimal("0.00"))
-    return {
+    can_freeze = pending_cycle is None and bool(open_orders or open_shout_settlements or open_pie_day_entries or open_merch_purchases)
+    freeze_blocker = None
+    if check_transfer and can_freeze:
+        try:
+            employees = await _billing_transfer_employees()
+            shout_order_ids = await _billing_transfer_shout_order_ids(open_orders)
+            _build_tick_transfer_data(
+                open_orders,
+                employees,
+                shout_order_ids,
+                open_pie_day_entries,
+                open_merch_purchases,
+            )
+        except HTTPException as error:
+            if error.status_code not in {409, 422}:
+                raise
+            freeze_blocker = (
+                error.detail
+                if isinstance(error.detail, str)
+                else "The billing transfer could not be validated."
+            )
+        if freeze_blocker:
+            can_freeze = False
+
+    response = {
         "start_date": start_date,
         "end_date": end_date,
         "orders_waiting": len(open_orders),
@@ -7017,8 +7057,11 @@ async def get_current_billing_cycle():
         "merch_purchases_waiting": len(open_merch_purchases),
         "merch_billing_amount": float(waiting_merch_total),
         "pending_frozen_cycle": _serialize_cycle(pending_cycle) if pending_cycle else None,
-        "can_freeze": pending_cycle is None and bool(open_orders or open_shout_settlements or open_pie_day_entries or open_merch_purchases),
+        "can_freeze": can_freeze,
     }
+    if check_transfer:
+        response["freeze_blocker"] = freeze_blocker
+    return response
 
 
 @api_router.get("/billing/cycles")
@@ -7265,7 +7308,13 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
         if delivery_sent and email_delivery.get("sales_analysis") == "attached"
         else "unavailable"
     )
-    delivery_reason = str(email_delivery.get("reason", "")).replace("\r", " ").replace("\n", " ")[:240]
+    # HTTP headers are latin-1 constrained. Keep a readable diagnostic after a
+    # successful commit even when an email provider returns Unicode text.
+    raw_delivery_reason = str(email_delivery.get("reason", "")).replace("\r", " ").replace("\n", " ")
+    delivery_reason = "".join(
+        character if 32 <= ord(character) < 127 else "?"
+        for character in raw_delivery_reason
+    )[:240]
 
     return StreamingResponse(
         io.BytesIO(transfer_snapshot),

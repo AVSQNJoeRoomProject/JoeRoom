@@ -42,6 +42,93 @@ const saveDownload = (response, fallbackFilename) => {
   window.URL.revokeObjectURL(url);
 };
 
+const unsafeServerText = /<!doctype|<\/?[a-z][^>]*>|traceback\s*\(|stack trace|^\s*file\s+["'][^"']+["'],\s*line\s+\d+/im;
+
+const cleanServerText = (value) => {
+  if (typeof value !== 'string') return '';
+  const text = value.replace(/\s+/g, ' ').trim();
+  return text && !unsafeServerText.test(text) ? text : '';
+};
+
+const formatValidationLocation = (location) => {
+  if (!Array.isArray(location)) return '';
+  return location
+    .filter((part) => !['body', 'query', 'path'].includes(String(part)))
+    .map((part) => cleanServerText(String(part)))
+    .filter(Boolean)
+    .join(' > ');
+};
+
+const formatServerDetail = (detail) => {
+  if (typeof detail === 'string') return cleanServerText(detail);
+  if (!Array.isArray(detail)) return '';
+
+  return detail.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return '';
+    const message = cleanServerText(item.msg);
+    if (!message) return '';
+    const location = formatValidationLocation(item.loc);
+    return location ? `${location}: ${message}` : message;
+  }).filter(Boolean).join('; ');
+};
+
+const readBlobText = (blob) => {
+  if (typeof blob.text === 'function') return blob.text();
+  if (typeof FileReader === 'undefined') return Promise.reject(new Error('Blob text is unavailable'));
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error('Blob text could not be read'));
+    reader.readAsText(blob);
+  });
+};
+
+const getServerErrorDetail = async (error) => {
+  let payload = error?.response?.data;
+  const isBlob = typeof Blob !== 'undefined' && payload instanceof Blob;
+  if (payload && (typeof payload.text === 'function' || isBlob)) {
+    try {
+      payload = JSON.parse((await readBlobText(payload)).trim());
+    } catch (readError) {
+      return '';
+    }
+  }
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload.trim());
+    } catch (readError) {
+      return '';
+    }
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return '';
+  return formatServerDetail(payload.detail);
+};
+
+const combineNoticeDetails = (...details) => {
+  const uniqueDetails = [];
+  details.map(cleanServerText).filter(Boolean).forEach((detail) => {
+    const normalized = detail.toLowerCase();
+    if (!uniqueDetails.some((existing) => existing.toLowerCase() === normalized)) {
+      uniqueDetails.push(detail);
+    }
+  });
+  return uniqueDetails.join(' ');
+};
+
+const freezeBlockerFromCycle = (cycle) => {
+  const rawBlocker = typeof cycle?.freeze_blocker === 'string' ? cycle.freeze_blocker.trim() : '';
+  if (!rawBlocker) return '';
+  return cleanServerText(rawBlocker) || 'JoeRoom reported a freeze blocker. Select Refresh to check the current status.';
+};
+
+const sameOpenPeriod = (previousCycle, nextCycle) => Boolean(
+  previousCycle
+  && !previousCycle.pending_frozen_cycle
+  && !nextCycle.pending_frozen_cycle
+  && previousCycle.start_date === nextCycle.start_date
+  && previousCycle.end_date === nextCycle.end_date
+);
+
 const restoreDialogFocus = (event, targetRef) => {
   event.preventDefault();
   targetRef.current?.focus({ preventScroll: true });
@@ -80,6 +167,29 @@ const BillingStateLayout = ({ children }) => (
   </div>
 );
 
+const BillingInlineNotice = ({ notice, refreshing, onRefresh, disabled }) => {
+  if (!notice) return null;
+
+  return (
+    <div className="flex flex-col gap-3 rounded-control border border-warning/30 bg-warning/10 p-4 text-app-sm text-ink sm:flex-row sm:items-start sm:justify-between" role="alert" aria-live="assertive">
+      <div className="flex min-w-0 items-start gap-3">
+        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
+        <div className="min-w-0">
+          <p className="font-semibold">{notice.title}</p>
+          <p className="mt-1 break-words leading-6">{notice.detail}</p>
+          <p className="mt-2 break-words leading-6 text-muted-foreground">{notice.guidance}</p>
+        </div>
+      </div>
+      {notice.showRefresh && (
+        <Button variant="outline" loading={refreshing} loadingLabel="Refreshing..." disabled={disabled} onClick={onRefresh} className="shrink-0">
+          <RefreshCw aria-hidden="true" />
+          Refresh
+        </Button>
+      )}
+    </div>
+  );
+};
+
 const BillingExport = () => {
   const [currentCycle, setCurrentCycle] = useState(null);
   const [cycles, setCycles] = useState([]);
@@ -97,6 +207,10 @@ const BillingExport = () => {
   const [reconciling, setReconciling] = useState(false);
   const [freezeConfirmOpen, setFreezeConfirmOpen] = useState(false);
   const [reconcileConfirmOpen, setReconcileConfirmOpen] = useState(false);
+  const [billingNotice, setBillingNotice] = useState(null);
+  const [freezeStatusUnknown, setFreezeStatusUnknown] = useState(false);
+  const currentCycleRef = useRef(null);
+  const billingNoticeRef = useRef(null);
   const freezeTriggerRef = useRef(null);
   const reconcileTriggerRef = useRef(null);
   const freezingRef = useRef(false);
@@ -106,20 +220,38 @@ const BillingExport = () => {
   const refreshingRef = useRef(false);
   const navigate = useNavigate();
 
-  const loadBillingData = useCallback(async () => {
+  const loadBillingData = useCallback(async ({ preserveOpenInputs = false } = {}) => {
     try {
       setLoadError(false);
       const [currentResponse, cyclesResponse] = await Promise.all([
-        axios.get(`${API}/billing/cycles/current`),
+        axios.get(`${API}/billing/cycles/current`, { params: { check_transfer: true } }),
         axios.get(`${API}/billing/cycles`),
       ]);
-      setCurrentCycle(currentResponse.data);
+      const previousCycle = currentCycleRef.current;
+      const nextCycle = currentResponse.data;
+      const keepOpenInputs = preserveOpenInputs && sameOpenPeriod(previousCycle, nextCycle);
+      currentCycleRef.current = nextCycle;
+      setCurrentCycle(nextCycle);
       setCycles(cyclesResponse.data);
-      setPeriodStartDate(currentResponse.data.start_date || '');
-      setPeriodEndDate(currentResponse.data.end_date || '');
+      if (!keepOpenInputs) {
+        setPeriodStartDate(nextCycle.start_date || '');
+        setPeriodEndDate(nextCycle.end_date || '');
+        if (previousCycle && !nextCycle.pending_frozen_cycle && !sameOpenPeriod(previousCycle, nextCycle)) {
+          setCycleName('');
+        }
+      }
+      setBillingNotice(null);
+      setFreezeStatusUnknown(false);
     } catch (error) {
       setLoadError(true);
-      toast.error(error.response?.data?.detail || 'Could not load billing cycles');
+      setFreezeStatusUnknown(true);
+      setBillingNotice({
+        title: 'Refresh needed before freezing',
+        detail: 'The billing status could not be confirmed.',
+        guidance: 'Use Refresh to confirm the current cycle. Freeze is disabled until a successful status refresh.',
+        showRefresh: true,
+      });
+      if (!currentCycleRef.current) toast.error('Could not load billing cycles');
     } finally {
       setLoading(false);
     }
@@ -129,12 +261,16 @@ const BillingExport = () => {
     loadBillingData();
   }, [loadBillingData]);
 
+  useEffect(() => {
+    if (billingNotice) billingNoticeRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [billingNotice]);
+
   const refreshBillingData = async () => {
-    if (refreshing || refreshingRef.current) return;
+    if (refreshing || refreshingRef.current || freezing || freezingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
     try {
-      await loadBillingData();
+      await loadBillingData({ preserveOpenInputs: true });
     } finally {
       refreshingRef.current = false;
       setRefreshing(false);
@@ -142,19 +278,72 @@ const BillingExport = () => {
   };
 
   const frozenCycle = currentCycle?.pending_frozen_cycle;
+  const freezeBlocker = freezeBlockerFromCycle(currentCycle);
 
-  const downloadCycleFile = async (cycle, type = 'transfer') => {
+  const checkCurrentCycleOnce = useCallback(async () => {
+    try {
+      const response = await axios.get(`${API}/billing/cycles/current`, { params: { check_transfer: true } });
+      if (!response?.data) return { ok: false, cycle: null };
+      const previousCycle = currentCycleRef.current;
+      const nextCycle = response.data;
+      currentCycleRef.current = nextCycle;
+      setCurrentCycle(nextCycle);
+      if (previousCycle && !nextCycle.pending_frozen_cycle && !sameOpenPeriod(previousCycle, nextCycle)) {
+        setPeriodStartDate(nextCycle.start_date || '');
+        setPeriodEndDate(nextCycle.end_date || '');
+        setCycleName('');
+      }
+      setLoadError(false);
+      setFreezeStatusUnknown(false);
+      return { ok: true, cycle: response.data };
+    } catch (error) {
+      return { ok: false, cycle: null };
+    }
+  }, []);
+
+  const downloadCycleFile = async (cycle, type = 'transfer', recoverStatus = false) => {
     const downloadKey = `${cycle.id}:${type}`;
     if (downloading || downloadingRef.current) return;
     downloadingRef.current = true;
     setDownloading(downloadKey);
+    setBillingNotice(null);
+    let handoffFailed = false;
     try {
       const response = await axios.get(`${API}/billing/cycles/${cycle.id}/${type}`, {
         responseType: 'blob',
       });
-      saveDownload(response, type === 'transfer' ? cycle.transfer_filename : cycle.final_bills_filename);
+      try {
+        saveDownload(response, type === 'transfer' ? cycle.transfer_filename : cycle.final_bills_filename);
+      } catch (handoffError) {
+        handoffFailed = true;
+        throw handoffError;
+      }
     } catch (error) {
-      toast.error('Could not download the cycle snapshot');
+      const detail = await getServerErrorDetail(error);
+      if (!recoverStatus || !handoffFailed) {
+        setBillingNotice({
+          title: recoverStatus ? 'Could not download the frozen copy' : 'Could not download the cycle snapshot',
+          detail: detail || (recoverStatus ? 'The frozen copy could not be downloaded.' : 'The cycle snapshot could not be downloaded.'),
+          guidance: recoverStatus
+            ? 'Use Refresh to confirm the current cycle state before trying Download frozen copy again. JoeRoom did not retry automatically.'
+            : 'Use Refresh to confirm the cycle history before trying again. JoeRoom did not retry automatically.',
+          showRefresh: true,
+        });
+        return;
+      }
+      const statusCheck = await checkCurrentCycleOnce();
+      const pendingFrozenCycle = statusCheck.cycle?.pending_frozen_cycle;
+      const statusBlocker = freezeBlockerFromCycle(statusCheck.cycle);
+      setBillingNotice({
+        title: 'Could not download the frozen copy',
+        detail: combineNoticeDetails(detail, statusBlocker) || 'The workbook download could not start.',
+        guidance: !statusCheck.ok
+          ? 'Select Refresh before trying again. JoeRoom could not confirm the current cycle state.'
+          : pendingFrozenCycle
+            ? 'A pending frozen cycle is still present. Use Refresh to confirm the status, then use Download frozen copy again. JoeRoom did not retry automatically.'
+            : 'No pending frozen cycle was found. Use Refresh to confirm the current cycle state before taking any further action.',
+        showRefresh: true,
+      });
     } finally {
       downloadingRef.current = false;
       setDownloading('');
@@ -162,7 +351,7 @@ const BillingExport = () => {
   };
 
   const freezeCycle = () => {
-    if (!currentCycle?.can_freeze || freezing || freezingRef.current) return;
+    if (!currentCycle?.can_freeze || freezeBlocker || freezeStatusUnknown || refreshing || refreshingRef.current || freezing || freezingRef.current) return;
     if (!periodStartDate || !periodEndDate) {
       toast.error('Choose a billing-period start and end date');
       return;
@@ -175,10 +364,12 @@ const BillingExport = () => {
   };
 
   const confirmFreezeCycle = async () => {
-    if (freezing || freezingRef.current) return;
+    if (!currentCycle?.can_freeze || freezeBlocker || freezeStatusUnknown || refreshing || refreshingRef.current || freezing || freezingRef.current) return;
     freezingRef.current = true;
     setFreezeConfirmOpen(false);
+    setBillingNotice(null);
     setFreezing(true);
+    let handoffFailed = false;
     try {
       const response = await axios.post(
         `${API}/billing/cycles/freeze`,
@@ -189,7 +380,12 @@ const BillingExport = () => {
         },
         { responseType: 'blob' }
       );
-      saveDownload(response, 'Joe Cabinet Tick Transfer.xlsx');
+      try {
+        saveDownload(response, 'Joe Cabinet Tick Transfer.xlsx');
+      } catch (error) {
+        handoffFailed = true;
+        throw error;
+      }
       setCycleName('');
       const emailDelivery = response.headers?.['x-committee-email-delivery'];
       const salesAnalysisDelivery = response.headers?.['x-committee-sales-analysis'];
@@ -202,13 +398,44 @@ const BillingExport = () => {
           : 'Cycle frozen and workbook emailed, but the aggregate Sales Analysis PDF was unavailable');
       } else {
         toast.warning(reason
-          ? `Cycle frozen and workbook downloaded, but the workbook + aggregate PDF email was not sent: ${reason}`
-          : 'Cycle frozen and workbook downloaded, but the workbook + aggregate PDF email could not be sent');
+          ? `Cycle frozen and workbook is available to download, but the workbook + aggregate PDF email was not sent: ${reason}`
+          : 'Cycle frozen and workbook is available to download, but the workbook + aggregate PDF email could not be sent');
       }
       await loadBillingData();
     } catch (error) {
-      const detail = error.response?.data?.detail;
-      toast.error(typeof detail === 'string' ? detail : 'Could not freeze the billing cycle');
+      const detail = await getServerErrorDetail(error);
+      const statusCheck = await checkCurrentCycleOnce();
+      const pendingFrozenCycle = statusCheck.cycle?.pending_frozen_cycle;
+      const statusBlocker = freezeBlockerFromCycle(statusCheck.cycle);
+      if (pendingFrozenCycle) {
+        setBillingNotice({
+          title: handoffFailed ? 'Workbook download needs attention' : 'Freeze outcome needs confirmation',
+          detail: combineNoticeDetails(detail, statusBlocker) || (handoffFailed
+            ? 'The workbook download could not start.'
+            : 'The freeze request was not confirmed.'),
+          guidance: 'A pending frozen cycle is present. Use Download frozen copy below. Do not submit Freeze again.',
+          showRefresh: true,
+        });
+      } else if (statusCheck.ok) {
+        setBillingNotice({
+          title: handoffFailed ? 'Workbook download needs attention' : 'Could not freeze the billing cycle',
+          detail: combineNoticeDetails(detail, statusBlocker) || (handoffFailed
+            ? 'The workbook download could not start.'
+            : 'The billing cycle was not frozen.'),
+          guidance: `The cycle is still open. Your selected dates and cycle name are still here. ${statusBlocker ? 'Resolve the reason above, then ' : ''}use Refresh to confirm the current status before submitting again.`,
+          showRefresh: true,
+        });
+      } else {
+        setBillingNotice({
+          title: 'Could not confirm the billing cycle status',
+          detail: detail || (handoffFailed
+            ? 'The workbook download could not start.'
+            : 'The freeze request did not complete cleanly.'),
+          guidance: 'Select Refresh before taking any further action. Do not submit Freeze again until JoeRoom shows the current cycle state.',
+          showRefresh: true,
+        });
+        setFreezeStatusUnknown(true);
+      }
     } finally {
       freezingRef.current = false;
       setFreezing(false);
@@ -301,9 +528,18 @@ const BillingExport = () => {
     : '';
   const currentStatus = frozenCycle
     ? { variant: 'warning', label: 'Frozen, awaiting final totals' }
+    : freezeStatusUnknown || freezeBlocker
+      ? { variant: 'warning', label: 'Needs attention' }
     : currentCycle?.can_freeze
       ? { variant: 'primary', label: 'Open cycle' }
       : { variant: 'neutral', label: 'Ready for next cycle' };
+
+  const inlineNotice = billingNotice || (freezeBlocker ? {
+    title: 'Freeze needs attention',
+    detail: freezeBlocker,
+    guidance: 'Resolve the reason above, then use Refresh to check the current cycle. Freeze stays disabled while this blocker is present.',
+    showRefresh: true,
+  } : null);
 
   const historyRows = useMemo(() => cycles || [], [cycles]);
 
@@ -347,7 +583,7 @@ const BillingExport = () => {
               </p>
             </div>
           </div>
-          <Button variant="outline" loading={refreshing} loadingLabel="Refreshing..." onClick={refreshBillingData}>
+          <Button variant="outline" loading={refreshing} loadingLabel="Refreshing..." disabled={freezing} onClick={refreshBillingData}>
             <RefreshCw aria-hidden="true" />
             Refresh
           </Button>
@@ -401,6 +637,10 @@ const BillingExport = () => {
             </div>
           </div>
 
+          <div ref={billingNoticeRef}>
+            <BillingInlineNotice notice={inlineNotice} refreshing={refreshing} disabled={freezing} onRefresh={refreshBillingData} />
+          </div>
+
           <div className="mt-5 grid gap-3 sm:grid-cols-3">
             <MetricTile label="Waiting orders" value={currentCycle?.orders_waiting || 0} />
             <MetricTile label="Waiting value" value={<Currency value={currentCycle?.total_amount} />} tone="success" />
@@ -420,7 +660,7 @@ const BillingExport = () => {
                 variant="outline"
                 loading={downloading === `${frozenCycle.id}:transfer`}
                 loadingLabel="Downloading..."
-                onClick={() => downloadCycleFile(frozenCycle)}
+                onClick={() => downloadCycleFile(frozenCycle, 'transfer', true)}
                 className="shrink-0"
               >
                 <Download aria-hidden="true" />
@@ -447,7 +687,7 @@ const BillingExport = () => {
                   <span className="mb-2 block">Cycle name <span className="font-normal text-muted-foreground">(optional)</span></span>
                   <Input value={cycleName} onChange={(event) => setCycleName(event.target.value)} maxLength={100} placeholder="For example, August cycle" />
                 </label>
-                <Button ref={freezeTriggerRef} data-testid="generate-export-btn" type="button" loading={freezing} loadingLabel="Freezing..." disabled={!currentCycle?.can_freeze} onClick={freezeCycle} className="shrink-0">
+                <Button ref={freezeTriggerRef} data-testid="generate-export-btn" type="button" loading={freezing} loadingLabel="Freezing..." disabled={!currentCycle?.can_freeze || Boolean(freezeBlocker) || freezeStatusUnknown || refreshing} onClick={freezeCycle} className="shrink-0">
                   <Download aria-hidden="true" />
                   Freeze and download ticks
                 </Button>

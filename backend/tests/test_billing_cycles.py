@@ -13,6 +13,9 @@ from openpyxl import Workbook, load_workbook
 # Select an isolated SQLite file before importing the application modules.
 TEST_DB_PATH = Path(tempfile.gettempdir()) / f"joeroom-billing-{uuid.uuid4()}.db"
 os.environ["JOE_ROOM_DB_PATH"] = str(TEST_DB_PATH)
+TEST_LOCALAPPDATA = Path(tempfile.mkdtemp(prefix="joeroom-billing-localappdata-"))
+os.environ["LOCALAPPDATA"] = str(TEST_LOCALAPPDATA)
+os.environ["PYTHON_DOTENV_DISABLED"] = "true"
 
 from fastapi.testclient import TestClient  # noqa: E402
 from database import create_db_and_tables, db  # noqa: E402
@@ -50,6 +53,8 @@ def reset_database():
         db.export_history,
         db.inventory_history,
         db.orders,
+        db.pie_day_ledger_entries,
+        db.merch_purchases,
         db.menu_items,
         db.employees,
         db.settings,
@@ -193,6 +198,172 @@ def test_billing_period_defaults_from_the_previous_freeze_and_can_be_edited():
         newest_cycle = client.get("/api/billing/cycles").json()[0]
         assert newest_cycle["start_date"] == "2026-06-09"
         assert newest_cycle["end_date"] == "2026-06-30"
+
+
+def test_current_billing_cycle_transfer_check_validates_without_writing_or_freezing():
+    reset_database()
+    with TestClient(app) as client:
+        assert client.post("/api/setup", json={"committee_pin": "1234"}).status_code == 200
+        employee, snack, five_dollar_item = create_employee_and_menu(client)
+        inactive_employee = client.post("/api/employees", json={
+            "service_number": "T-003",
+            "first_name": "Inactive",
+            "last_name": "Relevant",
+            "display_name": "Inactive Relevant",
+        }).json()
+        shouter = client.post("/api/employees", json={
+            "service_number": "S-003",
+            "first_name": "Casey",
+            "last_name": "Shouter",
+            "display_name": "Casey Shouter",
+        }).json()
+        beer = create_beer_shout_menu_item(client)
+
+        normal_order = client.post("/api/orders", json={
+            "employee_id": employee["id"],
+            "items": [
+                {"menu_item_id": snack["id"], "quantity": 1},
+                {"menu_item_id": five_dollar_item["id"], "quantity": 1},
+            ],
+        })
+        assert normal_order.status_code == 200, normal_order.text
+        shout = start_beer_shout(client, shouter["id"])
+        shouted_order = use_beer_shout(client, shout["id"], employee["id"], beer["id"])
+        inactive_order = client.post("/api/orders", json={
+            "employee_id": inactive_employee["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        })
+        assert inactive_order.status_code == 200, inactive_order.text
+        run(db.employees.update_one(
+            {"id": inactive_employee["id"]}, {"$set": {"active": False}}
+        ))
+
+        before_state = {
+            "orders": {
+                order["id"]: order
+                for order in run(db.orders.find({}, {"_id": 0}).to_list())
+            },
+            "employees": {
+                employee["id"]: employee
+                for employee in run(db.employees.find({}, {"_id": 0}).to_list())
+            },
+            "shout": run(db.beer_shouts.find_one({"id": shout["id"]}, {"_id": 0})),
+        }
+
+        default_response = client.get("/api/billing/cycles/current")
+        assert default_response.status_code == 200, default_response.text
+        assert "freeze_blocker" not in default_response.json()
+        assert default_response.json()["can_freeze"] is True
+
+        checked = client.get("/api/billing/cycles/current", params={"check_transfer": True})
+        assert checked.status_code == 200, checked.text
+        body = checked.json()
+        assert body["can_freeze"] is True
+        assert body["freeze_blocker"] is None
+        assert body["orders_waiting"] == 3
+        assert body["total_amount"] == 10.0
+        assert body["pending_frozen_cycle"] is None
+
+        after_state = {
+            "orders": {
+                order["id"]: order
+                for order in run(db.orders.find({}, {"_id": 0}).to_list())
+            },
+            "employees": {
+                employee["id"]: employee
+                for employee in run(db.employees.find({}, {"_id": 0}).to_list())
+            },
+            "shout": run(db.beer_shouts.find_one({"id": shout["id"]}, {"_id": 0})),
+        }
+        assert after_state == before_state
+        assert run(db.billing_cycles.count_documents({})) == 0
+        assert normal_order.json()["exported"] is False
+        assert shouted_order["exported"] is False
+        assert inactive_order.json()["exported"] is False
+
+
+def test_current_billing_cycle_transfer_check_reports_duplicate_names_without_freezing():
+    reset_database()
+    with TestClient(app) as client:
+        assert client.post("/api/setup", json={"committee_pin": "1234"}).status_code == 200
+        employee, snack, _ = create_employee_and_menu(client)
+        duplicate = client.post("/api/employees", json={
+            "service_number": "T-004",
+            "first_name": "Taylor",
+            "last_name": "Tester",
+            "display_name": employee["display_name"],
+        })
+        assert duplicate.status_code == 200, duplicate.text
+        order = client.post("/api/orders", json={
+            "employee_id": employee["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        })
+        assert order.status_code == 200, order.text
+
+        checked = client.get("/api/billing/cycles/current", params={"check_transfer": True})
+        assert checked.status_code == 200, checked.text
+        body = checked.json()
+        assert body["can_freeze"] is False
+        assert "duplicate employee names" in body["freeze_blocker"].lower()
+        assert "print bills" in body["freeze_blocker"].lower()
+        assert run(db.billing_cycles.count_documents({})) == 0
+        assert run(db.orders.find_one({"id": order.json()["id"]}, {"_id": 0}))["exported"] is False
+
+
+def test_current_billing_cycle_transfer_check_reports_recorded_unsupported_price_without_freezing():
+    reset_database()
+    with TestClient(app) as client:
+        assert client.post("/api/setup", json={"committee_pin": "1234"}).status_code == 200
+        employee, _, _ = create_employee_and_menu(client)
+        unsupported_item = client.post("/api/menu-items", json={
+            "name": "Historical Price Item",
+            "category": "Misc",
+            "price_group": "$1.25",
+            "price": 1.25,
+            "current_stock": 20,
+            "reorder_level": 2,
+        })
+        assert unsupported_item.status_code == 200, unsupported_item.text
+        order = client.post("/api/orders", json={
+            "employee_id": employee["id"],
+            "items": [{"menu_item_id": unsupported_item.json()["id"], "quantity": 1}],
+        })
+        assert order.status_code == 200, order.text
+
+        checked = client.get("/api/billing/cycles/current", params={"check_transfer": True})
+        assert checked.status_code == 200, checked.text
+        body = checked.json()
+        message = body["freeze_blocker"]
+        assert body["can_freeze"] is False
+        assert "recorded prices" in message.lower()
+        assert "$0.50" in message
+        assert "$5.00" in message
+        assert "changing the menu" in message.lower()
+        assert "1.25" in message
+        assert run(db.billing_cycles.count_documents({})) == 0
+        assert run(db.orders.find_one({"id": order.json()["id"]}, {"_id": 0}))["exported"] is False
+
+
+def test_freeze_download_survives_unicode_committee_delivery_reason(monkeypatch):
+    reset_database()
+
+    async def fake_send_billing_cycle_email(*args, **kwargs):
+        return {"sent": False, "reason": "Comité: email 😀 failed"}
+
+    monkeypatch.setattr(server, "_send_billing_cycle_email", fake_send_billing_cycle_email)
+    with TestClient(app) as client:
+        assert client.post("/api/setup", json={"committee_pin": "1234"}).status_code == 200
+        employee, snack, _ = create_employee_and_menu(client)
+        order = client.post("/api/orders", json={
+            "employee_id": employee["id"],
+            "items": [{"menu_item_id": snack["id"], "quantity": 1}],
+        })
+        assert order.status_code == 200, order.text
+
+        frozen = client.post("/api/billing/cycles/freeze", json={})
+        assert frozen.status_code == 200, frozen.text
+        assert frozen.headers["x-committee-email-delivery-reason"] == "Comit?: email ? failed"
+        assert run(db.billing_cycles.count_documents({})) == 1
 
 
 def test_data_backup_transfer_kit_and_restore_keep_a_safety_copy():

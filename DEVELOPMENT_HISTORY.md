@@ -14,6 +14,13 @@ dist\JoeRoom Setup 1.0.1-beta.3.exe
 
 Before making a release from a later working tree, check Git status and commit any intended source and documentation changes. Do not commit databases, backups, OAuth files, tokens, generated installers, or real billing workbooks.
 
+## Billing cycle freeze check — 23 December 2026
+
+- Billing Cycles now explains common blockers before staff try to freeze.
+- Failed freezes carry a clear reason, while the read-only check leaves saved workbooks, exports, and balances unchanged.
+- No automatic retry runs. Download headers protect the saved workbook response from unsafe text.
+- Verification passed with 15 frontend tests in two focused billing suites, including existing local tests, and the production frontend build compiled. The main safe backend verification passed with 69 tests and 3 existing deprecation warnings.
+
 ## Pie Day chooser and saved-menu draft workflow — 2 December 2026
 
 - **Purpose:** Make the pre-start Pie Day path begin with one clear saved-bakery choice, then separate starting the event from reviewing the reusable menu.
@@ -227,6 +234,19 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.3.9",
+      "releasedOn": "2026-12-23",
+      "major": [],
+      "minor": [
+        {
+          "text": "Billing Cycles now shows what blocks a freeze and helps you download the saved workbook if the first download is interrupted.",
+          "type": "bug",
+          "origin": "user",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.3.8",
       "releasedOn": "2026-12-02",
