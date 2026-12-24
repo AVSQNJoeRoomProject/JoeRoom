@@ -32,16 +32,6 @@
   z-index: 1;
 }
 
-/* The seasonal banner is a sibling above the ordering workspace. Its height
-   must be deducted from the fixed-height POS canvas or the cart footer can be
-   clipped below the Surface Go viewport. */
-:root[data-theme="christmas"] .ordering-screen-root > .page-container,
-:root[data-theme="halloween"] .ordering-screen-root > .page-container,
-:root[data-theme="matariki"] .ordering-screen-root > .page-container {
-  height: calc(100% - 4.5rem) !important;
-  min-height: 0 !important;
-}
-
 .theme-decor {
   --theme-decor-glow: var(--primary);
   --theme-decor-grid: var(--primary);
@@ -833,6 +823,262 @@
   .theme-decor,
   .theme-banner {
     display: none;
+  }
+}
+
+/* Easter follows the 2.3.9 immersive composition and the Easter token palette
+   from index.css: soft paper, berry pink, mint, peach, and autumn leaf tones. */
+:root[data-theme="easter"] .theme-decor {
+  --theme-decor-glow: 172 77 125;
+  --theme-decor-grid: 235 245 239;
+  --theme-decor-line: 172 77 125;
+  --theme-decor-warm: 255 226 186;
+  --theme-decor-dark: 67 83 73;
+}
+
+:root[data-theme="easter"] .theme-banner {
+  --theme-decor-line: 172 77 125;
+  --theme-decor-dark: 67 83 73;
+  display: flex;
+  width: calc(100% - 2rem);
+  max-width: var(--surface-width);
+  min-height: 5.25rem;
+  margin: 0.35rem auto 0;
+  align-items: flex-start;
+  justify-content: center;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: rgb(67 83 73);
+  overflow: visible;
+}
+
+:root[data-theme="easter"] .theme-banner__mark {
+  display: none;
+}
+
+:root[data-theme="easter"] .theme-banner__copy {
+  z-index: 3;
+  min-width: 10rem;
+  margin-top: 2.12rem;
+  border: 1px solid rgb(228 205 194 / 0.95);
+  border-radius: 999px;
+  padding: 0.25rem 1.25rem 0.3rem;
+  background: rgb(255 253 247 / 0.97);
+  box-shadow: 0 0.2rem 0.55rem rgb(67 83 73 / 0.14);
+  text-align: center;
+}
+
+:root[data-theme="easter"] .theme-banner__label {
+  color: rgb(172 77 125);
+  font-size: 0.7rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+:root[data-theme="easter"] .theme-banner__label::before {
+  content: "Happy Easter";
+}
+
+:root[data-theme="easter"] .theme-banner__detail {
+  display: none;
+}
+
+:root[data-theme="easter"] .theme-decor__field {
+  inset: 0;
+  background:
+    linear-gradient(135deg, rgb(172 77 125 / 0.035) 25%, transparent 25% 75%, rgb(0 126 108 / 0.035) 75%) 0 0 / 4.5rem 4.5rem,
+    radial-gradient(ellipse at 7% 3%, rgb(235 245 239 / 0.94), transparent 24rem),
+    radial-gradient(ellipse at 93% 96%, rgb(255 226 186 / 0.54), transparent 25rem),
+    rgb(251 247 238);
+}
+
+:root[data-theme="easter"] .theme-decor__field::before {
+  inset: 0;
+  background:
+    radial-gradient(circle at 12% 18%, rgb(172 77 125 / 0.16) 0 0.13rem, transparent 0.2rem),
+    radial-gradient(circle at 28% 72%, rgb(167 215 189 / 0.28) 0 0.24rem, transparent 0.31rem),
+    radial-gradient(circle at 55% 24%, rgb(230 128 119 / 0.18) 0 0.22rem, transparent 0.29rem),
+    radial-gradient(circle at 78% 78%, rgb(173 157 215 / 0.2) 0 0.22rem, transparent 0.3rem),
+    radial-gradient(circle at 92% 22%, rgb(255 226 186 / 0.42) 0 0.18rem, transparent 0.25rem);
+  background-size: 14rem 13rem, 18rem 15rem, 20rem 17rem, 17rem 14rem, 23rem 18rem;
+  opacity: 0.78;
+}
+
+:root[data-theme="easter"] .theme-decor__field::after {
+  inset: 0;
+  background:
+    linear-gradient(45deg, transparent 0 47%, rgb(172 77 125 / 0.055) 48% 52%, transparent 53%) 0 0 / 4.5rem 4.5rem,
+    linear-gradient(-45deg, transparent 0 47%, rgb(0 126 108 / 0.05) 48% 52%, transparent 53%) 2.25rem 0 / 4.5rem 4.5rem;
+  mask-image: linear-gradient(to bottom, black, transparent 95%);
+  opacity: 0.68;
+}
+
+:root[data-theme="easter"] .theme-decor__seasonal {
+  inset: 0 0 auto;
+  top: 0.35rem;
+  display: block;
+  height: 5.25rem;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 2px solid rgb(172 77 125 / 0.42);
+  border-radius: 0;
+  background:
+    radial-gradient(ellipse at 7% -12%, rgb(235 245 239 / 0.94) 0 19%, transparent 20%),
+    radial-gradient(ellipse at 93% -10%, rgb(255 226 186 / 0.86) 0 18%, transparent 19%),
+    repeating-linear-gradient(135deg, rgb(172 77 125 / 0.045) 0 0.55rem, transparent 0.55rem 1.1rem),
+    linear-gradient(to bottom, rgb(255 253 247) 0 70%, rgb(247 239 228) 71% 100%);
+}
+
+:root[data-theme="easter"] .theme-decor__seasonal::before {
+  top: 0.48rem;
+  right: 0.85rem;
+  left: 0.85rem;
+  width: auto;
+  height: 3.9rem;
+  border-top: 2px solid rgb(67 83 73 / 0.3);
+  border-radius: 50%;
+  background:
+    linear-gradient(26deg, transparent 0 48%, rgb(67 83 73 / 0.42) 49% 51%, transparent 52%) 0 0 / 3.7rem 3rem repeat-x,
+    radial-gradient(ellipse 0.72rem 0.42rem at 4% 56%, rgb(183 94 75) 0 70%, transparent 74%),
+    radial-gradient(ellipse 0.64rem 0.38rem at 8% 37%, rgb(172 77 125) 0 70%, transparent 74%),
+    radial-gradient(ellipse 0.7rem 0.4rem at 18% 25%, rgb(167 215 189) 0 70%, transparent 74%),
+    radial-gradient(ellipse 0.64rem 0.38rem at 88% 31%, rgb(230 128 119) 0 70%, transparent 74%),
+    radial-gradient(ellipse 0.72rem 0.42rem at 94% 56%, rgb(183 94 75) 0 70%, transparent 74%),
+    radial-gradient(ellipse 0.62rem 0.38rem at 82% 23%, rgb(173 157 215) 0 70%, transparent 74%);
+  opacity: 0.96;
+}
+
+:root[data-theme="easter"] .theme-decor__seasonal::after {
+  top: 1.02rem;
+  right: 1.05rem;
+  left: 1.05rem;
+  width: auto;
+  height: 3.25rem;
+  background:
+    repeating-linear-gradient(148deg, transparent 0 0.42rem, rgb(255 253 247 / 0.7) 0.43rem 0.5rem, transparent 0.51rem 0.88rem),
+    radial-gradient(ellipse 0.62rem 0.9rem at 5% 58%, rgb(172 77 125) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.62rem 0.9rem at 17% 37%, rgb(230 128 119) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.62rem 0.9rem at 29% 58%, rgb(255 226 186) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.62rem 0.9rem at 41% 37%, rgb(167 215 189) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.62rem 0.9rem at 59% 58%, rgb(173 157 215) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.62rem 0.9rem at 71% 37%, rgb(172 77 125) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.62rem 0.9rem at 83% 58%, rgb(183 94 75) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.62rem 0.9rem at 95% 37%, rgb(167 215 189) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.62rem 0.9rem at 5% 58%, transparent 0 0.42rem, rgb(255 253 247 / 0.82) 0.45rem 0.52rem, transparent 0.54rem),
+    radial-gradient(ellipse 0.62rem 0.9rem at 29% 58%, transparent 0 0.42rem, rgb(255 253 247 / 0.82) 0.45rem 0.52rem, transparent 0.54rem),
+    radial-gradient(ellipse 0.62rem 0.9rem at 59% 58%, transparent 0 0.42rem, rgb(255 253 247 / 0.82) 0.45rem 0.52rem, transparent 0.54rem),
+    radial-gradient(ellipse 0.62rem 0.9rem at 83% 58%, transparent 0 0.42rem, rgb(255 253 247 / 0.82) 0.45rem 0.52rem, transparent 0.54rem),
+    radial-gradient(circle at 17% 34%, rgb(255 253 247 / 0.95) 0 0.11rem, transparent 0.14rem),
+    radial-gradient(circle at 41% 34%, rgb(255 253 247 / 0.95) 0 0.11rem, transparent 0.14rem),
+    radial-gradient(circle at 71% 34%, rgb(255 253 247 / 0.95) 0 0.11rem, transparent 0.14rem),
+    radial-gradient(circle at 95% 34%, rgb(255 253 247 / 0.95) 0 0.11rem, transparent 0.14rem);
+  opacity: 0.99;
+}
+
+:root[data-theme="easter"] .theme-decor__edge {
+  inset: 0;
+  display: block;
+  overflow: visible;
+  border: 0.68rem solid transparent;
+  border-image: repeating-linear-gradient(
+    135deg,
+    rgb(172 77 125) 0 0.62rem,
+    rgb(255 253 247) 0.62rem 1.24rem,
+    rgb(167 215 189) 1.24rem 1.86rem,
+    rgb(255 226 186) 1.86rem 2.48rem,
+    rgb(173 157 215) 2.48rem 3.1rem
+  ) 14;
+  background:
+    linear-gradient(135deg, rgb(172 77 125 / 0.035) 25%, transparent 25% 75%, rgb(0 126 108 / 0.035) 75%) 0 0 / 3.2rem 3.2rem,
+    radial-gradient(circle at 7% 22%, rgb(255 226 186 / 0.42) 0 0.18rem, transparent 0.24rem),
+    radial-gradient(circle at 94% 34%, rgb(167 215 189 / 0.45) 0 0.18rem, transparent 0.24rem);
+  mask-image: none;
+  opacity: 0.96;
+}
+
+:root[data-theme="easter"] .theme-decor__edge::before {
+  bottom: 0.25rem;
+  left: 0.5rem;
+  width: 8.4rem;
+  height: 4.8rem;
+  background:
+    linear-gradient(145deg, transparent 0 48%, rgb(67 83 73 / 0.46) 49% 51%, transparent 52%) 0 0 / 2rem 100%,
+    radial-gradient(ellipse 0.72rem 0.42rem at 14% 70%, rgb(183 94 75) 0 70%, transparent 74%),
+    radial-gradient(ellipse 0.68rem 0.4rem at 28% 46%, rgb(230 128 119) 0 70%, transparent 74%),
+    radial-gradient(ellipse 0.72rem 0.42rem at 45% 65%, rgb(172 77 125) 0 70%, transparent 74%),
+    radial-gradient(ellipse 0.66rem 0.4rem at 62% 34%, rgb(167 215 189) 0 70%, transparent 74%),
+    radial-gradient(ellipse 0.72rem 0.42rem at 82% 58%, rgb(183 94 75) 0 70%, transparent 74%);
+  transform: rotate(-7deg);
+  opacity: 0.95;
+}
+
+:root[data-theme="easter"] .theme-decor__edge::after {
+  right: 0.55rem;
+  bottom: 0.2rem;
+  width: 8.8rem;
+  height: 4.9rem;
+  background:
+    radial-gradient(ellipse 0.58rem 0.84rem at 14% 62%, rgb(172 77 125) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.58rem 0.84rem at 35% 38%, rgb(255 226 186) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.58rem 0.84rem at 58% 62%, rgb(173 157 215) 0 76%, transparent 78%),
+    radial-gradient(ellipse 0.58rem 0.84rem at 80% 38%, rgb(167 215 189) 0 76%, transparent 78%),
+    linear-gradient(155deg, transparent 0 48%, rgb(67 83 73 / 0.4) 49% 51%, transparent 52%) 0 0 / 3.6rem 100%;
+  transform: rotate(7deg);
+  opacity: 0.94;
+}
+
+@media (max-width: 639px) {
+  :root[data-theme="christmas"] .theme-banner,
+  :root[data-theme="halloween"] .theme-banner,
+  :root[data-theme="matariki"] .theme-banner,
+  :root[data-theme="easter"] .theme-banner {
+    flex-basis: 4.65rem;
+    height: 4.65rem;
+    min-height: 4.65rem;
+    max-height: 4.65rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__seasonal,
+  :root[data-theme="halloween"] .theme-decor__seasonal,
+  :root[data-theme="matariki"] .theme-decor__seasonal,
+  :root[data-theme="easter"] .theme-decor__seasonal {
+    top: 0.35rem;
+    height: 4.65rem;
+  }
+
+  :root[data-theme="easter"] .theme-banner__copy {
+    min-width: 8.7rem;
+    margin-top: 1.85rem;
+    padding-inline: 0.8rem;
+  }
+}
+
+@media (max-height: 860px) and (min-width: 640px) {
+  :root[data-theme="christmas"] .theme-banner,
+  :root[data-theme="halloween"] .theme-banner,
+  :root[data-theme="matariki"] .theme-banner,
+  :root[data-theme="easter"] .theme-banner {
+    flex-basis: 4.1rem;
+    height: 4.1rem;
+    min-height: 4.1rem;
+    max-height: 4.1rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__seasonal,
+  :root[data-theme="halloween"] .theme-decor__seasonal,
+  :root[data-theme="matariki"] .theme-decor__seasonal,
+  :root[data-theme="easter"] .theme-decor__seasonal {
+    top: 0.35rem;
+    height: 4.1rem;
+  }
+
+  :root[data-theme="easter"] .theme-banner__copy {
+    margin-top: 1.45rem;
   }
 }
 
@@ -2100,5 +2346,259 @@
   .theme-decor,
   .theme-banner {
     display: none;
+  }
+}
+
+/* Apply the flow contract after the legacy motif declarations so the
+   original holiday artwork keeps its proportions without pushing into page
+   content. */
+:root[data-theme="christmas"] .theme-banner,
+:root[data-theme="halloween"] .theme-banner,
+:root[data-theme="matariki"] .theme-banner,
+:root[data-theme="easter"] .theme-banner {
+  flex: 0 0 5.25rem;
+  flex-shrink: 0;
+  height: 5.25rem;
+  min-height: 5.25rem;
+  max-height: 5.25rem;
+  pointer-events: none;
+  user-select: none;
+}
+
+:root[data-theme="christmas"] .theme-decor__seasonal,
+:root[data-theme="halloween"] .theme-decor__seasonal,
+:root[data-theme="matariki"] .theme-decor__seasonal,
+:root[data-theme="easter"] .theme-decor__seasonal {
+  top: 0.35rem;
+  width: auto;
+  height: 5.25rem;
+  pointer-events: none;
+}
+
+:root[data-theme="christmas"] .theme-banner::after,
+:root[data-theme="halloween"] .theme-banner::after,
+:root[data-theme="matariki"] .theme-banner::after,
+:root[data-theme="easter"] .theme-banner::after {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  :root[data-theme="christmas"] .theme-banner,
+  :root[data-theme="halloween"] .theme-banner,
+  :root[data-theme="matariki"] .theme-banner,
+  :root[data-theme="easter"] .theme-banner {
+    flex-basis: 4.65rem;
+    height: 4.65rem;
+    min-height: 4.65rem;
+    max-height: 4.65rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__seasonal,
+  :root[data-theme="halloween"] .theme-decor__seasonal,
+  :root[data-theme="matariki"] .theme-decor__seasonal,
+  :root[data-theme="easter"] .theme-decor__seasonal {
+    top: 0.35rem;
+    height: 4.65rem;
+  }
+}
+
+@media (max-height: 860px) and (min-width: 640px) {
+  :root[data-theme="christmas"] .theme-banner,
+  :root[data-theme="halloween"] .theme-banner,
+  :root[data-theme="matariki"] .theme-banner,
+  :root[data-theme="easter"] .theme-banner {
+    flex-basis: 4.1rem;
+    height: 4.1rem;
+    min-height: 4.1rem;
+    max-height: 4.1rem;
+  }
+
+  :root[data-theme="christmas"] .theme-decor__seasonal,
+  :root[data-theme="halloween"] .theme-decor__seasonal,
+  :root[data-theme="matariki"] .theme-decor__seasonal,
+  :root[data-theme="easter"] .theme-decor__seasonal {
+    top: 0.35rem;
+    height: 4.1rem;
+  }
+}
+
+/*
+ * Ordering uses a bounded flex layout at desktop and a vertically scrollable flow on
+ * narrow/short screens. The cart panel keeps its footer outside its scroll
+ * region, so submit remains reachable while line items grow.
+ */
+.ordering-screen-root {
+  display: flex;
+  height: 100dvh;
+  min-height: 100dvh;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.ordering-screen-root > .ordering-screen-container {
+  width: 100%;
+  max-width: none;
+  min-height: 0 !important;
+  height: auto !important;
+  flex: 1 1 auto;
+  padding: 0 !important;
+}
+
+.ordering-screen-shell {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  background: rgb(var(--canvas));
+}
+
+.ordering-screen-header {
+  flex: 0 0 auto;
+}
+
+.ordering-screen-body {
+  display: flex;
+  flex-direction: row;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.ordering-screen-menu {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ordering-screen-menu-content {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ordering-screen-employee-name {
+  min-width: min(9rem, 100%);
+  flex: 1 1 9rem;
+}
+
+.ordering-screen-filter-row {
+  min-width: 0;
+}
+
+.ordering-screen-filter-row > * {
+  min-width: 0;
+}
+
+.ordering-screen-toolbar {
+  flex: 0 0 auto;
+}
+
+.ordering-screen-menu-scroll {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ordering-screen-mobile-cart {
+  flex: 0 0 auto;
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.ordering-screen-cart {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ordering-cart-panel {
+  min-height: 0;
+}
+
+.ordering-cart-items,
+.ordering-cart-footer {
+  min-height: 0;
+}
+
+.ordering-cart-items {
+  flex: 1 1 auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ordering-cart-footer {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 1023px) {
+  .ordering-screen-body {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+  }
+
+  .ordering-screen-cart {
+    display: none;
+  }
+}
+
+@media (min-width: 740px) and (max-width: 1023px) {
+  .ordering-screen-filter-row--mobile {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+  }
+}
+
+/*
+ * Short POS surfaces keep the toolbar and catalog in one scroll surface while
+ * the mobile cart or desktop checkout panel remains visible.
+ */
+@media (max-height: 700px) {
+  .ordering-screen-root {
+    height: 100dvh;
+    max-height: 100dvh;
+    min-height: 100dvh;
+    overflow-y: auto;
+  }
+
+  .ordering-screen-root > .ordering-screen-container {
+    min-height: 0 !important;
+    height: auto !important;
+  }
+
+  .ordering-screen-shell {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .ordering-screen-body {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  /* Keep checkout outside the scroll surface so short touch screens can
+     reach the catalog without losing View cart or Submit order. */
+  .ordering-screen-menu-content {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ordering-screen-menu-scroll {
+    min-height: 8.75rem;
+    flex: 0 0 auto;
+    overflow: visible;
   }
 }

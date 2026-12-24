@@ -5,17 +5,21 @@ import io
 import os
 import tempfile
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 os.environ["JOE_ROOM_DB_PATH"] = str(
     Path(tempfile.gettempdir()) / f"joeroom-new-workflows-{uuid.uuid4()}.db"
 )
+os.environ["LOCALAPPDATA"] = tempfile.mkdtemp(prefix="joeroom-new-workflows-localappdata-")
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+os.environ["JOEROOM_SMTP_HOST"] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402
-from openpyxl import Workbook  # noqa: E402
+from openpyxl import Workbook, load_workbook  # noqa: E402
 
 import database  # noqa: E402
-from database import create_db_and_tables, db  # noqa: E402
+from database import BeerShoutDB, PieDayEventDB, PieDayOrderDB, create_db_and_tables, db  # noqa: E402
 import server  # noqa: E402
 from server import app  # noqa: E402
 
@@ -36,6 +40,14 @@ def reset_database():
         db.restock_lines,
         db.restock_runs,
         db.orders,
+        db.beer_shout_uses,
+        db.beer_shouts,
+        db.pie_day_audit,
+        db.pie_day_refunds,
+        db.pie_day_ledger_entries,
+        db.pie_day_orders,
+        db.pie_day_menu_items,
+        db.pie_day_events,
         db.menu_items,
         db.employees,
         db.settings,
@@ -106,6 +118,18 @@ def create_restock_line(client, menu_item_id, future_sale_price, units=10, resto
         if line["menu_item_id"] == menu_item_id
         and abs(float(line["future_sale_price"]) - future_sale_price) < 0.001
     )
+
+
+def make_master_workbook(names):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Print BILLS"
+    sheet.append(["Name", "Status", "TOTAL"])
+    for name in names:
+        sheet.append([name, "Active", 0])
+    payload = io.BytesIO()
+    workbook.save(payload)
+    return payload.getvalue()
 
 
 def test_merch_purchase_is_billable_and_exports_with_cycle():
@@ -272,6 +296,375 @@ def test_master_import_updates_case_rank_variant_instead_of_adding_card():
         assert employees[0]["display_name"] == "Bloggs, Joe, CPL"
         assert employees[0]["active"] is True
         assert employees[0]["temporary"] is False
+
+
+def test_master_import_blocks_ambiguous_cards_and_rows_without_mutation():
+    with setup_client() as client:
+        exact_one = create_employee(client, "Smith, Alex")
+        exact_two = create_employee(client, "Smith, Alex")
+        assert client.delete(f"/api/employees/{exact_two['id']}").status_code == 200
+        close_one = create_employee(client, "Bloggs, Joe, CPL")
+        close_two = create_employee(client, "Bloggs, Joe, SGT")
+        row_target = create_employee(client, "Miller, Pat")
+        workbook_duplicate = create_employee(client, "Duplicate, Roster")
+        existing_ids = [exact_one["id"], exact_two["id"], close_one["id"], close_two["id"], row_target["id"], workbook_duplicate["id"]]
+        before = {
+            employee_id: run(db.employees.find_one({"id": employee_id}, {"_id": 0}))
+            for employee_id in existing_ids
+        }
+        workbook = make_master_workbook([
+            "Smith, Alex",
+            "Joe Bloggs",
+            "Miller, Pat",
+            "Pat Miller",
+            "Duplicate, Roster",
+            "Duplicate, Roster",
+            "Unique, Person",
+        ])
+        files = {"file": ("Master.xlsx", workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+
+        preview = client.post("/api/employees/import-master-preview", files=files)
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        statuses = {row["display_name"]: row["status"] for row in body["employees"]}
+        assert statuses == {
+            "Smith, Alex": "ambiguous_duplicate",
+            "Joe Bloggs": "ambiguous_duplicate",
+            "Miller, Pat": "ambiguous_duplicate",
+            "Pat Miller": "ambiguous_duplicate",
+            "Duplicate, Roster": "ambiguous_duplicate",
+            "Unique, Person": "new",
+        }
+        assert body["duplicate_names"] == ["Duplicate, Roster"]
+        assert body["new_count"] == 1
+        assert body["already_exists_count"] == 0
+        assert body["potential_duplicate_count"] == 0
+        assert body["ambiguous_duplicate_count"] == 5
+        assert body["eligible_count"] == 1
+        assert next(row for row in body["employees"] if row["display_name"] == "Duplicate, Roster")["matched_employee_id"] is None
+
+        imported = client.post("/api/employees/import-master", files=files)
+        assert imported.status_code == 200, imported.text
+        assert imported.json()["added"] == 1
+        assert imported.json()["ambiguous_duplicate_count"] == 5
+        assert imported.json()["eligible_count"] == 1
+        assert imported.json()["refreshed"] == 0
+        for employee_id, employee_before in before.items():
+            assert run(db.employees.find_one({"id": employee_id}, {"_id": 0})) == employee_before
+        employees = run(db.employees.find({}, {"_id": 0}).to_list(100))
+        assert sum(employee["display_name"] == "Unique, Person" for employee in employees) == 1
+        assert sum(employee["display_name"] == "Duplicate, Roster" for employee in employees) == 1
+
+
+def test_master_preview_keeps_name_order_rank_and_unicode_distinctions():
+    with setup_client() as client:
+        create_employee(client, "Lee Taylor")
+        create_employee(client, "Taylor, Lee, CPL")
+        create_employee(client, "Māori, Hine, CPL")
+        workbook = make_master_workbook([
+            "Taylor Lee",
+            "Taylor, Lee, SGT",
+            "Maori, Hine, CPL",
+            "Unique, Person",
+        ])
+        files = {"file": ("Master.xlsx", workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+
+        preview = client.post("/api/employees/import-master-preview", files=files)
+        assert preview.status_code == 200, preview.text
+        statuses = {row["display_name"]: row["status"] for row in preview.json()["employees"]}
+        assert statuses["Taylor Lee"] == "new"
+        assert statuses["Taylor, Lee, SGT"] == "ambiguous_duplicate"
+        assert statuses["Maori, Hine, CPL"] == "new"
+        assert statuses["Unique, Person"] == "new"
+
+
+def test_master_import_keeps_distinct_exact_ranked_names_separate():
+    with setup_client() as client:
+        cpl = create_employee(client, "Bloggs, Joe, CPL")
+        sgt = create_employee(client, "Bloggs, Joe, SGT")
+        workbook = make_master_workbook([cpl["display_name"], sgt["display_name"], "Unique, Person"])
+        files = {"file": ("Master.xlsx", workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}
+
+        preview = client.post("/api/employees/import-master-preview", files=files)
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        statuses = {row["display_name"]: row["status"] for row in body["employees"]}
+        assert statuses[cpl["display_name"]] == "already_exists"
+        assert statuses[sgt["display_name"]] == "already_exists"
+        assert body["new_count"] == 1
+        assert body["already_exists_count"] == 2
+        assert body["ambiguous_duplicate_count"] == 0
+
+        imported = client.post("/api/employees/import-master", files=files)
+        assert imported.status_code == 200, imported.text
+        assert imported.json()["added"] == 1
+        assert imported.json()["refreshed"] == 2
+        assert imported.json()["skipped"] == 0
+        assert {employee["display_name"] for employee in client.get("/api/employees").json()} == {
+            "Bloggs, Joe, CPL", "Bloggs, Joe, SGT", "Unique, Person",
+        }
+
+
+def test_employee_history_and_merge_guards_keep_audit_records_safe():
+    with setup_client() as client:
+        merch_employee = create_employee(client, "Merch, Lee")
+        access = client.post("/api/merch/access", json={"pin": "1234"})
+        assert access.status_code == 200, access.text
+        merch_headers = {"x-merch-session": access.json()["session_token"]}
+        merch_item = client.post(
+            "/api/merch/items",
+            headers=merch_headers,
+            json={"name": "History shirt", "price": 10, "cost_price": 4, "current_stock": 1},
+        )
+        assert merch_item.status_code == 200, merch_item.text
+        purchase = client.post(
+            "/api/merch/purchases",
+            headers=merch_headers,
+            json={"employee_id": merch_employee["id"], "items": [{"merch_item_id": merch_item.json()["id"], "quantity": 1}]},
+        )
+        assert purchase.status_code == 200, purchase.text
+        run(db.employees.update_one({"id": merch_employee["id"]}, {"$set": {"balance": 0.0}}))
+        assert client.delete(f"/api/employees/{merch_employee['id']}").status_code == 200
+        merch_delete = client.delete(f"/api/employees/{merch_employee['id']}/permanent")
+        assert merch_delete.status_code == 409, merch_delete.text
+        assert "merch" in merch_delete.json()["detail"].lower()
+
+        survivor = create_employee(client, "Survivor, One")
+        duplicate = create_employee(client, "Duplicate, Two")
+        run(db.employees.update_one(
+            {"id": duplicate["id"]},
+            {"$set": {"balance": 10.0, "pie_day_reserved": 2.5}},
+        ))
+        merge_preview = client.get(
+            "/api/employees/duplicate-preview",
+            params={"survivor_id": survivor["id"], "duplicate_id": duplicate["id"]},
+        )
+        assert merge_preview.status_code == 200, merge_preview.text
+        assert "duplicate's balance" in merge_preview.json()["warning"].lower()
+        resolved = client.post(
+            "/api/employees/resolve-duplicate",
+            json={"survivor_id": survivor["id"], "duplicate_id": duplicate["id"], "reason": "Confirmed duplicate card"},
+        )
+        assert resolved.status_code == 200, resolved.text
+        survivor_after = client.get(f"/api/employees/{survivor['id']}").json()
+        duplicate_after = run(db.employees.find_one({"id": duplicate["id"]}, {"_id": 0}))
+        assert survivor_after["balance"] == 10.0
+        assert survivor_after["pie_day_reserved"] == 2.5
+        assert duplicate_after["balance"] == 0.0
+        assert duplicate_after["pie_day_reserved"] == 0.0
+        reservations = run(server._open_pie_day_reservation_amounts())
+        assert {employee_id: float(amount) for employee_id, amount in reservations.items()} == {survivor["id"]: 2.5}
+        merged_edit = client.put(f"/api/employees/{duplicate['id']}", json={"display_name": "Changed audit card"})
+        assert merged_edit.status_code == 409, merged_edit.text
+
+        linked_survivor = create_employee(client, "Linked, Survivor")
+        linked_duplicate = create_employee(client, "Linked, Duplicate")
+        linked = client.post(
+            "/api/employees/resolve-duplicate",
+            json={"survivor_id": linked_survivor["id"], "duplicate_id": linked_duplicate["id"], "reason": "Keep audit link"},
+        )
+        assert linked.status_code == 200, linked.text
+        assert client.delete(f"/api/employees/{linked_survivor['id']}").status_code == 200
+        linked_delete = client.delete(f"/api/employees/{linked_survivor['id']}/permanent")
+        assert linked_delete.status_code == 409, linked_delete.text
+        assert "merged" in linked_delete.json()["detail"].lower()
+
+
+def test_unused_archived_card_with_shared_name_can_be_deleted_by_id():
+    with setup_client() as client:
+        active = create_employee(client, "Shared, Name")
+        archived = create_employee(client, "Shared, Name")
+        assert client.delete(f"/api/employees/{archived['id']}").status_code == 200
+
+        removed = client.delete(f"/api/employees/{archived['id']}/permanent")
+        assert removed.status_code == 200, removed.text
+        assert client.get(f"/api/employees/{active['id']}").status_code == 200
+        assert client.get(f"/api/employees/{archived['id']}").status_code == 404
+
+
+def test_resolve_duplicate_transfers_waiting_order_once_and_freezes_ticks_to_target():
+    with setup_client() as client:
+        source = create_employee(client, "Wrong Format")
+        target = create_employee(client, "Correct, Employee, CPL")
+        item = create_menu_item(client, "Tick item")
+        order = client.post(
+            "/api/orders",
+            json={"employee_id": source["id"], "items": [{"menu_item_id": item["id"], "quantity": 1}]},
+        )
+        assert order.status_code == 200, order.text
+        assert client.delete(f"/api/employees/{source['id']}").status_code == 200
+
+        preview = client.get(
+            "/api/employees/duplicate-preview",
+            params={"survivor_id": target["id"], "duplicate_id": source["id"]},
+        )
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["source"]["id"] == source["id"]
+        assert preview.json()["target"]["id"] == target["id"]
+
+        resolved = client.post(
+            "/api/employees/resolve-duplicate",
+            json={"survivor_id": target["id"], "duplicate_id": source["id"], "reason": "Correct the roster card"},
+        )
+        assert resolved.status_code == 200, resolved.text
+        assert resolved.json()["pending_orders_reassigned"] == 1
+        assert resolved.json()["balance_transferred"] == 2.5
+        saved_order = run(db.orders.find_one({"id": order.json()["id"]}, {"_id": 0}))
+        assert saved_order["employee_id"] == target["id"]
+        assert saved_order["employee_name"] == target["display_name"]
+        assert client.get(f"/api/employees/{target['id']}").json()["balance"] == 2.5
+        source_record = run(db.employees.find_one({"id": source["id"]}, {"_id": 0}))
+        assert source_record["balance"] == 0.0
+        assert source_record["pie_day_reserved"] == 0.0
+        assert source_record["active"] is False
+
+        stale = client.post(
+            "/api/employees/resolve-duplicate",
+            json={"survivor_id": target["id"], "duplicate_id": source["id"], "reason": "Retry"},
+        )
+        assert stale.status_code == 409, stale.text
+        assert client.get(f"/api/employees/{target['id']}").json()["balance"] == 2.5
+        assert run(db.orders.find_one({"id": order.json()["id"]}, {"_id": 0}))["employee_id"] == target["id"]
+
+        frozen = client.post("/api/billing/cycles/freeze", json={"cycle_name": "After identity transfer"})
+        assert frozen.status_code == 200, frozen.text
+        workbook = load_workbook(io.BytesIO(frozen.content), data_only=True)
+        tick_sheet = workbook["Tick Transfer"]
+        headers = [cell.value for cell in tick_sheet[1]]
+        rows = {
+            row[headers.index("Employee Name")]: row
+            for row in tick_sheet.iter_rows(min_row=2, values_only=True)
+        }
+        assert target["display_name"] in rows
+        assert rows[target["display_name"]][headers.index("$2.50")] == 1
+        assert source["display_name"] not in rows
+
+
+def test_resolve_duplicate_rejects_conflicting_live_pie_day_without_partial_mutation():
+    with setup_client() as client:
+        source = create_employee(client, "Pie Source")
+        target = create_employee(client, "Pie Target")
+        now = datetime.now(timezone.utc).isoformat()
+        event_id = str(uuid.uuid4())
+        event = PieDayEventDB(
+            id=event_id,
+            event_date="2026-11-26",
+            status="active",
+            started_at=now,
+            created_at=now,
+        )
+        run(db.pie_day_events.insert_one(event.model_dump()))
+        for employee in (source, target):
+            order = PieDayOrderDB(
+                id=str(uuid.uuid4()),
+                event_id=event_id,
+                employee_id=employee["id"],
+                employee_name=employee["display_name"],
+                total_amount=2.5,
+                submitted_at=now,
+                updated_at=now,
+            )
+            run(db.pie_day_orders.insert_one(order.model_dump()))
+        before_source = run(db.employees.find_one({"id": source["id"]}, {"_id": 0}))
+        before_target = run(db.employees.find_one({"id": target["id"]}, {"_id": 0}))
+
+        response = client.post(
+            "/api/employees/resolve-duplicate",
+            json={"survivor_id": target["id"], "duplicate_id": source["id"], "reason": "Unsafe Pie Day collision"},
+        )
+        assert response.status_code == 409, response.text
+        assert "pie day" in response.json()["detail"].lower()
+        assert run(db.employees.find_one({"id": source["id"]}, {"_id": 0})) == before_source
+        assert run(db.employees.find_one({"id": target["id"]}, {"_id": 0})) == before_target
+        assert {
+            row["employee_id"]
+            for row in run(db.pie_day_orders.find({"event_id": event_id}, {"_id": 0}).to_list())
+        } == {source["id"], target["id"]}
+
+
+def test_resolve_duplicate_rejects_cancelled_target_pie_day_row_without_partial_mutation():
+    with setup_client() as client:
+        source = create_employee(client, "Pie Source")
+        target = create_employee(client, "Pie Target")
+        now = datetime.now(timezone.utc).isoformat()
+        event_id = str(uuid.uuid4())
+        event = PieDayEventDB(
+            id=event_id,
+            event_date="2026-11-26",
+            status="active",
+            started_at=now,
+            created_at=now,
+        )
+        run(db.pie_day_events.insert_one(event.model_dump()))
+        cancelled_order_id = str(uuid.uuid4())
+        source_order_id = str(uuid.uuid4())
+        run(db.pie_day_orders.insert_one(PieDayOrderDB(
+            id=cancelled_order_id,
+            event_id=event_id,
+            employee_id=target["id"],
+            employee_name=target["display_name"],
+            total_amount=2.5,
+            status="cancelled",
+            submitted_at=now,
+            updated_at=now,
+        ).model_dump()))
+        run(db.pie_day_orders.insert_one(PieDayOrderDB(
+            id=source_order_id,
+            event_id=event_id,
+            employee_id=source["id"],
+            employee_name=source["display_name"],
+            total_amount=2.5,
+            status="submitted",
+            submitted_at=now,
+            updated_at=now,
+        ).model_dump()))
+        before_source = run(db.employees.find_one({"id": source["id"]}, {"_id": 0}))
+        before_target = run(db.employees.find_one({"id": target["id"]}, {"_id": 0}))
+
+        response = client.post(
+            "/api/employees/resolve-duplicate",
+            json={"survivor_id": target["id"], "duplicate_id": source["id"], "reason": "Cancelled Pie Day collision"},
+        )
+        assert response.status_code == 409, response.text
+        detail = response.json()["detail"].lower()
+        assert "surviving card" in detail
+        assert "cancelled" in detail
+        assert run(db.employees.find_one({"id": source["id"]}, {"_id": 0})) == before_source
+        assert run(db.employees.find_one({"id": target["id"]}, {"_id": 0})) == before_target
+
+        rows = {
+            row["id"]: row
+            for row in run(db.pie_day_orders.find({"event_id": event_id}, {"_id": 0}).to_list())
+        }
+        assert rows[cancelled_order_id]["employee_id"] == target["id"]
+        assert rows[cancelled_order_id]["status"] == "cancelled"
+        assert rows[source_order_id]["employee_id"] == source["id"]
+        assert rows[source_order_id]["status"] == "submitted"
+
+
+def test_resolve_duplicate_rejects_active_beer_shout_without_partial_mutation():
+    with setup_client() as client:
+        source = create_employee(client, "Shout Source")
+        target = create_employee(client, "Shout Target")
+        now = datetime.now(timezone.utc).isoformat()
+        shout = BeerShoutDB(
+            id=str(uuid.uuid4()),
+            shouter_employee_id=source["id"],
+            shouter_name=source["display_name"],
+            maximum_amount=20.0,
+            started_at=now,
+            expires_at=now,
+            status="active",
+        )
+        run(db.beer_shouts.insert_one(shout.model_dump()))
+        before_source = run(db.employees.find_one({"id": source["id"]}, {"_id": 0}))
+        response = client.post(
+            "/api/employees/resolve-duplicate",
+            json={"survivor_id": target["id"], "duplicate_id": source["id"], "reason": "Unsafe shout state"},
+        )
+        assert response.status_code == 409, response.text
+        assert "beer shout" in response.json()["detail"].lower()
+        assert run(db.employees.find_one({"id": source["id"]}, {"_id": 0})) == before_source
 
 
 def test_physical_reconciliation_records_variance_and_updates_stock():

@@ -21,6 +21,16 @@ Before making a release from a later working tree, check Git status and commit a
 - No automatic retry runs. Download headers protect the saved workbook response from unsafe text.
 - Verification passed with 15 frontend tests in two focused billing suites, including existing local tests, and the production frontend build compiled. The main safe backend verification passed with 69 tests and 3 existing deprecation warnings.
 
+## Billing, identity, transfer, checkout, and seasonal safety — 24 December 2026
+
+- **Purpose** — Complete the confirmed billing recovery, roster, card correction, transfer, checkout, Merch, and Easter settings workflows without changing the database schema or sign-in flow.
+- **Billing and identity safety** — Strict order/rank/Unicode-aware name matching blocks unknown, duplicate, ambiguous, and missing matches. Locked, rollback-safe `Print BILLS` import preserves new purchases made after freeze. Zero-dollar totals remain zero-tick audit lines, and every `$5.00` item maps by price to two `$2.50` ticks.
+- **Synthetic recovery** — A synthetic `$0` line plus 50c and `$5` order was tested. Previously the test order returned HTTP 422. After the fix the `$5.50` workbook downloaded and the saved copy matched, with 1 x 50c tick and 2 x `$2.50` ticks.
+- **Transfer and checkout safety** — Only a transfer between cards in the same ongoing Pie Day is blocked when the destination already has a cancelled order. Transfers preserve saved original prices, move open orders and balances once, and keep merged source cards read-only. Duplicate checkout prevention and rollback-safe Merch failures protect stock and balances.
+- **Committee and seasonal UI** — Waiting Merch, Pie Day, and Beer Shout work appears on Committee Home without normal orders. The Surface Go holiday shell preserves existing holiday designs, keeps decorations outside controls, scrolls on small screens, and Auto Easter covers Good Friday through Easter Monday.
+- **Electron verification** — Final synthetic Electron result was `completed: true` after 20 ordering checks covering Standard and all four holiday themes. Scroll and checkout hit tests passed at actual rendered viewports 962×542, 1026×642, 1282×802, and 802×830. Lower committee actions passed at all four sizes. Archived-card deletion and same-person transfer passed on the 1026-wide case. Under 1280 px Categories opens a drawer to avoid overlap, while short screens scroll the toolbar with the catalog and keep checkout accessible. No physical Surface Go or installed data was accessed.
+- **Verification** — `scripts/verify-safe.ps1` passed 91 tests. Isolated `backend/tests/test_new_workflows.py` passed 17 tests, for 108 backend tests total. The 23 tracked/added Jest suites passed 108 tests. Electron/release Node tests passed 18 tests and the production build passed. Two separate preexisting untracked checks, `Inventory.test.js` missing required physical count input and `SearchableSelect.test.js` Radix teardown, were excluded from these counts.
+
 ## Pie Day chooser and saved-menu draft workflow — 2 December 2026
 
 - **Purpose:** Make the pre-start Pie Day path begin with one clear saved-bakery choice, then separate starting the event from reviewing the reusable menu.
@@ -234,6 +244,34 @@ block.
 <!-- JOE_ROOM_UPDATE_START
 {
   "archive": [
+    {
+      "version": "2.3.10",
+      "releasedOn": "2026-12-24",
+      "major": [
+        {
+          "title": "Safer billing and card corrections",
+          "bullets": [
+            "Free items remain in billing as zero-tick audit lines, while $5.00 still maps to two $2.50 ticks.",
+            "Saved workbooks stay recoverable after email or settings errors.",
+            "Delete unused archived cards manually, or transfer ticks between two cards after confirming they belong to the same person."
+          ]
+        }
+      ],
+      "minor": [
+        {
+          "text": "Committee Home shows pending Merch, Pie Day and Beer Shout charges, and Merch bought after a freeze stays in the next cycle.",
+          "type": "improvement",
+          "origin": "internal",
+          "audience": "staff"
+        },
+        {
+          "text": "Seasonal themes leave more room for checkout on small screens, and Auto turns on Easter from Good Friday through Easter Monday.",
+          "type": "improvement",
+          "origin": "internal",
+          "audience": "staff"
+        }
+      ]
+    },
     {
       "version": "2.3.9",
       "releasedOn": "2026-12-23",

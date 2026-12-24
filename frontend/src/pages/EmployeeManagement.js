@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useState, useEffect, useMemo, useRef } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import {
@@ -48,6 +48,61 @@ const getBalanceTone = (employee) => {
   return "text-ink";
 };
 
+const getShortCardIdentifier = (employee) => {
+  const rawId = String(employee?.id ?? "").trim();
+  const compactId = rawId.replace(/[^a-z0-9]/gi, "");
+  return compactId ? `Card ${compactId.slice(-6)}` : "Card ID unavailable";
+};
+
+const getCardIdentifier = (employee) => {
+  const serviceNumber = String(employee?.service_number ?? "").trim();
+  return serviceNumber ? `Service no. ${serviceNumber}` : getShortCardIdentifier(employee);
+};
+
+const getEmployeeStateLabel = (employee) => {
+  if (employee?.merged_into_employee_id) return "Merged";
+  const lifecycle = employee?.active ? "Active" : "Archived";
+  return employee?.temporary ? `${lifecycle} · Temporary` : lifecycle;
+};
+
+const getEmployeeCardOptionLabel = (employee) => (
+  `${employee?.display_name || "Unnamed employee"} · ${getCardIdentifier(employee)} · ${getEmployeeStateLabel(employee)}`
+);
+
+const getEmployeeNameKey = (employee) => String(employee?.display_name ?? "").trim().toLocaleLowerCase();
+
+const getEmployeeCardSnapshot = (employee) => [
+  employee?.id ?? "",
+  employee?.service_number ?? "",
+  employee?.display_name ?? "",
+  employee?.active ? "active" : "archived",
+  employee?.temporary ? "temporary" : "standard",
+  employee?.blacklisted ? "blacklisted" : "clear",
+  employee?.committee_blacklisted ? "committee-blacklisted" : "committee-clear",
+  employee?.pie_day_reserved ?? "",
+  Number(employee?.balance ?? 0).toFixed(2),
+  employee?.merged_into_employee_id ?? "",
+].join("|");
+
+const isMergedEmployee = (employee) => Boolean(employee?.merged_into_employee_id);
+const DEFAULT_DUPLICATE_REASON = "Joe Bill roster identity is authoritative";
+const MASTER_IMPORT_ELIGIBLE_STATUSES = new Set(["new", "already_exists", "potential_duplicate"]);
+const getMasterImportEligibleCount = (preview) => {
+  if (Array.isArray(preview?.employees) && preview.employees.length > 0) {
+    return preview.employees.filter((employee) => MASTER_IMPORT_ELIGIBLE_STATUSES.has(employee.status)).length;
+  }
+  return Number(preview?.new_count || 0) + Number(preview?.already_exists_count || 0);
+};
+const getMasterImportAmbiguousCount = (preview) => (
+  Array.isArray(preview?.employees)
+    ? preview.employees.filter((employee) => employee.status === "ambiguous_duplicate").length
+    : 0
+);
+const formatCurrency = (value) => {
+  const amount = Number(value ?? 0);
+  return `$${(Number.isFinite(amount) ? amount : 0).toFixed(2)}`;
+};
+
 const EmployeeConfirmation = ({
   open,
   title,
@@ -57,17 +112,19 @@ const EmployeeConfirmation = ({
   onOpenChange,
   onConfirm,
   destructive = false,
+  error = "",
 }) => (
   <AlertDialog open={open} onOpenChange={onOpenChange}>
     <AlertDialogContent className="max-w-xl">
       <AlertDialogHeader>
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
+        {error ? <div role="alert" className="mt-4 rounded-control border border-overdue/25 bg-overdue/5 p-3 text-sm font-semibold text-overdue">{error}</div> : null}
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
         <AlertDialogAction
-          onClick={onConfirm}
+          onClick={(event) => { event.preventDefault(); onConfirm(event); }}
           disabled={busy}
           className={destructive ? "bg-overdue text-overdue-foreground hover:bg-overdue/90" : ""}
         >
@@ -98,12 +155,19 @@ const EmployeeManagement = () => {
   const [saving, setSaving] = useState(false);
   const [mutationKey, setMutationKey] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
+  const [actionError, setActionError] = useState("");
   const [archiveTarget, setArchiveTarget] = useState(null);
   const [permanentTarget, setPermanentTarget] = useState(null);
   const [permanentFinalTarget, setPermanentFinalTarget] = useState(null);
+  const [permanentDeleteError, setPermanentDeleteError] = useState("");
   const fileInputRef = useRef(null);
   const csvInputRef = useRef(null);
   const masterWorkbookInputRef = useRef(null);
+  const duplicateResolutionSectionRef = useRef(null);
+  const duplicateSurvivorSelectRef = useRef(null);
+  const duplicateSourceSelectRef = useRef(null);
+  const duplicatePreviewRequestRef = useRef(null);
+  const mutationLockRef = useRef(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [csvPreview, setCsvPreview] = useState(null);
   const [importResult, setImportResult] = useState(null);
@@ -119,17 +183,30 @@ const EmployeeManagement = () => {
   const [rosterUpdateSummary, setRosterUpdateSummary] = useState(null);
   const [duplicateSurvivorId, setDuplicateSurvivorId] = useState("");
   const [duplicateId, setDuplicateId] = useState("");
-  const [duplicateReason, setDuplicateReason] = useState("Joe Bill roster identity is authoritative");
+  const [duplicateReason, setDuplicateReason] = useState(DEFAULT_DUPLICATE_REASON);
   const [duplicatePreview, setDuplicatePreview] = useState(null);
   const [duplicatePreviewLoading, setDuplicatePreviewLoading] = useState(false);
   const [duplicateConfirmOpen, setDuplicateConfirmOpen] = useState(false);
+  const [duplicateSamePersonConfirmed, setDuplicateSamePersonConfirmed] = useState(false);
+  const [duplicatePrefillMessage, setDuplicatePrefillMessage] = useState("");
   const navigate = useNavigate();
 
-  useEffect(() => {
-    loadEmployees(true);
+  const clearDuplicatePreview = useCallback(() => {
+    duplicatePreviewRequestRef.current = null;
+    setDuplicatePreviewLoading(false);
+    setDuplicatePreview(null);
+    setDuplicateConfirmOpen(false);
+    setDuplicateSamePersonConfirmed(false);
   }, []);
 
-  const loadEmployees = async (showInitialLoading = false) => {
+  const clearDuplicateResolution = useCallback(() => {
+    clearDuplicatePreview();
+    setDuplicateSurvivorId("");
+    setDuplicateId("");
+    setDuplicatePrefillMessage("");
+  }, [clearDuplicatePreview]);
+
+  const loadEmployees = useCallback(async (showInitialLoading = false) => {
     if (showInitialLoading) {
       setLoading(true);
     } else {
@@ -140,6 +217,7 @@ const EmployeeManagement = () => {
     try {
       const response = await axios.get(`${API}/employees`);
       setEmployees(response.data);
+      clearDuplicateResolution();
       return response.data;
     } catch (error) {
       setLoadError("Failed to load employees");
@@ -152,7 +230,11 @@ const EmployeeManagement = () => {
         setRefreshing(false);
       }
     }
-  };
+  }, [clearDuplicateResolution]);
+
+  useEffect(() => {
+    loadEmployees(true);
+  }, [loadEmployees]);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -189,6 +271,10 @@ const EmployeeManagement = () => {
   };
 
   const handleEdit = (employee) => {
+    if (isMergedEmployee(employee)) {
+      setActionError("Merged cards are read-only. Use the surviving card shown on the merged record.");
+      return;
+    }
     setEditingEmployee(employee);
     setFormData({
       service_number: employee.service_number,
@@ -204,7 +290,10 @@ const EmployeeManagement = () => {
   };
 
   const handleArchive = (employee) => {
-    if (mutationKey) return;
+    if (mutationKey || isMergedEmployee(employee)) {
+      if (isMergedEmployee(employee)) setActionError("Merged cards are read-only. Use the surviving card shown on the merged record.");
+      return;
+    }
     setArchiveTarget(employee);
   };
 
@@ -226,8 +315,12 @@ const EmployeeManagement = () => {
   };
 
   const handleRestoreEmployee = async (employee) => {
-    if (mutationKey) return;
+    if (mutationKey || isMergedEmployee(employee)) {
+      if (isMergedEmployee(employee)) setActionError("Merged cards are read-only. Use the surviving card shown on the merged record.");
+      return;
+    }
     setMutationKey(`restore-${employee.id}`);
+    setActionError("");
     try {
       await axios.put(`${API}/employees/${employee.id}`, { active: true });
       toast.success(`${employee.display_name} restored to ordering`);
@@ -241,30 +334,45 @@ const EmployeeManagement = () => {
   };
 
   const handlePermanentDelete = (employee) => {
-    if (mutationKey) return;
+    if (mutationKey || mutationLockRef.current || isMergedEmployee(employee)) {
+      if (isMergedEmployee(employee)) setActionError("Merged cards are read-only and cannot be deleted. Use the surviving card shown on the merged record.");
+      return;
+    }
+    setPermanentDeleteError("");
+    setActionError("");
     setPermanentTarget(employee);
   };
 
   const continuePermanentDelete = () => {
-    if (!permanentTarget || mutationKey) return;
+    if (!permanentTarget || mutationKey || mutationLockRef.current || isMergedEmployee(permanentTarget)) return;
+    setPermanentDeleteError("");
     setPermanentFinalTarget(permanentTarget);
     setPermanentTarget(null);
   };
 
   const confirmPermanentDelete = async () => {
-    if (!permanentFinalTarget || mutationKey) return;
+    if (!permanentFinalTarget || mutationKey || mutationLockRef.current || isMergedEmployee(permanentFinalTarget)) return;
     const employee = permanentFinalTarget;
+    let deleted = false;
+    mutationLockRef.current = true;
     setMutationKey(`permanent-delete-${employee.id}`);
     try {
       const response = await axios.delete(`${API}/employees/${employee.id}/permanent`);
       toast.success(response.data.message);
       setSuccessMessage(`${employee.display_name} permanently removed`);
+      setActionError("");
+      setPermanentDeleteError("");
       await loadEmployees(false);
+      deleted = true;
     } catch (error) {
-      toast.error(error.response?.data?.detail || "Could not permanently remove employee");
+      const message = error.response?.data?.detail || "Could not permanently remove employee";
+      setPermanentDeleteError(message);
+      setActionError(`Could not permanently delete ${employee.display_name}: ${message}`);
+      toast.error(message);
     } finally {
+      mutationLockRef.current = false;
       setMutationKey("");
-      setPermanentFinalTarget(null);
+      if (deleted) setPermanentFinalTarget(null);
     }
   };
 
@@ -428,7 +536,7 @@ const EmployeeManagement = () => {
   };
 
   const commitMasterWorkbookImport = async () => {
-    const previewableCount = Number(masterWorkbookPreview?.new_count || 0) + Number(masterWorkbookPreview?.already_exists_count || 0);
+    const previewableCount = getMasterImportEligibleCount(masterWorkbookPreview);
     if (!masterWorkbookFile || !masterWorkbookPreview || previewableCount === 0 || masterImporting) return;
     setMasterImporting(true);
     const formData = new FormData();
@@ -461,42 +569,90 @@ const EmployeeManagement = () => {
     if (masterWorkbookInputRef.current) masterWorkbookInputRef.current.value = "";
   };
 
+  const handleDuplicateSelectionChange = (field, value) => {
+    clearDuplicatePreview();
+    setDuplicatePrefillMessage("");
+    if (field === "survivor") setDuplicateSurvivorId(value);
+    if (field === "duplicate") setDuplicateId(value);
+  };
+
+  const handleTransferTicks = (employee) => {
+    if (mutationKey || mutationLockRef.current || isMergedEmployee(employee)) return;
+    clearDuplicateResolution();
+    setDuplicateId(String(employee.id));
+    setDuplicateReason(DEFAULT_DUPLICATE_REASON);
+    setDuplicatePrefillMessage(`Transfer source preselected: ${getEmployeeCardOptionLabel(employee)}. Choose the correct surviving card manually, then compare both cards before confirming.`);
+    setActionError("");
+    setRosterFilter("all");
+    setTimeout(() => {
+      duplicateResolutionSectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      duplicateSurvivorSelectRef.current?.focus?.();
+    }, 0);
+  };
+
   const previewDuplicate = async () => {
-    if (!duplicateSurvivorId || !duplicateId || duplicateSurvivorId === duplicateId) {
+    const survivor = employees.find((employee) => String(employee.id) === String(duplicateSurvivorId));
+    const duplicate = employees.find((employee) => String(employee.id) === String(duplicateId));
+    if (!survivor || !duplicate || duplicateSurvivorId === duplicateId || isMergedEmployee(survivor) || isMergedEmployee(duplicate)) {
       toast.error("Choose two different employee cards first.");
       return;
     }
+    clearDuplicatePreview();
+    const requestToken = {};
+    duplicatePreviewRequestRef.current = requestToken;
     setDuplicatePreviewLoading(true);
     try {
-      const response = await axios.get(`${API}/employees/duplicate-preview`, { params: { survivor_id: duplicateSurvivorId, duplicate_id: duplicateId } });
-      setDuplicatePreview(response.data);
+      const response = await axios.get(`${API}/employees/duplicate-preview`, { params: { survivor_id: String(survivor.id), duplicate_id: String(duplicate.id) } });
+      if (duplicatePreviewRequestRef.current !== requestToken) return;
+      const preview = response.data || {};
+      setDuplicatePreview({
+        ...preview,
+        survivor: { ...survivor, ...(preview.survivor || {}), id: preview.survivor?.id ?? survivor.id },
+        duplicate: { ...duplicate, ...(preview.duplicate || {}), id: preview.duplicate?.id ?? duplicate.id },
+        survivor_summary: preview.survivor_summary || {},
+        duplicate_summary: preview.duplicate_summary || {},
+        _selection: {
+          survivor: getEmployeeCardSnapshot(survivor),
+          duplicate: getEmployeeCardSnapshot(duplicate),
+        },
+      });
     } catch (error) {
+      if (duplicatePreviewRequestRef.current !== requestToken) return;
       setDuplicatePreview(null);
       toast.error(error.response?.data?.detail || "Could not compare those cards.");
     } finally {
-      setDuplicatePreviewLoading(false);
+      if (duplicatePreviewRequestRef.current === requestToken) setDuplicatePreviewLoading(false);
     }
   };
 
   const confirmDuplicateMerge = async () => {
-    if (!duplicatePreview || duplicateReason.trim().length < 3 || mutationKey) return;
+    if (!duplicatePreview || !duplicatePreviewIsCurrent || !duplicateSamePersonConfirmed || duplicateReason.trim().length < 3 || mutationKey || mutationLockRef.current) return;
+    const survivorId = String(duplicatePreview.survivor.id);
+    const duplicateIdToMerge = String(duplicatePreview.duplicate.id);
+    if (survivorId === duplicateIdToMerge) {
+      toast.error("Choose a different survivor and source card.");
+      clearDuplicatePreview();
+      return;
+    }
+    mutationLockRef.current = true;
     setMutationKey("resolve-duplicate");
     try {
       const response = await axios.post(`${API}/employees/resolve-duplicate`, {
-        survivor_id: duplicateSurvivorId,
-        duplicate_id: duplicateId,
+        survivor_id: survivorId,
+        duplicate_id: duplicateIdToMerge,
         reason: duplicateReason.trim(),
       });
       toast.success(response.data.message);
       setSuccessMessage("Duplicate cards resolved");
-      setDuplicatePreview(null);
-      setDuplicateConfirmOpen(false);
-      setDuplicateSurvivorId("");
-      setDuplicateId("");
+      setActionError("");
+      clearDuplicateResolution();
       await loadEmployees(false);
     } catch (error) {
-      toast.error(error.response?.data?.detail || "Could not resolve those cards.");
+      const message = error.response?.data?.detail || "Could not resolve those cards.";
+      setActionError(message);
+      toast.error(message);
     } finally {
+      mutationLockRef.current = false;
       setMutationKey("");
     }
   };
@@ -504,7 +660,7 @@ const EmployeeManagement = () => {
   const rosterCounts = useMemo(() => ({
     all: employees.length,
     active: employees.filter((employee) => employee.active).length,
-    inactive: employees.filter((employee) => !employee.active).length,
+    archived: employees.filter((employee) => !employee.active).length,
     blacklisted: employees.filter((employee) => employee.blacklisted).length,
   }), [employees]);
 
@@ -513,7 +669,7 @@ const EmployeeManagement = () => {
     return employees
       .filter((employee) => {
         if (rosterFilter === "active" && !employee.active) return false;
-        if (rosterFilter === "inactive" && employee.active) return false;
+        if (rosterFilter === "archived" && employee.active) return false;
         if (rosterFilter === "blacklisted" && !employee.blacklisted) return false;
         if (!query) return true;
         return [employee.display_name, employee.first_name, employee.last_name, employee.service_number]
@@ -521,6 +677,34 @@ const EmployeeManagement = () => {
       })
       .sort((a, b) => a.display_name.localeCompare(b.display_name, undefined, { sensitivity: "base" }));
   }, [employees, rosterFilter, rosterQuery]);
+
+  const duplicateCandidates = useMemo(
+    () => employees.filter((employee) => !isMergedEmployee(employee)),
+    [employees],
+  );
+
+  const duplicatePreviewIsCurrent = (() => {
+    if (!duplicatePreview?.survivor?.id || !duplicatePreview?.duplicate?.id) return false;
+    const currentSurvivor = employees.find((employee) => String(employee.id) === String(duplicatePreview.survivor.id));
+    const currentDuplicate = employees.find((employee) => String(employee.id) === String(duplicatePreview.duplicate.id));
+    if (!currentSurvivor || !currentDuplicate || isMergedEmployee(currentSurvivor) || isMergedEmployee(currentDuplicate)) return false;
+    if (String(currentSurvivor.id) !== String(duplicateSurvivorId) || String(currentDuplicate.id) !== String(duplicateId)) return false;
+    return duplicatePreview._selection
+      ? duplicatePreview._selection.survivor === getEmployeeCardSnapshot(currentSurvivor)
+        && duplicatePreview._selection.duplicate === getEmployeeCardSnapshot(currentDuplicate)
+      : true;
+  })();
+
+  const duplicateNamesDiffer = useMemo(() => {
+    if (!duplicatePreview?.survivor || !duplicatePreview?.duplicate) return false;
+    return getEmployeeNameKey(duplicatePreview.survivor) !== getEmployeeNameKey(duplicatePreview.duplicate);
+  }, [duplicatePreview]);
+
+  const duplicateCombinedBalance = duplicatePreview
+    ? Number(duplicatePreview.survivor?.balance || 0) + Number(duplicatePreview.duplicate?.balance || 0)
+    : 0;
+  const masterImportEligibleCount = getMasterImportEligibleCount(masterWorkbookPreview);
+  const masterImportAmbiguousCount = getMasterImportAmbiguousCount(masterWorkbookPreview);
 
   return (
     <div className="page-scroll-root">
@@ -568,6 +752,8 @@ const EmployeeManagement = () => {
           </section>
         ) : null}
 
+        {actionError ? <section className="mb-5 rounded-panel border border-overdue/25 bg-overdue/5 p-4" role="alert" aria-live="assertive"><p className="text-sm font-semibold text-overdue">{actionError}</p></section> : null}
+
         <section className="sticky top-0 z-sticky -mx-4 mb-5 border-b border-border bg-canvas/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8" aria-label="Roster filters">
           <div className="rounded-panel border border-border bg-surface p-4 shadow-panel">
             <label className="block">
@@ -587,7 +773,7 @@ const EmployeeManagement = () => {
                 options={[
                   { value: "all", label: `All ${rosterCounts.all}` },
                   { value: "active", label: `Active ${rosterCounts.active}` },
-                  { value: "inactive", label: `Inactive ${rosterCounts.inactive}` },
+                  { value: "archived", label: `Archived ${rosterCounts.archived}` },
                   { value: "blacklisted", label: `Blacklisted ${rosterCounts.blacklisted}` },
                 ]}
               />
@@ -596,17 +782,34 @@ const EmployeeManagement = () => {
           </div>
         </section>
 
-        <section className="mb-5 rounded-panel border border-warning/25 bg-warning/5 p-4 shadow-panel sm:p-5" aria-labelledby="duplicate-resolution-title">
+        <section ref={duplicateResolutionSectionRef} className="mb-5 scroll-mt-24 rounded-panel border border-warning/25 bg-warning/5 p-4 shadow-panel sm:p-5" aria-labelledby="duplicate-resolution-title">
           <div className="flex items-start gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-warning/10 text-warning"><UsersRound className="h-5 w-5" aria-hidden="true" /></div>
-            <div><div className="flex flex-wrap items-center gap-2"><h2 id="duplicate-resolution-title" className="text-app-h2 font-semibold text-ink">Resolve duplicate cards</h2><StatusBadge variant="warning">History-safe</StatusBadge></div><p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Use this when a self-registered card and a Joe Bill import represent the same person. Choose the canonical Joe Bill card as the survivor; the duplicate is archived as a linked audit record.</p></div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2"><h2 id="duplicate-resolution-title" className="text-app-h2 font-semibold text-ink">Resolve duplicate cards</h2><StatusBadge variant="warning">History-safe</StatusBadge></div>
+              <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">Use this for two cards belonging to the same person, including a mistaken archived card. Choose the correct card as the survivor manually; the source is only transferred and merged after you compare and confirm.</p>
+              <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">Different people must keep distinct display names that match Master. If a person is archived, restore that existing card first instead of creating another card.</p>
+            </div>
           </div>
+          {duplicatePrefillMessage ? <div className="mt-4 rounded-control border border-primary/25 bg-primary/5 p-3 text-sm font-semibold text-ink" role="status">{duplicatePrefillMessage}</div> : null}
           <div className="mt-5 grid gap-3 lg:grid-cols-[1fr_1fr_auto] lg:items-end">
-            <label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Surviving card</span><select value={duplicateSurvivorId} onChange={(event) => { setDuplicateSurvivorId(event.target.value); setDuplicatePreview(null); }} className="touch-select w-full rounded-control border border-input bg-surface px-4 text-ink shadow-control"><option value="">Choose canonical Joe Bill card</option>{employees.filter((employee) => !employee.merged_into_employee_id).map((employee) => <option key={employee.id} value={employee.id}>{employee.display_name}</option>)}</select></label>
-            <label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Duplicate card to archive</span><select value={duplicateId} onChange={(event) => { setDuplicateId(event.target.value); setDuplicatePreview(null); }} className="touch-select w-full rounded-control border border-input bg-surface px-4 text-ink shadow-control"><option value="">Choose duplicate card</option>{employees.filter((employee) => !employee.merged_into_employee_id).map((employee) => <option key={employee.id} value={employee.id}>{employee.display_name}</option>)}</select></label>
-            <Button type="button" variant="outline" onClick={previewDuplicate} loading={duplicatePreviewLoading} loadingLabel="Comparing">Compare cards</Button>
+            <label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Correct surviving card</span><select ref={duplicateSurvivorSelectRef} data-testid="duplicate-survivor-select" value={duplicateSurvivorId} onChange={(event) => handleDuplicateSelectionChange("survivor", event.target.value)} className="touch-select w-full rounded-control border border-input bg-surface px-4 text-ink shadow-control"><option value="">Choose the correct survivor</option>{duplicateCandidates.map((employee) => <option key={employee.id} value={employee.id} disabled={String(employee.id) === String(duplicateId)}>{getEmployeeCardOptionLabel(employee)}</option>)}</select></label>
+            <label className="block"><span className="mb-2 block text-sm font-semibold text-ink">Source card to transfer and merge</span><select ref={duplicateSourceSelectRef} data-testid="duplicate-source-select" value={duplicateId} onChange={(event) => handleDuplicateSelectionChange("duplicate", event.target.value)} className="touch-select w-full rounded-control border border-input bg-surface px-4 text-ink shadow-control"><option value="">Choose the source card</option>{duplicateCandidates.map((employee) => <option key={employee.id} value={employee.id} disabled={String(employee.id) === String(duplicateSurvivorId)}>{getEmployeeCardOptionLabel(employee)}</option>)}</select></label>
+            <Button type="button" variant="outline" onClick={previewDuplicate} disabled={!duplicateSurvivorId || !duplicateId || duplicateSurvivorId === duplicateId || duplicatePreviewLoading} loading={duplicatePreviewLoading} loadingLabel="Comparing">Compare cards</Button>
           </div>
-          {duplicatePreview ? <div className="mt-4 rounded-control border border-warning/25 bg-surface p-4"><div className="grid gap-3 md:grid-cols-2"><div><p className="text-sm font-semibold text-muted-foreground">Survivor</p><p className="mt-1 text-lg font-semibold text-ink">{duplicatePreview.survivor.display_name}</p><p className="text-sm text-muted-foreground">Balance ${Number(duplicatePreview.survivor.balance || 0).toFixed(2)} · {duplicatePreview.survivor_summary.orders} orders</p></div><div><p className="text-sm font-semibold text-muted-foreground">Duplicate</p><p className="mt-1 text-lg font-semibold text-ink">{duplicatePreview.duplicate.display_name}</p><p className="text-sm text-muted-foreground">Balance ${Number(duplicatePreview.duplicate.balance || 0).toFixed(2)} · {duplicatePreview.duplicate_summary.orders} orders</p></div></div><p className="mt-4 text-sm leading-6 text-warning">{duplicatePreview.warning}</p><label className="mt-4 block"><span className="mb-2 block text-sm font-semibold text-ink">Audit reason</span><Input value={duplicateReason} onChange={(event) => setDuplicateReason(event.target.value)} maxLength={500} /></label><Button type="button" className="mt-4 w-full bg-warning text-warning-foreground hover:bg-warning/90" disabled={duplicateReason.trim().length < 3 || Boolean(mutationKey)} onClick={() => setDuplicateConfirmOpen(true)}>Resolve and archive duplicate</Button></div> : null}
+          {duplicatePreview ? <div className="mt-4 rounded-control border border-warning/25 bg-surface p-4">
+            <div className="grid gap-3 md:grid-cols-2">
+              <div><p className="text-sm font-semibold text-muted-foreground">Survivor</p><p className="mt-1 text-lg font-semibold text-ink">{duplicatePreview.survivor.display_name}</p><p className="text-sm font-semibold text-ink">{getCardIdentifier(duplicatePreview.survivor)} · {getEmployeeStateLabel(duplicatePreview.survivor)}</p><p className="text-sm text-muted-foreground">Balance {formatCurrency(duplicatePreview.survivor.balance)} · {duplicatePreview.survivor_summary.orders || 0} orders</p></div>
+              <div><p className="text-sm font-semibold text-muted-foreground">Source / duplicate</p><p className="mt-1 text-lg font-semibold text-ink">{duplicatePreview.duplicate.display_name}</p><p className="text-sm font-semibold text-ink">{getCardIdentifier(duplicatePreview.duplicate)} · {getEmployeeStateLabel(duplicatePreview.duplicate)}</p><p className="text-sm text-muted-foreground">Balance {formatCurrency(duplicatePreview.duplicate.balance)} · {duplicatePreview.duplicate_summary.orders || 0} orders · open ticks {formatCurrency(duplicatePreview.duplicate_summary.unexported_order_total)}</p></div>
+            </div>
+            <div className="mt-4 rounded-control border border-primary/20 bg-primary/5 p-3"><p className="text-sm font-semibold text-ink">Resulting survivor balance: {formatCurrency(duplicateCombinedBalance)}</p><p className="mt-1 text-sm leading-6 text-muted-foreground">Both current balances are combined, including any credit. Frozen bills remain unchanged.</p></div>
+            <p className="mt-4 text-sm leading-6 text-warning">This is a manual same-person decision. JoeRoom will transfer open ticks, other live charges, and the full current balance from the source to {duplicatePreview.survivor.display_name}, preserve frozen bills, then keep the source card as a merged history record. Do not continue for different people.</p>
+            {duplicateNamesDiffer ? <div className="mt-4 rounded-control border border-warning/25 bg-warning/5 p-3 text-sm font-semibold leading-6 text-ink" role="alert">These display names differ. Verify the service or card identifiers and status manually. Different names are not an automatic match; the same-person confirmation below is required.</div> : null}
+            {!duplicatePreviewIsCurrent ? <div className="mt-4 rounded-control border border-overdue/25 bg-overdue/5 p-3 text-sm font-semibold text-overdue" role="alert">These cards changed or the selection is stale. Compare the current pair again.</div> : null}
+            <label className="mt-4 flex min-h-14 items-start gap-3 rounded-control border border-warning/25 bg-warning/5 px-4 py-3"><Input data-testid="same-person-confirmation" type="checkbox" checked={duplicateSamePersonConfirmed} onChange={(event) => setDuplicateSamePersonConfirmed(event.target.checked)} className="mt-1 h-6 w-6" /><span className="text-sm font-semibold leading-6 text-ink">I confirm these two card records belong to the same person and I chose the correct survivor.</span></label>
+            <label className="mt-4 block"><span className="mb-2 block text-sm font-semibold text-ink">Audit reason</span><Input value={duplicateReason} onChange={(event) => setDuplicateReason(event.target.value)} maxLength={500} /></label>
+            <Button type="button" className="mt-4 w-full bg-warning text-warning-foreground hover:bg-warning/90" disabled={!duplicatePreviewIsCurrent || !duplicateSamePersonConfirmed || duplicateReason.trim().length < 3 || Boolean(mutationKey)} onClick={() => setDuplicateConfirmOpen(true)}>Review transfer and merge</Button>
+          </div> : null}
         </section>
 
         {loadError && employees.length > 0 ? (
@@ -622,6 +825,25 @@ const EmployeeManagement = () => {
           <StatePanel variant="error" title="Roster unavailable" description="Employees could not be loaded from the local committee service." actionLabel="Try again" onAction={() => loadEmployees(true)} />
         ) : visibleEmployees.length === 0 ? (
           <StatePanel variant="empty" title="No employees match" description="Try a different name, service number, or status view." />
+        ) : rosterFilter === "archived" ? (
+          <section className="rounded-panel border border-border bg-surface p-4 shadow-panel" aria-label="Archived employee cards">
+            <div className="grid gap-3 md:grid-cols-2">
+              {visibleEmployees.map((employee) => {
+                const merged = isMergedEmployee(employee);
+                const survivor = employees.find((candidate) => String(candidate.id) === String(employee.merged_into_employee_id));
+                return (
+                  <article key={employee.id} data-testid={`archived-employee-card-${employee.id}`} className="rounded-panel border border-border bg-muted/20 p-4">
+                    <div className="flex min-w-0 items-start gap-3">
+                      {employee.photo ? <img src={employee.photo} alt={`${employee.display_name} profile`} className="h-14 w-14 shrink-0 rounded-control border border-border object-cover" /> : <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-control border border-border bg-muted text-muted-foreground"><User className="h-5 w-5" aria-hidden="true" /></div>}
+                      <div className="min-w-0 flex-1"><div className="truncate text-lg font-semibold text-ink">{employee.display_name}</div><div className="mt-1 truncate text-sm text-muted-foreground">{getCardIdentifier(employee)}</div><div className="mt-2 flex flex-wrap gap-2"><StatusBadge variant="neutral">Archived</StatusBadge>{employee.temporary ? <StatusBadge variant="neutral">Temporary</StatusBadge> : null}{merged ? <StatusBadge variant="warning">Merged</StatusBadge> : null}</div></div>
+                      <span data-testid={`employee-balance-${employee.id}`} className={`money shrink-0 text-lg font-semibold ${getBalanceTone(employee)}`}>${employee.balance.toFixed(2)}</span>
+                    </div>
+                    {merged ? <p className="mt-4 rounded-control border border-warning/25 bg-warning/5 p-3 text-sm font-semibold leading-6 text-ink">Merged card — use the surviving card{survivor ? ` ${survivor.display_name}` : " shown in the duplicate record"}. This card is read-only.</p> : <div className="mt-4 grid gap-2 sm:grid-cols-3"><Button data-testid={`restore-employee-${employee.id}`} type="button" variant="outline" className="min-h-14 w-full text-success" disabled={Boolean(mutationKey)} loading={mutationKey === `restore-${employee.id}`} loadingLabel="Restoring…" onClick={() => handleRestoreEmployee(employee)}><RotateCcw aria-hidden="true" />Restore</Button><Button data-testid={`transfer-ticks-${employee.id}`} type="button" variant="outline" className="min-h-14 w-full" disabled={Boolean(mutationKey)} onClick={() => handleTransferTicks(employee)}><UsersRound aria-hidden="true" />Transfer ticks</Button><Button data-testid={`delete-card-${employee.id}`} type="button" variant="outline" className="min-h-14 w-full border-overdue/30 text-overdue hover:bg-overdue/10" disabled={Boolean(mutationKey)} onClick={() => handlePermanentDelete(employee)}><Trash2 aria-hidden="true" />Delete card</Button></div>}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
         ) : (
           <section className="overflow-hidden rounded-panel border border-border bg-surface shadow-panel" aria-label="Employee roster">
             <Table containerClassName="overflow-x-auto" className="min-w-[780px]">
@@ -636,31 +858,37 @@ const EmployeeManagement = () => {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {visibleEmployees.map((employee) => (
-                  <TableRow key={employee.id}>
-                    <TableCell>
-                      <div className="flex min-w-[220px] items-center gap-3">
-                        {employee.photo ? <img src={employee.photo} alt={`${employee.display_name} profile`} className="h-12 w-12 rounded-control border border-border object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-control border border-border bg-muted text-muted-foreground"><User className="h-5 w-5" aria-hidden="true" /></div>}
-                        <div className="min-w-0"><div className="truncate font-semibold text-ink">{employee.display_name}</div><div className="truncate text-sm text-muted-foreground">{employee.first_name} {employee.last_name}</div></div>
-                      </div>
-                    </TableCell>
-                    <TableCell className="font-medium text-ink">{employee.service_number || "—"}</TableCell>
-                    <TableCell><span data-testid={`employee-balance-${employee.id}`} className={`money font-semibold ${getBalanceTone(employee)}`}>${employee.balance.toFixed(2)}</span></TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-2">
-                        <StatusBadge variant={employee.active ? "success" : "neutral"}>{employee.active ? "Active" : "Inactive"}</StatusBadge>
-                        {employee.blacklisted ? <StatusBadge variant="danger">Blacklisted</StatusBadge> : null}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex flex-wrap justify-end gap-1">
-                        {employee.blacklisted ? <Button data-testid={`remove-blacklist-${employee.id}`} variant="ghost" size="sm" disabled={Boolean(mutationKey)} loading={mutationKey === `blacklist-${employee.id}`} loadingLabel="Clearing…" onClick={() => handleRemoveBlacklist(employee.id)} className="text-success" title="Remove blacklist"><Unlock aria-hidden="true" /><span className="hidden 2xl:inline">Clear blacklist</span></Button> : null}
-                        <Button data-testid={`edit-employee-${employee.id}`} variant="ghost" size="icon" disabled={Boolean(mutationKey)} onClick={() => handleEdit(employee)} aria-label={`Edit ${employee.display_name}`} title="Edit employee"><Edit aria-hidden="true" /></Button>
-                        {employee.active ? <Button data-testid={`archive-employee-${employee.id}`} variant="ghost" size="icon" disabled={Boolean(mutationKey)} onClick={() => handleArchive(employee)} aria-label={`Archive ${employee.display_name}`} title="Archive employee" className="text-warning"><Archive aria-hidden="true" /></Button> : <><Button data-testid={`restore-employee-${employee.id}`} variant="ghost" size="icon" disabled={Boolean(mutationKey)} loading={mutationKey === `restore-${employee.id}`} loadingLabel="Restoring…" onClick={() => handleRestoreEmployee(employee)} aria-label={`Restore ${employee.display_name}`} title="Restore employee" className="text-success"><RotateCcw aria-hidden="true" /></Button><Button data-testid={`permanent-delete-employee-${employee.id}`} variant="ghost" size="icon" disabled={Boolean(mutationKey)} onClick={() => handlePermanentDelete(employee)} aria-label={`Permanently remove ${employee.display_name}`} title="Permanently remove archived employee" className="text-overdue"><Trash2 aria-hidden="true" /></Button></>}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {visibleEmployees.map((employee) => {
+                  const merged = isMergedEmployee(employee);
+                  const survivor = employees.find((candidate) => String(candidate.id) === String(employee.merged_into_employee_id));
+                  return (
+                    <TableRow key={employee.id}>
+                      <TableCell>
+                        <div className="flex min-w-[220px] items-center gap-3">
+                          {employee.photo ? <img src={employee.photo} alt={`${employee.display_name} profile`} className="h-12 w-12 rounded-control border border-border object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-control border border-border bg-muted text-muted-foreground"><User className="h-5 w-5" aria-hidden="true" /></div>}
+                          <div className="min-w-0"><div className="truncate font-semibold text-ink">{employee.display_name}</div><div className="truncate text-sm text-muted-foreground">{employee.first_name} {employee.last_name}</div></div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="font-medium text-ink">{employee.service_number || getShortCardIdentifier(employee)}</TableCell>
+                      <TableCell><span data-testid={`employee-balance-${employee.id}`} className={`money font-semibold ${getBalanceTone(employee)}`}>${employee.balance.toFixed(2)}</span></TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap gap-2">
+                          <StatusBadge variant={employee.active ? "success" : "neutral"}>{employee.active ? "Active" : "Archived"}</StatusBadge>
+                          {employee.temporary ? <StatusBadge variant="neutral">Temporary</StatusBadge> : null}
+                          {merged ? <StatusBadge variant="warning">Merged</StatusBadge> : null}
+                          {employee.blacklisted ? <StatusBadge variant="danger">Blacklisted</StatusBadge> : null}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {merged ? <span className="text-sm font-semibold text-muted-foreground">Use {survivor?.display_name || "the surviving card"}</span> : <div className="flex flex-wrap justify-end gap-1">
+                          {employee.blacklisted ? <Button data-testid={`remove-blacklist-${employee.id}`} variant="ghost" size="sm" disabled={Boolean(mutationKey)} loading={mutationKey === `blacklist-${employee.id}`} loadingLabel="Clearing…" onClick={() => handleRemoveBlacklist(employee.id)} className="text-success" title="Remove blacklist"><Unlock aria-hidden="true" /><span className="hidden 2xl:inline">Clear blacklist</span></Button> : null}
+                          <Button data-testid={`edit-employee-${employee.id}`} variant="ghost" size="icon" disabled={Boolean(mutationKey)} onClick={() => handleEdit(employee)} aria-label={`Edit ${employee.display_name}`} title="Edit employee"><Edit aria-hidden="true" /></Button>
+                          {employee.active ? <Button data-testid={`archive-employee-${employee.id}`} variant="ghost" size="icon" disabled={Boolean(mutationKey)} onClick={() => handleArchive(employee)} aria-label={`Archive ${employee.display_name}`} title="Archive employee" className="text-warning"><Archive aria-hidden="true" /></Button> : <><Button data-testid={`restore-employee-${employee.id}`} variant="ghost" size="icon" disabled={Boolean(mutationKey)} loading={mutationKey === `restore-${employee.id}`} loadingLabel="Restoring…" onClick={() => handleRestoreEmployee(employee)} aria-label={`Restore ${employee.display_name}`} title="Restore employee" className="text-success"><RotateCcw aria-hidden="true" /></Button><Button data-testid={`transfer-ticks-${employee.id}`} variant="ghost" size="sm" disabled={Boolean(mutationKey)} onClick={() => handleTransferTicks(employee)} aria-label={`Transfer ticks from ${employee.display_name}`} title="Transfer ticks from archived card"><UsersRound aria-hidden="true" /><span className="hidden 2xl:inline">Transfer ticks</span></Button><Button data-testid={`permanent-delete-employee-${employee.id}`} variant="ghost" size="sm" disabled={Boolean(mutationKey)} onClick={() => handlePermanentDelete(employee)} aria-label={`Delete archived card for ${employee.display_name}`} title="Permanently delete archived card" className="text-overdue"><Trash2 aria-hidden="true" /><span className="hidden 2xl:inline">Delete card</span></Button></>}
+                        </div>}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </section>
@@ -747,8 +975,9 @@ const EmployeeManagement = () => {
               {masterWorkbookPreview && !masterImportResult ? <div>
                 <section className="rounded-panel border border-primary/20 bg-primary/5 p-4 text-ink"><div className="font-semibold">{masterWorkbookFile?.name}</div><div className="mt-2 text-sm">Source sheet: <strong>{masterWorkbookPreview.source_sheet}</strong> · {masterWorkbookPreview.new_count} new · {masterWorkbookPreview.already_exists_count} already in JoeRoom</div></section>
                 {masterWorkbookPreview.duplicate_names?.length > 0 ? <div className="mt-4 rounded-panel border border-warning/25 bg-warning/5 p-4 text-sm text-ink"><strong>Duplicates in Master:</strong> {masterWorkbookPreview.duplicate_names.join(", ")}. They will not be imported.</div> : null}
+                {masterImportAmbiguousCount > 0 ? <div className="mt-4 rounded-panel border border-warning/25 bg-warning/5 p-4 text-sm text-ink" role="status"><strong>{masterImportAmbiguousCount} ambiguous row{masterImportAmbiguousCount === 1 ? "" : "s"} excluded.</strong> Resolve the duplicate cards first. Ambiguous rows are not eligible for this import.</div> : null}
                 <div className="mt-4 overflow-hidden rounded-panel border border-border"><Table containerClassName="max-h-80 overflow-auto" className="min-w-[680px]"><TableHeader className="sticky top-0 z-10 bg-muted"><TableRow><TableHead>Master display name</TableHead><TableHead>First name</TableHead><TableHead>Last name</TableHead><TableHead>Action</TableHead></TableRow></TableHeader><TableBody>{masterWorkbookPreview.employees.map((employee) => { const action = employee.status === "new" ? "Add" : employee.status === "potential_duplicate" ? "Update canonical" : employee.status === "ambiguous_duplicate" ? "Resolve first" : "Refresh"; return <TableRow key={employee.display_name}><TableCell className="font-medium">{employee.display_name}</TableCell><TableCell>{employee.first_name}</TableCell><TableCell>{employee.last_name}</TableCell><TableCell><StatusBadge variant={employee.status === "new" ? "success" : employee.status === "ambiguous_duplicate" ? "warning" : "neutral"}>{action}</StatusBadge></TableCell></TableRow>; })}</TableBody></Table></div>
-                <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end"><Button variant="outline" onClick={closeMasterImportModal}>Cancel</Button><Button data-testid="commit-master-workbook-import-btn" onClick={commitMasterWorkbookImport} disabled={!((Number(masterWorkbookPreview.new_count) || 0) + (Number(masterWorkbookPreview.already_exists_count) || 0))} loading={masterImporting} loadingLabel="Importing…">{`Import or refresh ${((Number(masterWorkbookPreview.new_count) || 0) + (Number(masterWorkbookPreview.already_exists_count) || 0))} employees`}</Button></div>
+                <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end"><Button variant="outline" onClick={closeMasterImportModal}>Cancel</Button><Button data-testid="commit-master-workbook-import-btn" onClick={commitMasterWorkbookImport} disabled={!masterImportEligibleCount} loading={masterImporting} loadingLabel="Importing…">{masterImportEligibleCount ? `Import or refresh ${masterImportEligibleCount} employees` : "No eligible rows to import"}</Button></div>
               </div> : null}
               {masterImportResult ? <div><section className="rounded-panel border border-success/25 bg-success/5 p-5"><StatusBadge variant="success">Employee import complete</StatusBadge><p className="mt-3 text-sm text-ink"><strong>Added:</strong> {masterImportResult.added} employees</p><p className="text-sm text-ink"><strong>Skipped:</strong> {masterImportResult.skipped}</p></section><Button onClick={closeMasterImportModal} className="mt-5 w-full">Close</Button></div> : null}
             </div>
@@ -757,9 +986,36 @@ const EmployeeManagement = () => {
       </Dialog>
 
       <EmployeeConfirmation open={Boolean(archiveTarget)} title={archiveTarget ? `Archive ${archiveTarget.display_name}?` : "Archive employee"} description="They will be hidden from ordering, but their history will be kept and they can be restored later." actionLabel="Archive employee" busy={Boolean(mutationKey)} onOpenChange={(open) => { if (!open && !mutationKey) setArchiveTarget(null); }} onConfirm={confirmArchive} />
-      <EmployeeConfirmation open={Boolean(permanentTarget)} title={permanentTarget ? `Permanently remove ${permanentTarget.display_name}?` : "Remove employee"} description="This cannot be undone." actionLabel="Continue" busy={Boolean(mutationKey)} onOpenChange={(open) => { if (!open && !mutationKey) setPermanentTarget(null); }} onConfirm={continuePermanentDelete} destructive />
-      <EmployeeConfirmation open={Boolean(permanentFinalTarget)} title={permanentFinalTarget ? `Final check: remove ${permanentFinalTarget.display_name} from JoeRoom permanently?` : "Remove employee permanently"} description="This removes the archived employee permanently and cannot be reversed." actionLabel="Remove permanently" busy={Boolean(mutationKey)} onOpenChange={(open) => { if (!open && !mutationKey) setPermanentFinalTarget(null); }} onConfirm={confirmPermanentDelete} destructive />
-      <EmployeeConfirmation open={duplicateConfirmOpen} title="Resolve these duplicate cards?" description="The selected Joe Bill card will stay active. The other card will be archived as merged, current unexported charges will be linked to the survivor, and frozen history will remain unchanged." actionLabel="Resolve duplicate" busy={Boolean(mutationKey)} onOpenChange={(open) => { if (!open && !mutationKey) setDuplicateConfirmOpen(false); }} onConfirm={confirmDuplicateMerge} />
+      <EmployeeConfirmation
+        open={Boolean(permanentTarget)}
+        title={permanentTarget ? `Permanently delete archived card for ${permanentTarget.display_name}?` : "Delete archived card"}
+        description={permanentTarget ? <span className="block space-y-2"><span className="block">Card: <strong>{getCardIdentifier(permanentTarget)}</strong> · <strong>Archived</strong>.</span><span className="block">This permanently deletes this unused card. It cannot be restored, and this action is only for a card the committee has deliberately chosen to remove.</span></span> : "This cannot be undone."}
+        actionLabel="Continue"
+        busy={Boolean(mutationKey)}
+        onOpenChange={(open) => { if (!open && !mutationKey) { setPermanentTarget(null); setPermanentDeleteError(""); } }}
+        onConfirm={continuePermanentDelete}
+        destructive
+      />
+      <EmployeeConfirmation
+        open={Boolean(permanentFinalTarget)}
+        title={permanentFinalTarget ? `Final check: delete ${permanentFinalTarget.display_name} permanently?` : "Delete employee permanently"}
+        description={permanentFinalTarget ? <span className="block space-y-2"><span className="block">Card: <strong>{getCardIdentifier(permanentFinalTarget)}</strong> · <strong>Archived</strong>.</span><span className="block">This permanently deletes the card from JoeRoom. It cannot be restored. Confirm only if this is the exact archived card the committee wants removed.</span></span> : "This removes the archived employee permanently and cannot be reversed."}
+        actionLabel="Delete card permanently"
+        busy={Boolean(mutationKey)}
+        error={permanentDeleteError}
+        onOpenChange={(open) => { if (!open && !mutationKey) { setPermanentFinalTarget(null); setPermanentDeleteError(""); } }}
+        onConfirm={confirmPermanentDelete}
+        destructive
+      />
+      <EmployeeConfirmation
+        open={duplicateConfirmOpen}
+        title="Confirm same-person transfer and merge?"
+        description={duplicatePreviewIsCurrent && duplicatePreview ? <span className="block space-y-2"><span className="block">You are confirming that these two cards belong to the same person.</span><span className="block">Survivor: <strong>{duplicatePreview.survivor.display_name}</strong> · <strong>{getCardIdentifier(duplicatePreview.survivor)}</strong>.</span><span className="block">Source: <strong>{duplicatePreview.duplicate.display_name}</strong> · <strong>{getCardIdentifier(duplicatePreview.duplicate)}</strong>.</span><span className="block">This transfers open ticks, other live charges, and the source&apos;s full current balance of <strong>{formatCurrency(duplicatePreview.duplicate.balance)}</strong> to {duplicatePreview.survivor.display_name}; the resulting balance is <strong>{formatCurrency(duplicateCombinedBalance)}</strong>. Frozen bills remain unchanged, and the source card stays as a merged history record.</span></span> : "The selected cards changed. Close this prompt and compare the current pair again."}
+        actionLabel="Transfer ticks and merge"
+        busy={Boolean(mutationKey)}
+        onOpenChange={(open) => { if (!open && !mutationKey) setDuplicateConfirmOpen(false); }}
+        onConfirm={confirmDuplicateMerge}
+      />
     </div>
   );
 };

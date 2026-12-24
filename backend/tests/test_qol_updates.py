@@ -1,6 +1,8 @@
 """Tests for visitor cards, card notifications, and blacklist timing."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import os
+import threading
 import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -8,6 +10,7 @@ from pathlib import Path
 import smtplib
 import json
 
+import pytest
 from sqlalchemy import create_engine as create_sqlalchemy_engine, inspect, text
 
 os.environ["JOE_ROOM_DB_PATH"] = str(
@@ -37,6 +40,8 @@ def reset_database():
         db.restock_lines,
         db.restock_runs,
         db.orders,
+        db.merch_purchases,
+        db.merch_items,
         db.menu_items,
         db.employees,
         db.settings,
@@ -77,6 +82,22 @@ def create_menu_item(client, name="Temporary test item"):
             "current_stock": 10,
             "reorder_level": 1,
         },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def create_merch_session_headers(client):
+    response = client.post("/api/merch/access", json={"pin": "1234"})
+    assert response.status_code == 200, response.text
+    return {"x-merch-session": response.json()["session_token"]}
+
+
+def create_merch_item(client, headers, name="Test merch item", price=12.5, stock=5):
+    response = client.post(
+        "/api/merch/items",
+        headers=headers,
+        json={"name": name, "price": price, "current_stock": stock},
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -862,6 +883,224 @@ def test_storage_stock_must_be_moved_to_shelf_or_fridge_before_sale():
         assert any(record["stock_location"] == "ready" for record in history)
 
 
+def test_normal_checkout_is_atomic_when_a_later_line_is_out_of_stock():
+    with setup_client() as client:
+        employee = create_employee(client, balance=-5.0)
+        discounted = create_discountable_item(client, name="Atomic discount item", stock=2)
+        unavailable = create_menu_item(client, name="Unavailable later item")
+        run(
+            db.menu_items.update_one(
+                {"id": unavailable["id"]},
+                {"$set": {"current_stock": 0}},
+            )
+        )
+        run(
+            db.menu_items.update_one(
+                {"id": discounted["id"]},
+                {
+                    "$set": {
+                        "pending_sale_price": 4.0,
+                        "pending_sale_price_context": {"restock_date": "2026-08-01"},
+                    }
+                },
+            )
+        )
+
+        response = client.post(
+            "/api/orders",
+            json={
+                "employee_id": employee["id"],
+                "items": [
+                    {"menu_item_id": discounted["id"], "quantity": 1},
+                    {"menu_item_id": unavailable["id"], "quantity": 1},
+                ],
+            },
+        )
+
+        assert response.status_code == 400
+        assert "Insufficient stock" in response.json()["detail"]
+        saved_discounted = run(db.menu_items.find_one({"id": discounted["id"]}))
+        assert saved_discounted["current_stock"] == 2
+        assert saved_discounted["discount_active"] is True
+        assert saved_discounted["pending_sale_price"] == 4.0
+        assert saved_discounted["pending_sale_price_context"] == {"restock_date": "2026-08-01"}
+        assert run(db.menu_items.find_one({"id": unavailable["id"]}))["current_stock"] == 0
+        assert run(db.orders.count_documents({})) == 0
+        assert run(db.inventory_history.count_documents({"action": "sale"})) == 0
+        assert run(db.employees.find_one({"id": employee["id"]}))["balance"] == -5.0
+
+
+def test_normal_checkout_validates_repeated_item_total_before_writes():
+    with setup_client() as client:
+        employee = create_employee(client, balance=-2.5)
+        item = create_menu_item(client, "Repeated checkout item")
+        run(db.menu_items.update_one({"id": item["id"]}, {"$set": {"current_stock": 1}}))
+
+        response = client.post(
+            "/api/orders",
+            json={
+                "employee_id": employee["id"],
+                "items": [
+                    {"menu_item_id": item["id"], "quantity": 1},
+                    {"menu_item_id": item["id"], "quantity": 1},
+                ],
+            },
+        )
+
+        assert response.status_code == 400
+        assert "Insufficient stock" in response.json()["detail"]
+        assert client.get(f"/api/menu-items/{item['id']}").json()["current_stock"] == 1
+        assert run(db.orders.count_documents({})) == 0
+        assert run(db.inventory_history.count_documents({"action": "sale"})) == 0
+        assert run(db.employees.find_one({"id": employee["id"]}))["balance"] == -2.5
+
+
+def test_normal_checkout_rejects_empty_items_without_writes():
+    with setup_client() as client:
+        employee = create_employee(client, balance=-2.5)
+        item = create_menu_item(client, "Empty checkout item")
+
+        response = client.post(
+            "/api/orders",
+            json={"employee_id": employee["id"], "items": []},
+        )
+
+        assert response.status_code == 422
+        assert client.get(f"/api/menu-items/{item['id']}").json()["current_stock"] == 10
+        assert run(db.orders.count_documents({})) == 0
+        assert run(db.inventory_history.count_documents({"action": "sale"})) == 0
+        assert run(db.employees.find_one({"id": employee["id"]}))["balance"] == -2.5
+
+
+def test_merch_purchase_succeeds_for_repeated_lines_at_total_stock_and_keeps_price():
+    with setup_client() as client:
+        employee = create_employee(client, balance=-5.0)
+        headers = create_merch_session_headers(client)
+        item = create_merch_item(client, headers, name="Squad mug", price=12.5, stock=2)
+
+        response = client.post(
+            "/api/merch/purchases",
+            headers=headers,
+            json={
+                "employee_id": employee["id"],
+                "items": [
+                    {"merch_item_id": item["id"], "quantity": 1},
+                    {"merch_item_id": item["id"], "quantity": 1},
+                ],
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        purchase = response.json()
+        assert purchase["total_amount"] == 25.0
+        assert purchase["items"] == [
+            {
+                "merch_item_id": item["id"],
+                "merch_item_name": "Squad mug",
+                "quantity": 1,
+                "price_at_time": 12.5,
+                "line_total": 12.5,
+            },
+            {
+                "merch_item_id": item["id"],
+                "merch_item_name": "Squad mug",
+                "quantity": 1,
+                "price_at_time": 12.5,
+                "line_total": 12.5,
+            },
+        ]
+        assert run(db.merch_items.find_one({"id": item["id"]}))["current_stock"] == 0
+        assert run(db.merch_purchases.count_documents({})) == 1
+        assert run(db.employees.find_one({"id": employee["id"]}))["balance"] == 20.0
+
+
+def test_merch_purchase_rejects_repeated_total_over_stock_without_writes():
+    with setup_client() as client:
+        employee = create_employee(client, balance=-2.5)
+        headers = create_merch_session_headers(client)
+        item = create_merch_item(client, headers, name="Single badge", price=5.0, stock=1)
+
+        response = client.post(
+            "/api/merch/purchases",
+            headers=headers,
+            json={
+                "employee_id": employee["id"],
+                "items": [
+                    {"merch_item_id": item["id"], "quantity": 1},
+                    {"merch_item_id": item["id"], "quantity": 1},
+                ],
+            },
+        )
+
+        assert response.status_code == 409
+        assert "Not enough stock" in response.json()["detail"]
+        assert run(db.merch_items.find_one({"id": item["id"]}))["current_stock"] == 1
+        assert run(db.merch_purchases.count_documents({})) == 0
+        assert run(db.employees.find_one({"id": employee["id"]}))["balance"] == -2.5
+
+
+def test_merch_purchase_rolls_back_stock_when_purchase_persistence_fails(monkeypatch):
+    with setup_client() as client:
+        employee = create_employee(client, balance=-2.5)
+        headers = create_merch_session_headers(client)
+        item = create_merch_item(client, headers, name="Rollback badge", price=5.0, stock=2)
+
+        def fail_purchase_persistence(*_args, **_kwargs):
+            raise RuntimeError("synthetic purchase persistence failure")
+
+        monkeypatch.setattr(server, "MerchPurchaseDB", fail_purchase_persistence)
+        with pytest.raises(RuntimeError, match="synthetic purchase persistence failure"):
+            client.post(
+                "/api/merch/purchases",
+                headers=headers,
+                json={
+                    "employee_id": employee["id"],
+                    "items": [{"merch_item_id": item["id"], "quantity": 1}],
+                },
+            )
+
+        assert run(db.merch_items.find_one({"id": item["id"]}))["current_stock"] == 2
+        assert run(db.merch_purchases.count_documents({})) == 0
+        assert run(db.employees.find_one({"id": employee["id"]}))["balance"] == -2.5
+
+
+def test_merch_purchase_serializes_concurrent_stale_readers(monkeypatch):
+    with setup_client() as client:
+        employee = create_employee(client)
+        headers = create_merch_session_headers(client)
+        item = create_merch_item(client, headers, name="One-only pennant", price=7.5, stock=1)
+        original_find_one = db.merch_items.find_one
+        item_read_barrier = threading.Barrier(2)
+
+        async def wait_for_both_stale_item_reads(query=None, _projection=None):
+            if query and query.get("id") == item["id"]:
+                item_read_barrier.wait(timeout=5)
+            return await original_find_one(query, _projection)
+
+        monkeypatch.setattr(db.merch_items, "find_one", wait_for_both_stale_item_reads)
+        purchase_payload = {
+            "employee_id": employee["id"],
+            "items": [{"merch_item_id": item["id"], "quantity": 1}],
+        }
+
+        def submit_purchase(client):
+            response = client.post("/api/merch/purchases", headers=headers, json=purchase_payload)
+            return response.status_code, response.json()
+
+        with TestClient(app) as first_client, TestClient(app) as second_client:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [
+                    executor.submit(submit_purchase, first_client),
+                    executor.submit(submit_purchase, second_client),
+                ]
+                results = [future.result(timeout=10) for future in futures]
+
+        assert sorted(result[0] for result in results) == [200, 409]
+        assert run(original_find_one({"id": item["id"]}))["current_stock"] == 0
+        assert run(db.merch_purchases.count_documents({})) == 1
+        assert run(db.employees.find_one({"id": employee["id"]}))["balance"] == 7.5
+
+
 def test_low_stock_trigger_is_separate_from_restock_target():
     with setup_client() as client:
         item = client.post(
@@ -1349,6 +1588,124 @@ def test_sales_analysis_includes_zero_sale_items_and_logs_can_filter_by_employee
         assert b"Log Finder" not in pdf.content
 
 
+def test_same_basket_reassignment_preserves_sale_metadata_charge_stock_and_history():
+    with setup_client() as client:
+        source = create_employee(client, balance=4.0, first_name="Source", last_name="Person")
+        target = create_employee(client, balance=-3.0, first_name="Target", last_name="Person")
+        item = create_discountable_item(client, stock=3)
+
+        created = client.post(
+            "/api/orders",
+            json={"employee_id": source["id"], "items": [{"menu_item_id": item["id"], "quantity": 1}]},
+        )
+        assert created.status_code == 200, created.text
+        original_order = created.json()
+        original_history = client.get(f"/api/inventory/history?menu_item_id={item['id']}").json()
+        original_stock = client.get(f"/api/menu-items/{item['id']}").json()["current_stock"]
+
+        changed_menu = client.put(
+            f"/api/menu-items/{item['id']}",
+            json={"price": 4.5, "discount_active": False},
+        )
+        assert changed_menu.status_code == 200, changed_menu.text
+
+        reassigned = client.put(
+            f"/api/orders/{original_order['id']}",
+            json={
+                "employee_id": target["id"],
+                "items": [{"menu_item_id": item["id"], "quantity": 1}],
+            },
+        )
+
+        assert reassigned.status_code == 200, reassigned.text
+        moved_order = reassigned.json()
+        assert moved_order["employee_id"] == target["id"]
+        assert moved_order["employee_name"] == target["display_name"]
+        assert moved_order["items"] == original_order["items"]
+        assert moved_order["total_amount"] == original_order["total_amount"] == 2.0
+        assert moved_order["order_date"] == original_order["order_date"]
+        assert client.get(f"/api/menu-items/{item['id']}").json()["current_stock"] == original_stock
+        assert client.get(f"/api/inventory/history?menu_item_id={item['id']}").json() == original_history
+        assert run(db.employees.find_one({"id": source["id"]}))["balance"] == 4.0
+        assert run(db.employees.find_one({"id": target["id"]}))["balance"] == -1.0
+
+
+def test_quantity_edit_keeps_retained_price_metadata_but_prices_new_items_currently():
+    with setup_client() as client:
+        employee = create_employee(client)
+        retained = create_discountable_item(client, stock=4)
+        new_item = create_menu_item(client, "New item in edited basket")
+        created = client.post(
+            "/api/orders",
+            json={"employee_id": employee["id"], "items": [{"menu_item_id": retained["id"], "quantity": 1}]},
+        )
+        assert created.status_code == 200, created.text
+
+        changed_menu = client.put(
+            f"/api/menu-items/{retained['id']}",
+            json={"price": 4.5, "discount_active": False},
+        )
+        assert changed_menu.status_code == 200, changed_menu.text
+
+        edited = client.put(
+            f"/api/orders/{created.json()['id']}",
+            json={
+                "items": [
+                    {"menu_item_id": retained["id"], "quantity": 2},
+                    {"menu_item_id": new_item["id"], "quantity": 1},
+                ],
+            },
+        )
+
+        assert edited.status_code == 200, edited.text
+        edited_order = edited.json()
+        retained_line = next(line for line in edited_order["items"] if line["menu_item_id"] == retained["id"])
+        new_line = next(line for line in edited_order["items"] if line["menu_item_id"] == new_item["id"])
+        assert retained_line["quantity"] == 2
+        assert retained_line["price_at_time"] == 2.0
+        assert retained_line["regular_price_at_time"] == 3.0
+        assert retained_line["discounted"] is True
+        assert new_line["price_at_time"] == 2.5
+        assert edited_order["total_amount"] == 6.5
+
+
+def test_same_basket_reassignment_rejects_empty_archived_and_merged_targets():
+    with setup_client() as client:
+        source = create_employee(client, first_name="Source", last_name="Card")
+        archived = create_employee(client, first_name="Archived", last_name="Card")
+        survivor = create_employee(client, first_name="Survivor", last_name="Card")
+        merged = create_employee(client, first_name="Merged", last_name="Card")
+        item = create_menu_item(client, "Reassignment guard item")
+        created = client.post(
+            "/api/orders",
+            json={"employee_id": source["id"], "items": [{"menu_item_id": item["id"], "quantity": 1}]},
+        )
+        assert created.status_code == 200, created.text
+        order_id = created.json()["id"]
+        basket = [{"menu_item_id": item["id"], "quantity": 1}]
+
+        empty = client.put(f"/api/orders/{order_id}", json={})
+        assert empty.status_code == 400
+
+        assert client.delete(f"/api/employees/{archived['id']}").status_code == 200
+        archived_move = client.put(
+            f"/api/orders/{order_id}",
+            json={"employee_id": archived["id"], "items": basket},
+        )
+        assert archived_move.status_code == 403
+
+        merged_result = client.post(
+            "/api/employees/resolve-duplicate",
+            json={"survivor_id": survivor["id"], "duplicate_id": merged["id"], "reason": "Test merge"},
+        )
+        assert merged_result.status_code == 200, merged_result.text
+        merged_move = client.put(
+            f"/api/orders/{order_id}",
+            json={"employee_id": merged["id"], "items": basket},
+        )
+        assert merged_move.status_code == 409
+
+
 def test_restock_correction_keeps_audit_record_and_can_remove_remaining_storage():
     with setup_client() as client:
         item = create_menu_item(client, "Correction test drink")
@@ -1376,3 +1733,13 @@ def test_restock_correction_keeps_audit_record_and_can_remove_remaining_storage(
         assert client.get("/api/inventory/storage").json() == []
         run = client.get(f"/api/inventory/restocks/{created.json()['id']}").json()
         assert len(run["lines"][0]["corrections"]) == 2
+
+
+def test_easter_theme_setting_round_trips_through_settings_api():
+    with setup_client() as client:
+        updated = client.put("/api/settings", json={"theme_mode": "easter"})
+
+        assert updated.status_code == 200, updated.text
+        settings = client.get("/api/settings")
+        assert settings.status_code == 200, settings.text
+        assert settings.json()["theme_mode"] == "easter"

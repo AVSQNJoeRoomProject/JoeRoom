@@ -23,6 +23,8 @@ JoeRoom is a local-first app, not a completely offline app. Employee purchases, 
 | Make billing transfer / import final totals | **Committee Login → Billing Cycles** |
 | Make a backup or change rules | **Committee Login → Settings** |
 
+Committee Home also reports waiting Merch, Pie Day, and Beer Shout entries even when no normal orders are waiting.
+
 ## Pie Day bakery orders
 
 Pie Day is a Tuesday-only, shared-laptop workflow. It is separate from normal JoeRoom stock and sales, but its exact charge is shown in the employee card balance immediately so nobody is surprised at billing time.
@@ -142,9 +144,13 @@ Use this page to keep the roster correct.
 
 - **Archive** hides a card from ordering but preserves its history. It is safer than deleting.
 - **Restore** returns an archived card to ordering.
-- **Remove** is available only for archived cards that were never used. It permanently removes an accidental or test card after two confirmation prompts. If JoeRoom says the card must stay archived, it has a balance, order, or billing history and must be kept for the records.
+- **Delete card** is available only for an archived card that was never used. It permanently removes an accidental or test card after two explicit confirmation prompts. If JoeRoom says the card must stay archived, it has a balance, order, or billing history and must be kept for the records.
 - **Clear blacklist** should be used only after the account has been resolved.
 - Use committee blacklist only when a manual suspension is necessary. Automatic blacklist rules are managed in Settings.
+
+### Transfer ticks and same-person cards
+
+When two cards belong to the same person, use **Transfer ticks** on the mistaken archived card. Choose the correct survivor, select **Compare cards**, check that both records belong to the same person, then review and confirm. The transaction moves open orders and the current balance or credit once, including live Merch and Pie Day records. Conflicts block the transfer. A merged source card is read-only.
 
 ## Menu and inventory
 
@@ -177,6 +183,10 @@ JoeRoom can show a warning when a balance has been high for too long, then autom
 
 A blacklisted employee cannot place an order. When their account is settled, open their employee card and select **Clear blacklist**.
 
+## Seasonal settings
+
+Choose a holiday pack manually in Settings or choose **Auto seasonal**. Auto seasonal includes Good Friday through Easter Monday and keeps the existing Christmas, Halloween, and Matariki dates.
+
 ## Billing cycles
 
 Use a billing cycle so the transferred orders do not change while the Joe Bill Manager workbook is completed.
@@ -188,12 +198,18 @@ Use a billing cycle so the transferred orders do not change while the Joe Bill M
 5. Copy the tick columns into the current Joe Bill Manager cycle workbook and complete the usual billing process.
 6. Save the completed Master workbook.
 7. Return to the same cycle in JoeRoom and upload that completed workbook.
-8. Check the employee/total preview. Fix unknown names, duplicate names, ambiguous matches, or invalid totals before applying. If someone was deliberately removed from the Master `Print BILLS` sheet, JoeRoom lists them under **Cards removed from Print BILLS** instead. Check the list carefully: applying the import archives those JoeRoom cards, while keeping their existing balance and history.
+8. Check the employee/total preview. Unknown names and invalid totals need fixing. Duplicate or ambiguous Master employee rows are skipped rather than guessed. Multiple `Print BILLS` rows mapping to one JoeRoom card block the import. If someone was deliberately removed from the Master `Print BILLS` sheet, JoeRoom lists them under **Cards removed from Print BILLS** instead. Applying the import archives those JoeRoom cards while keeping their existing balance and history.
 9. Apply the final totals.
 
 JoeRoom keeps the frozen transfer file and final workbook copy. Changing the displayed period does not leave orders behind: every order waiting at the moment of freezing is included, while orders made after freezing belong to the next cycle.
 
+A genuine `$0.00` total stays as a zero-tick audit line. Every `$5.00` item remains two `$2.50` ticks by price, not by product name. The saved transfer remains available if email or settings fail. Changing a download filename does not replace the saved workbook. Merch purchases made after a freeze remain available when the next cycle is imported.
+
 Do not remove a person from `Print BILLS` merely to clear a JoeRoom balance. Removing them is for a person who has genuinely left the Master roster or whose account has been settled by the committee outside JoeRoom. Their card is archived so they cannot make new kiosk orders; their historical record remains available.
+
+## Orders
+
+Moving one unchanged pending order to another active card keeps its saved sale price and stock. Retained items keep their saved price when quantities are edited, while genuinely new items use current pricing. Exported and Beer Shout-backed orders cannot be edited. Checkout and Merch purchase failures protect stock and balances from partial changes.
 
 ## Reports
 

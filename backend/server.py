@@ -37,6 +37,7 @@ import secrets
 import smtplib
 import ssl
 import sys
+import unicodedata
 from email.message import EmailMessage
 from email.utils import getaddresses
 from pathlib import Path
@@ -641,7 +642,7 @@ class SettingsUpdate(BaseModel):
     blacklist_days_threshold: Optional[int] = None
     immediate_blacklist_balance_threshold: Optional[float] = None
     committee_notification_email: Optional[str] = None
-    theme_mode: Optional[Literal["standard", "christmas", "halloween", "matariki", "auto"]] = None
+    theme_mode: Optional[Literal["standard", "christmas", "easter", "halloween", "matariki", "auto"]] = None
     variance_missing_units_threshold: Optional[int] = Field(default=None, ge=1)
     variance_loss_value_threshold: Optional[float] = Field(default=None, ge=0)
 
@@ -808,7 +809,7 @@ class OrderItemInput(BaseModel):
 
 class OrderCreate(BaseModel):
     employee_id: str
-    items: List[OrderItemInput]
+    items: List[OrderItemInput] = Field(min_length=1)
 
 
 class BeerShoutStartRequest(BaseModel):
@@ -1095,22 +1096,117 @@ _EMPLOYEE_RANK_TOKENS = {
     "maj", "mne", "od", "po", "pte", "sbf", "sgt", "sqnldr", "wo1", "wo2",
     "wgcd r", "wgcdr", "warrant", "aircraftman", "lancecorporal",
 }
+_EMPLOYEE_RANK_KEYS = {
+    re.sub(r"[^a-z0-9]+", "", rank.casefold())
+    for rank in _EMPLOYEE_RANK_TOKENS
+}
 
 
 def _name_tokens(value: Any) -> List[str]:
-    cleaned = re.sub(r"[^A-Za-z0-9]+", " ", str(value or "")).casefold()
-    return [token for token in cleaned.split() if token]
+    normalized = unicodedata.normalize("NFKC", str(value or "")).casefold()
+    return re.findall(r"[^\W_]+", normalized, flags=re.UNICODE)
+
+
+def _normalise_rank(value: Any) -> Optional[str]:
+    compact = re.sub(
+        r"[^a-z0-9]+",
+        "",
+        unicodedata.normalize("NFKC", str(value or "")).casefold(),
+    )
+    return compact if compact and compact in _EMPLOYEE_RANK_KEYS else None
 
 
 def _looks_like_rank(value: Any) -> bool:
-    tokens = _name_tokens(value)
-    return bool(tokens) and all(token in _EMPLOYEE_RANK_TOKENS for token in tokens)
+    return _normalise_rank(value) is not None
 
 
-def _employee_identity_key(value: Any) -> str:
-    """Match a person across case, punctuation, surname order, and rank suffixes."""
-    tokens = [token for token in _name_tokens(value) if token not in _EMPLOYEE_RANK_TOKENS]
-    return " ".join(sorted(tokens))
+def _employee_identity_parts(value: Any) -> Optional[Tuple[str, str, Optional[str]]]:
+    """Return an ordered (surname, given names, rank) identity when unambiguous."""
+    raw = unicodedata.normalize("NFKC", str(value or "")).strip()
+    if not raw:
+        return None
+
+    comma_parts = [part.strip() for part in raw.split(",")]
+    if len(comma_parts) > 1:
+        if any(not _name_tokens(part) for part in comma_parts):
+            return None
+        if len(comma_parts) == 2 and _looks_like_rank(comma_parts[1]):
+            word_parts = _name_tokens(comma_parts[0])
+            if len(word_parts) < 2:
+                return None
+            return " ".join(word_parts[1:]), word_parts[0], _normalise_rank(comma_parts[1])
+
+        surname = " ".join(_name_tokens(comma_parts[0]))
+        given_names = " ".join(_name_tokens(comma_parts[1]))
+        if not surname or not given_names:
+            return None
+        rank = None
+        if len(comma_parts) > 2:
+            rank = _normalise_rank(" ".join(comma_parts[2:]))
+            if rank is None:
+                return None
+        return surname, given_names, rank
+
+    word_parts = _name_tokens(raw)
+    if len(word_parts) < 2:
+        return None
+    rank = None
+    for split_at in range(2, len(word_parts)):
+        candidate_rank = _normalise_rank(" ".join(word_parts[split_at:]))
+        if candidate_rank is not None:
+            rank = candidate_rank
+            word_parts = word_parts[:split_at]
+            break
+    if len(word_parts) < 2:
+        return None
+    return " ".join(word_parts[1:]), word_parts[0], rank
+
+
+def _employee_identity_key(value: Any) -> Optional[str]:
+    """Return a strict ordered identity key; never sort or discard name tokens."""
+    identity = _employee_identity_parts(value)
+    if identity is None:
+        return None
+    surname, given_names, _ = identity
+    return f"{surname}\x1f{given_names}"
+
+
+def _employee_identity_candidates(
+    display_name: Any,
+    employees: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Find deterministic formatting variants while retaining rank conflicts."""
+    target = _employee_identity_parts(display_name)
+    target_key = _employee_identity_key(display_name)
+    if target is None or target_key is None:
+        return []
+
+    base_candidates = [
+        employee for employee in employees
+        if _employee_identity_key(employee.get("display_name")) == target_key
+    ]
+    if not base_candidates:
+        return []
+
+    target_rank = target[2]
+    if target_rank is None:
+        return base_candidates
+
+    ranked_candidates = []
+    for employee in base_candidates:
+        identity = _employee_identity_parts(employee.get("display_name"))
+        if identity is not None and identity[2] == target_rank:
+            ranked_candidates.append(employee)
+    if ranked_candidates:
+        return ranked_candidates
+
+    # A rank may be restored onto one unranked self-registration, but only when
+    # no other same-identity card makes that inference ambiguous.
+    if len(base_candidates) == 1:
+        identity = _employee_identity_parts(base_candidates[0].get("display_name"))
+        if identity is not None and identity[2] is None:
+            return base_candidates
+    return base_candidates if len(base_candidates) > 1 else []
 
 
 def _find_print_bills_columns(sheet) -> Tuple[int, int, int]:
@@ -1218,6 +1314,74 @@ def _read_master_employee_names(contents: bytes, filename: str) -> Tuple[str, Li
     if not names:
         raise HTTPException(status_code=422, detail="Print BILLS did not contain any employee names.")
     return sheet.title, names, sorted(set(duplicates))
+
+
+def _master_employee_match_plan(
+    names: List[str],
+    existing_employees: List[Dict[str, Any]],
+    workbook_duplicates: List[str],
+) -> List[Dict[str, Any]]:
+    """Use one deterministic identity plan for both Master preview and import."""
+    unmerged = [employee for employee in existing_employees if not employee.get("merged_into_employee_id")]
+    by_name: Dict[str, List[Dict[str, Any]]] = {}
+    for employee in unmerged:
+        by_name.setdefault(_normalise_name(employee["display_name"]), []).append(employee)
+
+    duplicate_names = {_normalise_name(name) for name in workbook_duplicates}
+    plan: List[Dict[str, Any]] = []
+    candidate_ids: List[Optional[str]] = []
+    for display_name in names:
+        first_name, last_name = _employee_name_parts(display_name)
+        normalised = _normalise_name(display_name)
+        exact_matches = by_name.get(normalised, [])
+        identity_matches = _employee_identity_candidates(display_name, unmerged)
+        candidate_matches = exact_matches or identity_matches
+        candidate_id = candidate_matches[0]["id"] if len(candidate_matches) == 1 else None
+        if normalised in duplicate_names or len(candidate_matches) > 1:
+            status = "ambiguous_duplicate"
+        elif len(exact_matches) == 1:
+            status = "already_exists"
+        elif len(identity_matches) == 1:
+            status = "potential_duplicate"
+        else:
+            status = "new"
+        plan.append({
+            "service_number": "",
+            "first_name": first_name,
+            "last_name": last_name,
+            "display_name": display_name,
+            "status": status,
+            "matched_employee_id": candidate_id if status != "ambiguous_duplicate" else None,
+        })
+        candidate_ids.append(candidate_id)
+
+    candidates: Dict[str, List[Dict[str, Any]]] = {}
+    for index, candidate_id in enumerate(candidate_ids):
+        if candidate_id:
+            candidates.setdefault(candidate_id, []).append(plan[index])
+    for rows in candidates.values():
+        if len(rows) > 1:
+            for row in rows:
+                row["status"] = "ambiguous_duplicate"
+                row["matched_employee_id"] = None
+    return plan
+
+
+def _billing_cycle_references_employee(cycle: Dict[str, Any], employee_id: str) -> bool:
+    """Treat every immutable cycle identity field as a protected reference."""
+    identity_fields = (
+        ("employee_snapshot", "employee_id"),
+        ("beer_shout_settlement_snapshot", "shouter_employee_id"),
+        ("pie_day_billing_snapshot", "employee_id"),
+        ("merch_billing_snapshot", "employee_id"),
+        ("final_totals", "employee_id"),
+        ("removed_from_print_bills", "employee_id"),
+    )
+    return any(
+        row.get(field_name) == employee_id
+        for collection_name, field_name in identity_fields
+        for row in (cycle.get(collection_name) or [])
+    )
 
 # =====================
 # SETUP & SETTINGS
@@ -1402,32 +1566,55 @@ async def archive_merch_item(item_id: str, x_merch_session: Optional[str] = Head
 @api_router.post("/merch/purchases")
 async def create_merch_purchase(request: MerchPurchaseRequest, x_merch_session: Optional[str] = Header(default=None, alias="x-merch-session")):
     _require_merch_session(x_merch_session)
-    employee = await db.employees.find_one({"id": request.employee_id}, {"_id": 0})
-    if not employee or not employee.get("active", True) or employee.get("merged_into_employee_id"):
-        raise HTTPException(status_code=404, detail="Choose an active employee card.")
-    if employee.get("blacklisted"):
-        raise HTTPException(status_code=403, detail="This employee is blacklisted.")
-    lines = []
-    total = Decimal("0.00")
-    for requested in request.items:
-        item = await db.merch_items.find_one({"id": requested.merch_item_id}, {"_id": 0})
-        if not item or not item.get("active", True):
-            raise HTTPException(status_code=404, detail="A selected merch item is no longer available.")
-        if int(item.get("current_stock", 0)) < requested.quantity:
-            raise HTTPException(status_code=409, detail=f"Not enough stock for {item['name']}.")
-        line_total = _money(float(item["price"]) * requested.quantity)
-        total += line_total
-        lines.append({"merch_item_id": item["id"], "merch_item_name": item["name"], "quantity": requested.quantity, "price_at_time": float(_money(item["price"])), "line_total": float(line_total)})
-    if total <= 0:
-        raise HTTPException(status_code=422, detail="Choose at least one merch item with a price.")
-    now = datetime.now(timezone.utc).isoformat()
-    for line in lines:
-        await db.merch_items.update_one({"id": line["merch_item_id"]}, {"$inc": {"current_stock": -line["quantity"]}, "$set": {"updated_at": now}})
-    purchase = MerchPurchaseDB(id=str(uuid.uuid4()), employee_id=employee["id"], employee_name=employee["display_name"], items=lines, total_amount=float(total), purchased_at=now)
-    await db.merch_purchases.insert_one(purchase.model_dump())
-    await db.employees.update_one({"id": employee["id"]}, {"$inc": {"balance": float(total)}})
-    await check_and_update_blacklist(employee["id"])
-    return purchase.model_dump()
+    with Session(engine) as session:
+        _begin_immediate(session)
+        employee = session.get(EmployeeDB, request.employee_id)
+        if employee is None or not employee.active or employee.merged_into_employee_id:
+            raise HTTPException(status_code=404, detail="Choose an active employee card.")
+        if employee.blacklisted:
+            raise HTTPException(status_code=403, detail="This employee is blacklisted.")
+
+        quantities: Dict[str, int] = {}
+        for requested in request.items:
+            quantities[requested.merch_item_id] = (
+                quantities.get(requested.merch_item_id, 0) + requested.quantity
+            )
+
+        validated_items: Dict[str, MerchItemDB] = {}
+        for merch_item_id, quantity in quantities.items():
+            item = session.get(MerchItemDB, merch_item_id)
+            if item is None or not item.active:
+                raise HTTPException(status_code=404, detail="A selected merch item is no longer available.")
+            if item.current_stock < quantity:
+                raise HTTPException(status_code=409, detail=f"Not enough stock for {item.name}.")
+            validated_items[merch_item_id] = item
+
+        lines = []
+        total = Decimal("0.00")
+        for requested in request.items:
+            item = validated_items[requested.merch_item_id]
+            line_total = _money(float(item.price) * requested.quantity)
+            total += line_total
+            lines.append({"merch_item_id": item.id, "merch_item_name": item.name, "quantity": requested.quantity, "price_at_time": float(_money(item.price)), "line_total": float(line_total)})
+        if total <= 0:
+            raise HTTPException(status_code=422, detail="Choose at least one merch item with a price.")
+
+        now = datetime.now(timezone.utc).isoformat()
+        for merch_item_id, quantity in quantities.items():
+            item = validated_items[merch_item_id]
+            item.current_stock -= quantity
+            item.updated_at = now
+            session.add(item)
+
+        purchase = MerchPurchaseDB(id=str(uuid.uuid4()), employee_id=employee.id, employee_name=employee.display_name, items=lines, total_amount=float(total), purchased_at=now)
+        purchase_document = purchase.model_dump()
+        session.add(purchase)
+        employee.balance += float(total)
+        session.add(employee)
+        session.commit()
+
+    await check_and_update_blacklist(request.employee_id)
+    return purchase_document
 
 
 @api_router.get("/merch/purchases")
@@ -1655,9 +1842,11 @@ async def preview_employee_duplicate(survivor_id: str, duplicate_id: str):
     return {
         "survivor": survivor,
         "duplicate": duplicate,
+        "target": survivor,
+        "source": duplicate,
         "survivor_summary": summary(survivor_id),
         "duplicate_summary": summary(duplicate_id),
-        "warning": "The selected survivor's identity and balance will win. Frozen history will remain unchanged; the duplicate will be archived as merged.",
+        "warning": "The survivor keeps the canonical identity. The duplicate's balance and live records will transfer; frozen history stays unchanged, and the duplicate is archived as merged.",
     }
 
 
@@ -1665,81 +1854,192 @@ async def preview_employee_duplicate(survivor_id: str, duplicate_id: str):
 async def resolve_employee_duplicate(request: EmployeeMergeRequest):
     if request.survivor_id == request.duplicate_id:
         raise HTTPException(status_code=422, detail="Choose two different employee cards.")
-    survivor = await db.employees.find_one({"id": request.survivor_id}, {"_id": 0})
-    duplicate = await db.employees.find_one({"id": request.duplicate_id}, {"_id": 0})
-    if not survivor or not duplicate:
-        raise HTTPException(status_code=404, detail="Both employee cards must exist before they can be merged.")
-    if duplicate.get("merged_into_employee_id"):
-        raise HTTPException(status_code=409, detail="That card has already been merged into another card.")
-    if survivor.get("merged_into_employee_id"):
-        raise HTTPException(status_code=409, detail="The selected survivor is already a merged card.")
     now = datetime.now(timezone.utc).isoformat()
-    duplicate_balance = _money(duplicate.get("balance", 0))
-    duplicate_reserved = _money(duplicate.get("pie_day_reserved", 0))
-    pending_orders = await db.orders.find({"employee_id": duplicate["id"], "exported": False}, {"_id": 0}).to_list(10000)
-    pending_total = _money(sum((_money(row.get("total_amount", 0)) for row in pending_orders), Decimal("0.00")))
-    for order in pending_orders:
-        await db.orders.update_one({"id": order["id"]}, {"$set": {"employee_id": survivor["id"], "employee_name": survivor["display_name"]}})
+    with Session(engine) as session:
+        _begin_immediate(session)
+        survivor = session.get(EmployeeDB, request.survivor_id)
+        duplicate = session.get(EmployeeDB, request.duplicate_id)
+        if survivor is None or duplicate is None:
+            raise HTTPException(status_code=404, detail="Both employee cards must exist before they can be merged.")
+        if duplicate.merged_into_employee_id:
+            raise HTTPException(status_code=409, detail="That card has already been merged into another card.")
+        if survivor.merged_into_employee_id:
+            raise HTTPException(status_code=409, detail="The selected survivor is already a merged card.")
 
-    # Current Pie Day orders and unexported ledger entries are still live
-    # account data. Frozen/finalized history remains immutable and keeps its
-    # original employee identity for audit purposes.
-    live_events = await db.pie_day_events.find({"status": {"$in": ["not_started", "setup", "active", "final_review"]}}, {"_id": 0, "id": 1}).to_list(1000)
-    live_event_ids = {event["id"] for event in live_events}
-    pie_orders = await db.pie_day_orders.find({"employee_id": duplicate["id"]}, {"_id": 0}).to_list(10000)
-    for pie_order in pie_orders:
-        if pie_order.get("event_id") in live_event_ids:
-            await db.pie_day_orders.update_one(
-                {"id": pie_order["id"]},
-                {"$set": {"employee_id": survivor["id"], "employee_name": survivor["display_name"]}},
+        billing_cycles = session.exec(select(BillingCycleDB)).all()
+        pending_cycles = [cycle for cycle in billing_cycles if cycle.status == "frozen"]
+        transfer_ids = {survivor.id, duplicate.id}
+        if any(
+            _billing_cycle_references_employee(cycle.model_dump(), employee_id)
+            for cycle in pending_cycles
+            for employee_id in transfer_ids
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Reconcile the pending billing cycle before transferring either employee card.",
             )
-    unexported_ledger_entries = await db.pie_day_ledger_entries.find({"employee_id": duplicate["id"], "exported": False}, {"_id": 0}).to_list(10000)
-    for entry in unexported_ledger_entries:
-        await db.pie_day_ledger_entries.update_one(
-            {"id": entry["id"]},
-            {"$set": {"employee_id": survivor["id"], "employee_name": survivor["display_name"]}},
-        )
-    unexported_merch_purchases = await db.merch_purchases.find({"employee_id": duplicate["id"], "exported": False}, {"_id": 0}).to_list(10000)
-    for purchase in unexported_merch_purchases:
-        await db.merch_purchases.update_one(
-            {"id": purchase["id"]},
-            {"$set": {"employee_id": survivor["id"], "employee_name": survivor["display_name"]}},
-        )
 
-    # Move the duplicate card's current balance rather than only counting
-    # pending orders. This preserves older charges and credits already on the
-    # self-registered card without rewriting any frozen cycle.
-    if duplicate_balance or duplicate_reserved:
-        await db.employees.update_one(
-            {"id": survivor["id"]},
-            {"$inc": {"balance": float(duplicate_balance), "pie_day_reserved": float(duplicate_reserved)}},
+        source_shouts = session.exec(
+            select(BeerShoutDB).where(BeerShoutDB.shouter_employee_id == duplicate.id)
+        ).all()
+        source_uses = session.exec(
+            select(BeerShoutUseDB).where(BeerShoutUseDB.recipient_employee_id == duplicate.id)
+        ).all()
+        source_uses += session.exec(
+            select(BeerShoutUseDB).where(BeerShoutUseDB.shouter_employee_id == duplicate.id)
+        ).all()
+        use_shout_ids = {use.beer_shout_id for use in source_uses}
+        use_shouts = (
+            session.exec(select(BeerShoutDB).where(BeerShoutDB.id.in_(use_shout_ids))).all()
+            if use_shout_ids else []
         )
-    await db.employees.update_one(
-        {"id": duplicate["id"]},
-        {"$set": {
-            "active": False,
-            "merged_into_employee_id": survivor["id"],
-            "merged_at": now,
-            "merge_reason": request.reason.strip(),
-            "merged_balance_snapshot": float(duplicate.get("balance", 0)),
-            "balance": 0.0,
-        }},
-    )
-    await db.employees.update_one({"id": survivor["id"]}, {"$set": {"active": True}})
-    await check_and_update_blacklist(survivor["id"])
-    return {
-        "message": f"{duplicate['display_name']} was archived as merged into {survivor['display_name']}.",
-        "survivor_id": survivor["id"],
-        "duplicate_id": duplicate["id"],
-        "pending_orders_reassigned": len(pending_orders),
-        "pending_order_total_reassigned": float(pending_total),
-        "balance_transferred": float(duplicate_balance),
-        "pie_day_reserved_transferred": float(duplicate_reserved),
-        "live_pie_day_orders_reassigned": sum(1 for order in pie_orders if order.get("event_id") in live_event_ids),
-        "unexported_pie_day_entries_reassigned": len(unexported_ledger_entries),
-        "unexported_merch_purchases_reassigned": len(unexported_merch_purchases),
-        "historical_records_preserved": True,
-    }
+        if len(use_shouts) != len(use_shout_ids) or any(
+            shout.status == "active" or not shout.settlement_finalized_at
+            for shout in [*source_shouts, *use_shouts]
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot transfer this card while it has an active or unsettled Beer Shout.",
+            )
+        exported_shout_ids = {
+            shout_id
+            for cycle in billing_cycles
+            for shout_id in cycle.beer_shout_settlement_ids
+        }
+        exported_shout_ids.update(
+            snapshot.get("beer_shout_id")
+            for cycle in billing_cycles
+            for snapshot in cycle.beer_shout_settlement_snapshot
+            if snapshot.get("beer_shout_id")
+        )
+        if any(
+            _money(shout.settlement_amount or 0) > Decimal("0.00")
+            and shout.id not in exported_shout_ids
+            for shout in source_shouts
+        ) or any(shout.id not in exported_shout_ids for shout in use_shouts):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot transfer this card while it has an unexported Beer Shout charge.",
+            )
+        source_use_order_ids = {use.order_id for use in source_uses if use.order_id}
+        source_use_orders = (
+            session.exec(select(OrderDB).where(OrderDB.id.in_(source_use_order_ids))).all()
+            if source_use_order_ids else []
+        )
+        source_use_orders_by_id = {order.id: order for order in source_use_orders}
+        if len(source_use_orders_by_id) != len(source_use_order_ids) or any(
+            use.order_id not in source_use_orders_by_id
+            or not source_use_orders_by_id[use.order_id].exported
+            for use in source_uses
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot transfer this card while it has an unexported Beer Shout order link.",
+            )
+
+        live_statuses = {"not_started", "setup", "active", "final_review"}
+        live_events = session.exec(
+            select(PieDayEventDB).where(PieDayEventDB.status.in_(live_statuses))
+        ).all()
+        live_event_ids = {event.id for event in live_events}
+        pie_orders = session.exec(
+            select(PieDayOrderDB).where(PieDayOrderDB.employee_id == duplicate.id)
+        ).all()
+        target_pie_orders = session.exec(
+            select(PieDayOrderDB).where(PieDayOrderDB.employee_id == survivor.id)
+        ).all()
+        source_live_orders = [
+            order for order in pie_orders
+            if order.event_id in live_event_ids and order.status != "cancelled"
+        ]
+        source_live_event_ids = [order.event_id for order in source_live_orders]
+        if len(source_live_event_ids) != len(set(source_live_event_ids)):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot transfer this card because it has multiple live Pie Day order rows for the same ongoing event. Reconcile that event before transferring.",
+            )
+        target_order_event_ids = {
+            order.event_id for order in target_pie_orders
+            if order.event_id in live_event_ids
+        }
+        if any(order.event_id in target_order_event_ids for order in source_live_orders):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot transfer this card because the surviving card already has a Pie Day order row, including cancelled history, for the same ongoing event. Reconcile that event before transferring.",
+            )
+
+        pending_orders = session.exec(
+            select(OrderDB).where(
+                OrderDB.employee_id == duplicate.id,
+                OrderDB.exported == False,  # noqa: E712
+            )
+        ).all()
+        pending_total = _money(sum((_money(order.total_amount) for order in pending_orders), Decimal("0.00")))
+        unexported_ledger_entries = session.exec(
+            select(PieDayLedgerEntryDB).where(
+                PieDayLedgerEntryDB.employee_id == duplicate.id,
+                PieDayLedgerEntryDB.exported == False,  # noqa: E712
+            )
+        ).all()
+        unexported_merch_purchases = session.exec(
+            select(MerchPurchaseDB).where(
+                MerchPurchaseDB.employee_id == duplicate.id,
+                MerchPurchaseDB.exported == False,  # noqa: E712
+            )
+        ).all()
+
+        duplicate_balance = _money(duplicate.balance)
+        duplicate_reserved = _money(duplicate.pie_day_reserved)
+        survivor_id = survivor.id
+        duplicate_id = duplicate.id
+        survivor_name = survivor.display_name
+        duplicate_name = duplicate.display_name
+        for order in pending_orders:
+            order.employee_id = survivor.id
+            order.employee_name = survivor.display_name
+            session.add(order)
+        for pie_order in source_live_orders:
+            pie_order.employee_id = survivor.id
+            pie_order.employee_name = survivor.display_name
+            session.add(pie_order)
+        for entry in unexported_ledger_entries:
+            entry.employee_id = survivor.id
+            entry.employee_name = survivor.display_name
+            session.add(entry)
+        for purchase in unexported_merch_purchases:
+            purchase.employee_id = survivor.id
+            purchase.employee_name = survivor.display_name
+            session.add(purchase)
+
+        survivor.balance = float(_money(survivor.balance) + duplicate_balance)
+        survivor.pie_day_reserved = float(_money(survivor.pie_day_reserved) + duplicate_reserved)
+        survivor.active = True
+        duplicate.active = False
+        duplicate.merged_into_employee_id = survivor.id
+        duplicate.merged_at = now
+        duplicate.merge_reason = request.reason.strip()
+        duplicate.merged_balance_snapshot = float(duplicate_balance)
+        duplicate.balance = 0.0
+        duplicate.pie_day_reserved = 0.0
+        session.add(survivor)
+        session.add(duplicate)
+        result = {
+            "message": f"{duplicate_name} was archived as merged into {survivor_name}.",
+            "survivor_id": survivor_id,
+            "duplicate_id": duplicate_id,
+            "pending_orders_reassigned": len(pending_orders),
+            "pending_order_total_reassigned": float(pending_total),
+            "balance_transferred": float(duplicate_balance),
+            "pie_day_reserved_transferred": float(duplicate_reserved),
+            "live_pie_day_orders_reassigned": len(source_live_orders),
+            "unexported_pie_day_entries_reassigned": len(unexported_ledger_entries),
+            "unexported_merch_purchases_reassigned": len(unexported_merch_purchases),
+            "historical_records_preserved": True,
+        }
+        session.commit()
+
+    await check_and_update_blacklist(survivor_id)
+    return result
 
 @api_router.get("/employees", response_model=List[Employee])
 async def get_employees(active_only: bool = False):
@@ -1911,39 +2211,9 @@ async def preview_master_employee_import(file: UploadFile = File(...)):
     filename = file.filename or "Joe Bill Manager.xlsm"
     contents = await file.read()
     source_sheet, names, workbook_duplicates = _read_master_employee_names(contents, filename)
-    existing_employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
-    existing_names = {
-        _normalise_name(employee["display_name"])
-        for employee in existing_employees
-        if not employee.get("merged_into_employee_id")
-    }
-    existing_by_identity: Dict[str, List[Dict[str, Any]]] = {}
-    for employee in existing_employees:
-        if employee.get("merged_into_employee_id"):
-            continue
-        existing_by_identity.setdefault(_employee_identity_key(employee["display_name"]), []).append(employee)
-
-    employees = []
-    for display_name in names:
-        first_name, last_name = _employee_name_parts(display_name)
-        exact_match = next(
-            (employee for employee in existing_employees
-             if not employee.get("merged_into_employee_id")
-             if _normalise_name(employee["display_name"]) == _normalise_name(display_name)),
-            None,
-        )
-        identity_matches = existing_by_identity.get(_employee_identity_key(display_name), [])
-        status = "already_exists" if exact_match else (
-            "potential_duplicate" if len(identity_matches) == 1 else "ambiguous_duplicate" if identity_matches else "new"
-        )
-        employees.append({
-            "service_number": "",
-            "first_name": first_name,
-            "last_name": last_name,
-            "display_name": display_name,
-            "status": status,
-            "matched_employee_id": (exact_match or identity_matches[0]).get("id") if exact_match or len(identity_matches) == 1 else None,
-        })
+    existing_employees = await db.employees.find({}, {"_id": 0}).to_list()
+    employees = _master_employee_match_plan(names, existing_employees, workbook_duplicates)
+    eligible_statuses = {"new", "already_exists", "potential_duplicate"}
 
     return {
         "source_filename": filename,
@@ -1951,7 +2221,9 @@ async def preview_master_employee_import(file: UploadFile = File(...)):
         "employees": employees,
         "new_count": sum(employee["status"] == "new" for employee in employees),
         "already_exists_count": sum(employee["status"] in {"already_exists", "potential_duplicate"} for employee in employees),
-        "potential_duplicate_count": sum(employee["status"] in {"potential_duplicate", "ambiguous_duplicate"} for employee in employees),
+        "potential_duplicate_count": sum(employee["status"] == "potential_duplicate" for employee in employees),
+        "ambiguous_duplicate_count": sum(employee["status"] == "ambiguous_duplicate" for employee in employees),
+        "eligible_count": sum(employee["status"] in eligible_statuses for employee in employees),
         "duplicate_names": workbook_duplicates,
     }
 
@@ -1962,58 +2234,31 @@ async def import_master_employees(file: UploadFile = File(...)):
     filename = file.filename or "Joe Bill Manager.xlsm"
     contents = await file.read()
     _, names, workbook_duplicates = _read_master_employee_names(contents, filename)
-    existing_employees = await db.employees.find({}, {"_id": 0}).to_list(10000)
-    existing_names = {
-        _normalise_name(employee["display_name"])
-        for employee in existing_employees
-        if not employee.get("merged_into_employee_id")
-    }
-    existing_by_identity: Dict[str, List[Dict[str, Any]]] = {}
-    for employee in existing_employees:
-        if employee.get("merged_into_employee_id"):
-            continue
-        existing_by_identity.setdefault(_employee_identity_key(employee["display_name"]), []).append(employee)
-
+    existing_employees = await db.employees.find({}, {"_id": 0}).to_list()
+    match_plan = _master_employee_match_plan(names, existing_employees, workbook_duplicates)
+    existing_by_id = {employee["id"]: employee for employee in existing_employees}
     added = 0
     skipped = 0
+    refreshed = 0
     errors = [f"Duplicate in workbook: {name}" for name in workbook_duplicates]
-    for display_name in names:
-        normalised = _normalise_name(display_name)
-        if normalised in existing_names:
-            existing = next(
-                employee for employee in existing_employees
-                if not employee.get("merged_into_employee_id")
-                if _normalise_name(employee["display_name"]) == normalised
-            )
-            if not existing.get("merged_into_employee_id"):
-                first_name, last_name = _employee_name_parts(display_name)
-                await db.employees.update_one(
-                    {"id": existing["id"]},
-                    {"$set": {
-                        "first_name": first_name,
-                        "last_name": last_name,
-                        "display_name": display_name,
-                        "active": True,
-                        "temporary": False,
-                        "temporary_expires_at": None,
-                        "self_registered": False,
-                    }},
-                )
+    ambiguous_duplicate_count = 0
+    workbook_duplicate_names = {_normalise_name(name) for name in workbook_duplicates}
+    for row in match_plan:
+        display_name = row["display_name"]
+        if row["status"] == "ambiguous_duplicate":
+            ambiguous_duplicate_count += 1
+            if _normalise_name(display_name) not in workbook_duplicate_names:
+                errors.append(f"Ambiguous employee match for {display_name}; resolve the duplicate cards first.")
             skipped += 1
             continue
-        identity_matches = existing_by_identity.get(_employee_identity_key(display_name), [])
-        if len(identity_matches) > 1:
-            errors.append(f"Ambiguous existing cards for {display_name}; resolve the duplicate cards first.")
-            skipped += 1
-            continue
-        if len(identity_matches) == 1:
-            existing = identity_matches[0]
-            first_name, last_name = _employee_name_parts(display_name)
+        matched_employee_id = row.get("matched_employee_id")
+        if matched_employee_id:
+            existing = existing_by_id[matched_employee_id]
             await db.employees.update_one(
                 {"id": existing["id"]},
                 {"$set": {
-                    "first_name": first_name,
-                    "last_name": last_name,
+                    "first_name": row["first_name"],
+                    "last_name": row["last_name"],
                     "display_name": display_name,
                     "active": True,
                     "temporary": False,
@@ -2021,28 +2266,29 @@ async def import_master_employees(file: UploadFile = File(...)):
                     "self_registered": False,
                 }},
             )
-            existing_names.add(normalised)
-            existing["display_name"] = display_name
-            skipped += 1
+            refreshed += 1
             continue
-        first_name, last_name = _employee_name_parts(display_name)
         employee = Employee(
             service_number="",
-            first_name=first_name,
-            last_name=last_name,
+            first_name=row["first_name"],
+            last_name=row["last_name"],
             display_name=display_name,
             balance=0.0,
             active=True,
         )
         await db.employees.insert_one(employee.model_dump())
-        existing_names.add(normalised)
         added += 1
 
+    skipped += len(workbook_duplicates)
+    eligible_count = len(match_plan) - ambiguous_duplicate_count
     return {
         "added": added,
-        "skipped": skipped + len(workbook_duplicates),
+        "refreshed": refreshed,
+        "skipped": skipped,
+        "ambiguous_duplicate_count": ambiguous_duplicate_count,
+        "eligible_count": eligible_count,
         "errors": errors,
-        "message": f"Imported {added} employees from Print BILLS, skipped {skipped + len(workbook_duplicates)}",
+        "message": f"Imported {added} employees, refreshed {refreshed}, skipped {skipped}",
     }
 
 @api_router.put("/employees/{employee_id}", response_model=Employee)
@@ -2050,8 +2296,8 @@ async def update_employee(employee_id: str, update: EmployeeUpdate):
     employee = await db.employees.find_one({"id": employee_id}, {"_id": 0})
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
-    if employee.get("merged_into_employee_id") and update.active is True:
-        raise HTTPException(status_code=409, detail="This card was merged into another card. Activate the surviving card or use duplicate resolution again.")
+    if employee.get("merged_into_employee_id"):
+        raise HTTPException(status_code=409, detail="This card was merged into another card and is an audit record. It cannot be edited.")
     
     update_dict = {k: v for k, v in update.model_dump().items() if v is not None}
     if not update_dict:
@@ -2125,38 +2371,37 @@ async def permanently_delete_employee(employee_id: str):
                 detail=f"This employee has {label}, so their card must stay archived to protect the account record.",
             )
 
+    if await db.merch_purchases.find_one({"employee_id": employee_id}, {"_id": 0}):
+        raise HTTPException(
+            status_code=409,
+            detail="This employee has Merch purchase history, so their card must stay archived to protect the account record.",
+        )
+    if await db.employees.find_one({"merged_into_employee_id": employee_id}, {"_id": 0}):
+        raise HTTPException(
+            status_code=409,
+            detail="This employee has merged audit records linked to this card, so it cannot be permanently deleted.",
+        )
+
     shouts = await db.beer_shouts.find(
         {"shouter_employee_id": employee_id}, {"_id": 0}
-    ).to_list(10000)
-    uses = await db.beer_shout_uses.find(
+    ).to_list()
+    shouter_uses = await db.beer_shout_uses.find(
         {"shouter_employee_id": employee_id}, {"_id": 0}
-    ).to_list(10000)
-    settled_shout_ids = {
-        shout["id"]
-        for shout in shouts
-        if shout.get("status") == "ended" and shout.get("settlement_finalized_at")
-    }
-    if (
-        any(
-            shout.get("status") == "active" or not shout.get("settlement_finalized_at")
-            for shout in shouts
-        )
-        or any(use.get("beer_shout_id") not in settled_shout_ids for use in uses)
-    ):
+    ).to_list()
+    recipient_uses = await db.beer_shout_uses.find(
+        {"recipient_employee_id": employee_id}, {"_id": 0}
+    ).to_list()
+    if shouts or shouter_uses or recipient_uses:
         raise HTTPException(
             status_code=409,
             detail=(
-                "This employee has an active or unsettled beer shout, so their card must "
-                "stay archived until its settlement is safely finalized."
+                "This employee has Beer Shout history, so their card must stay archived "
+                "to protect the account record."
             ),
         )
 
-    billing_cycles = await db.billing_cycles.find({}, {"_id": 0}).to_list(10000)
-    if any(
-        snapshot.get("employee_id") == employee_id
-        for cycle in billing_cycles
-        for snapshot in cycle.get("employee_snapshot", [])
-    ):
+    billing_cycles = await db.billing_cycles.find({}, {"_id": 0}).to_list()
+    if any(_billing_cycle_references_employee(cycle, employee_id) for cycle in billing_cycles):
         raise HTTPException(
             status_code=409,
             detail="This employee appears in a billing cycle, so their card must stay archived to protect billing history.",
@@ -2494,6 +2739,80 @@ def _beer_shout_document(shout: BeerShoutDB) -> Dict[str, Any]:
 def _begin_immediate(session: Session) -> None:
     """Take SQLite's write lock before reading balances used by a transaction."""
     session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def _order_item_signature(items: Sequence[Any]) -> List[Tuple[str, int]]:
+    """Normalize an order basket for detecting a pure employee reassignment."""
+    signature = []
+    for item in items:
+        if isinstance(item, OrderItemInput):
+            signature.append((item.menu_item_id, item.quantity))
+        else:
+            signature.append((item["menu_item_id"], item["quantity"]))
+    return sorted(signature)
+
+
+async def _reassign_order_preserving_basket(
+    order_id: str,
+    new_employee_id: str,
+    requested_items: Sequence[Tuple[str, int]],
+) -> Dict[str, Any]:
+    """Move an unchanged pending order without rewriting its sale effects."""
+    source_employee_id = None
+    target_employee_id = None
+    with Session(engine) as session:
+        _begin_immediate(session)
+        order_record = session.get(OrderDB, order_id)
+        if order_record is None:
+            raise HTTPException(status_code=404, detail="Order not found")
+        if order_record.exported:
+            raise HTTPException(status_code=400, detail="Cannot edit an already exported order")
+        if session.exec(
+            select(BeerShoutUseDB).where(BeerShoutUseDB.order_id == order_id)
+        ).first():
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot edit a Beer Shout-backed order because its use ledger must remain immutable.",
+            )
+        if _order_item_signature(order_record.items or []) != list(requested_items):
+            raise HTTPException(
+                status_code=409,
+                detail="The order changed while it was being edited. Reload it and try again.",
+            )
+
+        source_employee = session.get(EmployeeDB, order_record.employee_id)
+        target_employee = session.get(EmployeeDB, new_employee_id)
+        if target_employee is None:
+            raise HTTPException(status_code=404, detail="New employee not found")
+        if target_employee.merged_into_employee_id:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot move an order to an employee card that was merged into another card.",
+            )
+        if not target_employee.active:
+            raise HTTPException(status_code=403, detail="Cannot move an order to an archived employee card")
+        if source_employee is None:
+            raise HTTPException(status_code=409, detail="The order's original employee card no longer exists")
+        if source_employee.id == target_employee.id:
+            raise HTTPException(status_code=400, detail="The order already belongs to that employee")
+
+        charge = _money(order_record.total_amount)
+        source_employee.balance = float(_money(source_employee.balance) - charge)
+        target_employee.balance = float(_money(target_employee.balance) + charge)
+        order_record.employee_id = target_employee.id
+        order_record.employee_name = target_employee.display_name
+        session.add(source_employee)
+        session.add(target_employee)
+        session.add(order_record)
+        session.commit()
+        session.refresh(order_record)
+        result = order_record.model_dump()
+        source_employee_id = source_employee.id
+        target_employee_id = target_employee.id
+
+    await check_and_update_blacklist(source_employee_id)
+    await check_and_update_blacklist(target_employee_id)
+    return result
 
 
 def _finalize_beer_shout(
@@ -2872,96 +3191,102 @@ async def create_order(order: OrderCreate):
     # prevents a cached card from bypassing a newly due suspension.
     await _archive_expired_temporary_employees()
     await check_and_update_blacklist(order.employee_id)
-    employee = await db.employees.find_one({"id": order.employee_id}, {"_id": 0})
-    if not employee:
-        raise HTTPException(status_code=404, detail="Employee not found")
+    with Session(engine) as session:
+        _begin_immediate(session)
+        employee = session.get(EmployeeDB, order.employee_id)
+        if employee is None:
+            raise HTTPException(status_code=404, detail="Employee not found")
 
-    if not employee.get("active", True):
-        raise HTTPException(status_code=403, detail="Employee is archived")
-    
-    # Check if employee is blacklisted
-    if employee.get("blacklisted"):
-        raise HTTPException(status_code=403, detail="Employee is blacklisted")
-    
-    # Process order items
-    order_items = []
-    total_amount = 0.0
-    
-    for item_input in order.items:
-        menu_item = await db.menu_items.find_one({"id": item_input.menu_item_id}, {"_id": 0})
-        if not menu_item:
-            raise HTTPException(status_code=404, detail=f"Menu item {item_input.menu_item_id} not found")
+        if not employee.active:
+            raise HTTPException(status_code=403, detail="Employee is archived")
 
-        if not menu_item.get("active", True):
-            raise HTTPException(status_code=400, detail=f"{menu_item['name']} is archived and unavailable")
-        
-        # Check stock
-        if menu_item["current_stock"] < item_input.quantity:
-            raise HTTPException(status_code=400, detail=f"Insufficient stock for {menu_item['name']}")
-        
-        # Reduce stock
-        await db.menu_items.update_one(
-            {"id": item_input.menu_item_id},
-            {"$inc": {"current_stock": -item_input.quantity}}
-        )
-        await _apply_pending_sale_price_if_empty(
-            item_input.menu_item_id,
-            int(menu_item["current_stock"]) - item_input.quantity,
-        )
-        if menu_item.get("discount_active") and menu_item["current_stock"] - item_input.quantity <= 0:
-            # A discount ends when the ready-to-sell shelf/fridge stock sells out.
-            # Storage stock deliberately does not keep a discount active.
-            await db.menu_items.update_one(
-                {"id": item_input.menu_item_id},
-                {"$set": {"discount_active": False}},
+        if employee.blacklisted:
+            raise HTTPException(status_code=403, detail="Employee is blacklisted")
+
+        quantities: Dict[str, int] = {}
+        for item_input in order.items:
+            quantities[item_input.menu_item_id] = (
+                quantities.get(item_input.menu_item_id, 0) + item_input.quantity
             )
-        
-        # Record inventory history
-        inv_history = InventoryHistory(
-            menu_item_id=item_input.menu_item_id,
-            menu_item_name=menu_item["name"],
-            action="sale",
-            quantity_change=-item_input.quantity,
-            reason=f"Order by {employee['display_name']}",
-            date=datetime.now(timezone.utc).isoformat()
+
+        validated_items: List[Tuple[MenuItemDB, int]] = []
+        for menu_item_id, quantity in quantities.items():
+            menu_item = session.get(MenuItemDB, menu_item_id)
+            if menu_item is None:
+                raise HTTPException(status_code=404, detail=f"Menu item {menu_item_id} not found")
+
+            if not menu_item.active:
+                raise HTTPException(status_code=400, detail=f"{menu_item.name} is archived and unavailable")
+
+            if menu_item.current_stock < quantity:
+                raise HTTPException(status_code=400, detail=f"Insufficient stock for {menu_item.name}")
+
+            validated_items.append((menu_item, quantity))
+
+        now = datetime.now(timezone.utc).isoformat()
+        order_items: List[OrderItem] = []
+        total_amount = 0.0
+        for menu_item, quantity in validated_items:
+            item_snapshot = menu_item.model_dump()
+            sale_price = _sale_price(item_snapshot)
+            order_item_data = {
+                "menu_item_id": menu_item.id,
+                "menu_item_name": menu_item.name,
+                "quantity": quantity,
+                "price_at_time": sale_price,
+            }
+            if item_snapshot.get("discount_active"):
+                order_item_data.update({
+                    "regular_price_at_time": float(menu_item.price),
+                    "discounted": True,
+                })
+            order_items.append(OrderItem(**order_item_data))
+            total_amount += sale_price * quantity
+
+            menu_item.current_stock -= quantity
+            if menu_item.pending_sale_price is not None and menu_item.current_stock <= 0:
+                # Policy 2 applies the queued price only after the old ready
+                # stock has sold out. Keep that transition in this checkout
+                # transaction with the stock decrement and sale history.
+                next_price = float(menu_item.pending_sale_price)
+                menu_item.price = next_price
+                menu_item.price_group = f"${next_price:.2f}"
+                menu_item.pending_sale_price = None
+                menu_item.pending_sale_price_context = None
+            if menu_item.discount_active and menu_item.current_stock <= 0:
+                # A discount ends when the ready-to-sell shelf/fridge stock
+                # sells out. Storage stock deliberately does not keep a
+                # discount active.
+                menu_item.discount_active = False
+            session.add(menu_item)
+            session.add(
+                InventoryHistoryDB(
+                    id=str(uuid.uuid4()),
+                    menu_item_id=menu_item.id,
+                    menu_item_name=menu_item.name,
+                    action="sale",
+                    quantity_change=-quantity,
+                    stock_location="ready",
+                    reason=f"Order by {employee.display_name}",
+                    date=now,
+                )
+            )
+
+        order_obj = Order(
+            employee_id=order.employee_id,
+            employee_name=employee.display_name,
+            order_date=now,
+            items=order_items,
+            total_amount=total_amount,
+            exported=False,
         )
-        await db.inventory_history.insert_one(inv_history.model_dump())
-        
-        # Create order item
-        order_item_data = {
-            "menu_item_id": item_input.menu_item_id,
-            "menu_item_name": menu_item["name"],
-            "quantity": item_input.quantity,
-            "price_at_time": _sale_price(menu_item),
-        }
-        if menu_item.get("discount_active"):
-            order_item_data.update({
-                "regular_price_at_time": float(menu_item["price"]),
-                "discounted": True,
-            })
-        order_item = OrderItem(**order_item_data)
-        order_items.append(order_item)
-        total_amount += _sale_price(menu_item) * item_input.quantity
-    
-    # Create order
-    order_obj = Order(
-        employee_id=order.employee_id,
-        employee_name=employee["display_name"],
-        order_date=datetime.now(timezone.utc).isoformat(),
-        items=order_items,
-        total_amount=total_amount,
-        exported=False
-    )
-    await db.orders.insert_one(order_obj.model_dump())
-    
-    # Update employee balance
-    new_balance = employee.get("balance", 0.0) + total_amount
-    await db.employees.update_one(
-        {"id": order.employee_id},
-        {"$set": {"balance": new_balance}}
-    )
+        session.add(OrderDB(**order_obj.model_dump()))
+
+        employee.balance += total_amount
+        session.add(employee)
+        session.commit()
+
     await check_and_update_blacklist(order.employee_id)
-    
     return order_obj
 
 async def reverse_order_effects(order: dict):
@@ -3025,6 +3350,10 @@ async def edit_order(order_id: str, edit: OrderEditRequest):
         )
     if order.get("exported"):
         raise HTTPException(status_code=400, detail="Cannot edit an already exported order")
+    if edit.employee_id is None and edit.items is None:
+        raise HTTPException(status_code=400, detail="No changes to make")
+    if edit.items is not None and not edit.items:
+        raise HTTPException(status_code=400, detail="An order must contain at least one item")
 
     # Determine new employee and items
     new_employee_id = edit.employee_id or order["employee_id"]
@@ -3037,6 +3366,24 @@ async def edit_order(order_id: str, edit: OrderEditRequest):
     new_employee = await db.employees.find_one({"id": new_employee_id}, {"_id": 0})
     if not new_employee:
         raise HTTPException(status_code=404, detail="New employee not found")
+    if new_employee_id != order["employee_id"]:
+        if new_employee.get("merged_into_employee_id"):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot move an order to an employee card that was merged into another card.",
+            )
+        if not new_employee.get("active", True):
+            raise HTTPException(status_code=403, detail="Cannot move an order to an archived employee card")
+
+    requested_signature = _order_item_signature(new_items_input)
+    if _order_item_signature(order.get("items", [])) == requested_signature:
+        if new_employee_id == order["employee_id"]:
+            raise HTTPException(status_code=400, detail="No changes to make")
+        return await _reassign_order_preserving_basket(
+            order_id,
+            new_employee_id,
+            requested_signature,
+        )
 
     # Validate the replacement before reversing the saved order. Stock from the
     # existing order will be restored, so include it in the availability check.
@@ -3068,6 +3415,9 @@ async def edit_order(order_id: str, edit: OrderEditRequest):
     # Apply new order effects
     new_items = []
     total_amount = 0.0
+    original_items_by_id = {}
+    for original_item in order.get("items", []):
+        original_items_by_id.setdefault(original_item["menu_item_id"], original_item)
     for item_input in new_items_input:
         menu_item = await db.menu_items.find_one({"id": item_input.menu_item_id}, {"_id": 0})
         if not menu_item:
@@ -3089,13 +3439,27 @@ async def edit_order(order_id: str, edit: OrderEditRequest):
         )
         await db.inventory_history.insert_one(inv_history.model_dump())
 
-        new_items.append(OrderItem(
-            menu_item_id=item_input.menu_item_id,
-            menu_item_name=menu_item["name"],
-            quantity=item_input.quantity,
-            price_at_time=_sale_price(menu_item)
-        ))
-        total_amount += _sale_price(menu_item) * item_input.quantity
+        original_item = original_items_by_id.get(item_input.menu_item_id)
+        if original_item:
+            order_item_data = dict(original_item)
+            order_item_data["quantity"] = item_input.quantity
+            order_item_data.setdefault("menu_item_name", menu_item["name"])
+            line_price = float(original_item["price_at_time"])
+        else:
+            line_price = _sale_price(menu_item)
+            order_item_data = {
+                "menu_item_id": item_input.menu_item_id,
+                "menu_item_name": menu_item["name"],
+                "quantity": item_input.quantity,
+                "price_at_time": line_price,
+            }
+            if menu_item.get("discount_active"):
+                order_item_data.update({
+                    "regular_price_at_time": float(menu_item["price"]),
+                    "discounted": True,
+                })
+        new_items.append(OrderItem(**order_item_data))
+        total_amount += line_price * item_input.quantity
 
     # Update balance for new employee
     new_balance = new_employee.get("balance", 0.0) + total_amount
@@ -6352,6 +6716,25 @@ def _safe_cycle_filename(start_date: str, end_date: str) -> str:
     return f"Joe Cabinet Tick Transfer - {start_date} to {end_date}.xlsx"
 
 
+def _safe_download_filename(filename: Optional[str], fallback: str) -> str:
+    """Return an ASCII Content-Disposition filename with a workbook extension."""
+    fallback_path = Path(fallback)
+    fallback_extension = fallback_path.suffix.lower()
+    if fallback_extension not in {".xlsx", ".xlsm"}:
+        fallback_extension = ".xlsx"
+
+    raw_filename = Path(str(filename or "")).name
+    raw_suffix = Path(raw_filename).suffix.lower()
+    extension = raw_suffix if raw_suffix in {".xlsx", ".xlsm"} else fallback_extension
+    stem = raw_filename[:-len(Path(raw_filename).suffix)] if Path(raw_filename).suffix else raw_filename
+    stem = unicodedata.normalize("NFKD", stem).encode("ascii", "ignore").decode("ascii")
+    stem = re.sub(r"[^A-Za-z0-9._ -]+", "_", stem)
+    stem = re.sub(r"[ _]+", " ", stem).strip(" .")
+    if not stem:
+        stem = fallback_path.stem
+    return f"{stem}{extension}"
+
+
 def _serialize_cycle(cycle: Dict[str, Any]) -> Dict[str, Any]:
     """Return a cycle record without the binary snapshots stored in SQLite."""
     return {
@@ -6446,6 +6829,7 @@ def _build_tick_transfer_data(
     order_snapshot: List[Dict[str, Any]] = []
     missing_employees: List[str] = []
     unsupported_items: List[str] = []
+    invalid_price_items: List[str] = []
 
     def add_employee_row(employee: Dict[str, Any]) -> Dict[str, Any]:
         """Add a zero-tick row once so it aligns with Joe Bill Manager's name list."""
@@ -6481,26 +6865,45 @@ def _build_tick_transfer_data(
         # transferred and reconciled; otherwise zero-tick inactive people are
         # intentionally omitted from the paste-ready block.
         billing_row = add_employee_row(employee)
-        billing_row["order_total"] += _to_money(order.get("total_amount", 0))
+        order_total = _to_money(order.get("total_amount", 0))
+        billing_row["order_total"] += order_total
         # Shout-funded orders keep their recipient and stock history, but their
         # value is exported only through the Beer Shouts settlement sheet.
         if order["id"] in shout_order_ids:
             continue
+        recorded_line_total = Decimal("0.00")
+        has_free_line = False
         for item in order.get("items", []):
-            price = _to_money(item.get("price_at_time"))
+            raw_price = item.get("price_at_time")
+            try:
+                price = _to_money(raw_price)
+                raw_price_decimal = Decimal(str(raw_price))
+            except (InvalidOperation, TypeError, ValueError):
+                raw_price_label = "missing" if raw_price is None else str(raw_price)
+                invalid_price_items.append(
+                    f"{item.get('menu_item_name', 'Unnamed item')} ({raw_price_label})"
+                )
+                continue
             quantity = item.get("quantity", 0)
+            explicitly_free = raw_price_decimal == Decimal("0")
+            recorded_line_total += price * quantity
             tick_price = price
             tick_quantity = quantity
-            if price == Decimal("5.00"):
+            if explicitly_free:
+                has_free_line = True
+                tick_price = Decimal("0.00")
+                tick_quantity = 0
+            elif price == Decimal("5.00"):
                 tick_price = Decimal("2.50")
                 tick_quantity = quantity * 2
             elif price not in TICK_PRICES:
                 unsupported_items.append(
-                    f"{item.get('menu_item_name', 'Unnamed item')} (${price:.2f})"
+                    f"{item.get('menu_item_name', 'Unnamed item')} (${format(raw_price_decimal, 'f')})"
                 )
                 continue
 
-            billing_row["ticks"][tick_price] += tick_quantity
+            if not explicitly_free:
+                billing_row["ticks"][tick_price] += tick_quantity
             order_snapshot.append({
                 "order_date": order["order_date"],
                 "service_number": billing_row["service_number"],
@@ -6512,6 +6915,16 @@ def _build_tick_transfer_data(
                 "tick_quantity": tick_quantity,
                 "line_total": float(price * quantity),
             })
+
+        if has_free_line and recorded_line_total != order_total:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Cannot freeze: order {order['id']} recorded line amounts "
+                    f"${recorded_line_total:.2f} do not match the recorded total "
+                    f"${order_total:.2f}. Check the original order."
+                ),
+            )
 
     # Pie Day is a currency ledger, not a tick conversion. Keep it in a
     # dedicated workbook column and include employees who have only a charge
@@ -6540,12 +6953,18 @@ def _build_tick_transfer_data(
             status_code=409,
             detail=f"Cannot freeze this cycle because these ordered employees no longer exist: {names}.",
         )
+    if invalid_price_items:
+        items = ", ".join(sorted(set(invalid_price_items)))
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot freeze: missing or invalid recorded prices: {items}. Check the original orders.",
+        )
     if unsupported_items:
         items = ", ".join(sorted(set(unsupported_items)))
         raise HTTPException(
             status_code=422,
             detail=(
-                "These recorded prices cannot be transferred in $0.50 steps from $0.50 to $5.00: "
+                "Recorded prices must be $0.50–$5.00 in $0.50 steps; free ($0.00) is supported separately: "
                 f"{items}. Check the original orders. Changing the menu won’t change recorded prices."
             ),
         )
@@ -6587,6 +7006,7 @@ async def _billing_transfer_shout_order_ids(orders: List[Dict[str, Any]]) -> set
 def _create_tick_transfer_workbook(
     employee_billing: Dict[str, Dict[str, Any]],
     order_snapshot: List[Dict[str, Any]],
+    order_count: int,
     cycle_name: str,
     start_date: str,
     end_date: str,
@@ -6686,7 +7106,7 @@ def _create_tick_transfer_workbook(
     audit_sheet["A1"].fill = PatternFill("solid", fgColor="0F766E")
     audit_sheet.merge_cells("A1:I1")
     audit_sheet.append(["Cycle", cycle_name])
-    audit_sheet.append(["Orders included", len(order_snapshot)])
+    audit_sheet.append(["Orders included", order_count])
     audit_sheet.append(["Period", f"{start_date} to {end_date}"])
     pie_day_total = sum((_money(row.get("amount", 0)) for row in (pie_day_billing_snapshot or [])), Decimal("0.00"))
     joe_cabinet_total = sum((_money(row.get("line_total", 0)) for row in order_snapshot), Decimal("0.00"))
@@ -6701,7 +7121,7 @@ def _create_tick_transfer_workbook(
         "Quantity", "Tick Price", "Tick Quantity", "Line Total",
     ]
     audit_sheet.append(audit_headers)
-    audit_header_row = 9
+    audit_header_row = audit_sheet.max_row
     for cell in audit_sheet[audit_header_row]:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="334155")
@@ -6780,7 +7200,7 @@ async def _unexported_pie_day_ledger_entries() -> List[Dict[str, Any]]:
 
 
 async def _unexported_merch_purchases() -> List[Dict[str, Any]]:
-    return await db.merch_purchases.find({"exported": False}, {"_id": 0}).sort("purchased_at", 1).to_list(10000)
+    return await db.merch_purchases.find({"exported": False}, {"_id": 0}).sort("purchased_at", 1).to_list()
 
 
 async def _open_pie_day_ledger_amounts(frozen_at: str) -> Dict[str, Decimal]:
@@ -6818,6 +7238,22 @@ async def _open_beer_shout_settlement_amounts(frozen_at: str) -> Dict[str, Decim
         amounts[employee_id] = (
             amounts.get(employee_id, Decimal("0.00"))
             + _to_money(shout["settlement_amount"])
+        )
+    return amounts
+
+
+async def _open_merch_purchase_amounts(frozen_at: str) -> Dict[str, Decimal]:
+    """Return each unexported Merch purchase made after this cycle froze."""
+    amounts: Dict[str, Decimal] = {}
+    frozen_timestamp = _parse_iso_datetime(frozen_at)
+    for purchase in await _unexported_merch_purchases():
+        purchased_at = _parse_iso_datetime(purchase.get("purchased_at"))
+        if purchased_at <= frozen_timestamp:
+            continue
+        employee_id = purchase["employee_id"]
+        amounts[employee_id] = (
+            amounts.get(employee_id, Decimal("0.00"))
+            + _money(purchase.get("total_amount", 0))
         )
     return amounts
 
@@ -6879,10 +7315,8 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
         employee["id"] for employee in live_employees if employee.get("active", True)
     }
     employees_by_name: Dict[str, List[Dict[str, Any]]] = {}
-    employees_by_identity: Dict[str, List[Dict[str, Any]]] = {}
     for employee in live_employees:
         employees_by_name.setdefault(_normalise_name(employee["display_name"]), []).append(employee)
-        employees_by_identity.setdefault(_employee_identity_key(employee["display_name"]), []).append(employee)
     frozen_names: Dict[str, List[Dict[str, Any]]] = {}
     for snapshot in cycle.get("employee_snapshot", []):
         employee = employees_by_id.get(snapshot["employee_id"])
@@ -6894,10 +7328,12 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
     ambiguous_names: List[str] = []
     matched_rows: List[Dict[str, Any]] = []
     seen_names = set()
+    matched_employee_ids: set[str] = set()
     open_amounts = await _open_order_amounts()
     open_shout_amounts = await _open_beer_shout_settlement_amounts(cycle["frozen_at"])
     open_pie_day_amounts = await _open_pie_day_ledger_amounts(cycle["frozen_at"])
     pie_day_reservations = await _open_pie_day_reservation_amounts()
+    open_merch_amounts = await _open_merch_purchase_amounts(cycle["frozen_at"])
 
     for row in parsed["rows"]:
         normalised = _normalise_name(row["employee_name"])
@@ -6910,7 +7346,7 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
         matches = frozen_names.get(normalised) or employees_by_name.get(normalised, [])
         match_type = "exact"
         if not matches:
-            matches = employees_by_identity.get(_employee_identity_key(row["employee_name"]), [])
+            matches = _employee_identity_candidates(row["employee_name"], live_employees)
             match_type = "identity" if matches else "unknown"
         if not matches:
             unknown_names.append(row["employee_name"])
@@ -6919,12 +7355,17 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
             ambiguous_names.append(row["employee_name"])
             continue
         employee = matches[0]
+        if employee["id"] in matched_employee_ids:
+            duplicate_rows.append(row["employee_name"])
+            continue
+        matched_employee_ids.add(employee["id"])
         official_total = row["total"]
         post_export_amount = (
             open_amounts.get(employee["id"], Decimal("0.00"))
             + open_shout_amounts.get(employee["id"], Decimal("0.00"))
             + open_pie_day_amounts.get(employee["id"], Decimal("0.00"))
             + pie_day_reservations.get(employee["id"], Decimal("0.00"))
+            + open_merch_amounts.get(employee["id"], Decimal("0.00"))
         )
         matched_row = {
             "employee_id": employee["id"],
@@ -6970,6 +7411,9 @@ async def _validate_final_totals(cycle: Dict[str, Any], parsed: Dict[str, Any]) 
                     "frozen_name": frozen_name,
                     "matched_name": matched_row["employee_name"],
                 })
+                continue
+            if len(unique_candidates) > 1:
+                ambiguous_names.append(frozen_name)
                 continue
 
         # A person deliberately removed from Print BILLS is no longer part of
@@ -7214,8 +7658,7 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
                 for purchase in merch_purchases
             ]
             transfer_snapshot = _create_tick_transfer_workbook(
-                employee_billing,
-                order_snapshot,
+                employee_billing, order_snapshot, len(orders),
                 cycle_name,
                 start_date,
                 end_date,
@@ -7285,19 +7728,36 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
             detail="There are no waiting orders or Beer Shout settlements to freeze into a billing cycle.",
         )
 
-    await db.settings.update_one({}, {"$set": {"last_billing_export_date": frozen_at}})
+    settings_update_status = "updated"
+    settings_update_reason = "The last billing export date was updated."
+    try:
+        await db.settings.update_one({}, {"$set": {"last_billing_export_date": frozen_at}})
+    except Exception:
+        logger.exception("Could not update last_billing_export_date after the billing cycle commit")
+        settings_update_status = "not-updated"
+        settings_update_reason = (
+            "The billing cycle was saved, but the last billing export date could not be updated."
+        )
 
-    email_delivery = await _send_billing_cycle_email(
-        cycle_name,
-        start_date,
-        end_date,
-        transfer_filename,
-        transfer_snapshot,
-        len(orders),
-        total_amount,
-        beer_shout_settlement_snapshot,
-        pie_day_billing_snapshot,
-    )
+    try:
+        email_delivery = await _send_billing_cycle_email(
+            cycle_name,
+            start_date,
+            end_date,
+            transfer_filename,
+            transfer_snapshot,
+            len(orders),
+            total_amount,
+            beer_shout_settlement_snapshot,
+            pie_day_billing_snapshot,
+        )
+    except Exception:
+        logger.exception("Could not send the billing-cycle committee email after the freeze commit")
+        email_delivery = {
+            "sent": False,
+            "sales_analysis": "unavailable",
+            "reason": "The committee email could not be sent. The frozen workbook is still available to download.",
+        }
     email_delivery = email_delivery or {
         "sent": False,
         "reason": "The committee email did not return a delivery status.",
@@ -7320,8 +7780,10 @@ async def freeze_billing_cycle(request: BillingCycleFreezeRequest):
         io.BytesIO(transfer_snapshot),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={
-            "Content-Disposition": f'attachment; filename="{transfer_filename}"',
+            "Content-Disposition": f'attachment; filename="{_safe_download_filename(transfer_filename, "Joe Cabinet Tick Transfer.xlsx")}"',
             "X-Billing-Cycle-ID": cycle_id,
+            "X-Billing-Settings-Update": settings_update_status,
+            "X-Billing-Settings-Update-Reason": settings_update_reason,
             "X-Committee-Email-Delivery": "sent" if delivery_sent else "not-sent",
             "X-Committee-Sales-Analysis": sales_analysis_status,
             "X-Committee-Email-Delivery-Reason": delivery_reason,
@@ -7334,10 +7796,13 @@ async def download_cycle_transfer(cycle_id: str):
     cycle = await db.billing_cycles.find_one({"id": cycle_id}, {"_id": 0})
     if not cycle:
         raise HTTPException(status_code=404, detail="Billing cycle not found.")
+    download_filename = _safe_download_filename(
+        cycle.get("transfer_filename"), "Joe Cabinet Tick Transfer.xlsx"
+    )
     return StreamingResponse(
         io.BytesIO(cycle["transfer_snapshot"]),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{cycle["transfer_filename"]}"'},
+        headers={"Content-Disposition": f'attachment; filename="{download_filename}"'},
     )
 
 
@@ -7358,68 +7823,79 @@ async def preview_final_bills_import(cycle_id: str, file: UploadFile = File(...)
 
 @api_router.post("/billing/cycles/{cycle_id}/reconcile")
 async def reconcile_billing_cycle(cycle_id: str, file: UploadFile = File(...)):
-    cycle = await db.billing_cycles.find_one({"id": cycle_id}, {"_id": 0})
-    if not cycle:
-        raise HTTPException(status_code=404, detail="Billing cycle not found.")
-    if cycle["status"] != "frozen":
-        raise HTTPException(status_code=409, detail="This billing cycle has already been reconciled.")
-
     filename = file.filename or "Print BILLS.xlsx"
     contents = await file.read()
     parsed = await _parse_print_bills_upload(contents, filename)
-    validation = await _validate_final_totals(cycle, parsed)
-    if not validation["can_import"]:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "message": "Fix the Print BILLS import issues before applying final totals.",
-                "issues": validation["issues"],
-            },
-        )
-
     identity_updates = 0
-    for row in validation["matched_rows"]:
-        employee_updates = {"balance": row["resulting_balance"]}
-        imported_name = str(row.get("imported_name") or "").strip()
-        if imported_name and imported_name != row.get("employee_name"):
-            first_name, last_name = _employee_name_parts(imported_name)
-            employee_updates.update({
-                "first_name": first_name,
-                "last_name": last_name,
-                "display_name": imported_name,
-                "self_registered": False,
-                "temporary": False,
-                "temporary_expires_at": None,
-            })
-            identity_updates += 1
-        await db.employees.update_one(
-            {"id": row["employee_id"]},
-            {"$set": employee_updates},
-        )
-        await check_and_update_blacklist(row["employee_id"])
-
     archived_removed_employees = []
-    for removed in validation["removed_from_print_bills"]:
-        if not removed["card_is_active"]:
-            continue
-        await db.employees.update_one(
-            {"id": removed["employee_id"]},
-            {"$set": {"active": False}},
-        )
-        archived_removed_employees.append(removed["employee_name"])
-
+    blacklist_employee_ids = []
     reconciled_at = datetime.now(timezone.utc).isoformat()
-    await db.billing_cycles.update_one(
-        {"id": cycle_id},
-        {"$set": {
-            "status": "reconciled",
-            "final_bills_snapshot": contents,
-            "final_bills_filename": filename,
-            "final_totals": validation["matched_rows"],
-            "removed_from_print_bills": validation["removed_from_print_bills"],
-            "reconciled_at": reconciled_at,
-        }},
-    )
+    with Session(engine) as session:
+        _begin_immediate(session)
+        try:
+            cycle_record = session.get(BillingCycleDB, cycle_id)
+            if cycle_record is None:
+                raise HTTPException(status_code=404, detail="Billing cycle not found.")
+            if cycle_record.status != "frozen":
+                raise HTTPException(status_code=409, detail="This billing cycle has already been reconciled.")
+
+            # Re-read and validate only after taking the SQLite write lock. This
+            # keeps post-freeze purchases from being lost between calculation
+            # and the balance/cycle writes below.
+            cycle = cycle_record.model_dump()
+            validation = await _validate_final_totals(cycle, parsed)
+            if not validation["can_import"]:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "message": "Fix the Print BILLS import issues before applying final totals.",
+                        "issues": validation["issues"],
+                    },
+                )
+
+            for row in validation["matched_rows"]:
+                employee_record = session.get(EmployeeDB, row["employee_id"])
+                if employee_record is None:
+                    raise HTTPException(status_code=409, detail="An employee changed during reconciliation.")
+                employee_record.balance = row["resulting_balance"]
+                imported_name = str(row.get("imported_name") or "").strip()
+                if imported_name and imported_name != row.get("employee_name"):
+                    first_name, last_name = _employee_name_parts(imported_name)
+                    employee_record.first_name = first_name
+                    employee_record.last_name = last_name
+                    employee_record.display_name = imported_name
+                    employee_record.self_registered = False
+                    employee_record.temporary = False
+                    employee_record.temporary_expires_at = None
+                    identity_updates += 1
+                session.add(employee_record)
+                blacklist_employee_ids.append(row["employee_id"])
+
+            for removed in validation["removed_from_print_bills"]:
+                if not removed["card_is_active"]:
+                    continue
+                employee_record = session.get(EmployeeDB, removed["employee_id"])
+                if employee_record is None:
+                    raise HTTPException(status_code=409, detail="An employee changed during reconciliation.")
+                employee_record.active = False
+                session.add(employee_record)
+                archived_removed_employees.append(removed["employee_name"])
+
+            cycle_record.status = "reconciled"
+            cycle_record.final_bills_snapshot = contents
+            cycle_record.final_bills_filename = filename
+            cycle_record.final_totals = validation["matched_rows"]
+            cycle_record.removed_from_print_bills = validation["removed_from_print_bills"]
+            cycle_record.reconciled_at = reconciled_at
+            session.add(cycle_record)
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+
+    for employee_id in blacklist_employee_ids:
+        await check_and_update_blacklist(employee_id)
+
     archived_message = ""
     if archived_removed_employees:
         archived_message = (
@@ -7447,10 +7923,18 @@ async def download_final_bills_snapshot(cycle_id: str):
         raise HTTPException(status_code=404, detail="Billing cycle not found.")
     if not cycle.get("final_bills_snapshot"):
         raise HTTPException(status_code=404, detail="This cycle has no imported Print BILLS snapshot yet.")
+    download_filename = _safe_download_filename(
+        cycle.get("final_bills_filename"), "Print BILLS.xlsx"
+    )
+    media_type = (
+        "application/vnd.ms-excel.sheet.macroEnabled.12"
+        if download_filename.lower().endswith(".xlsm")
+        else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
     return StreamingResponse(
         io.BytesIO(cycle["final_bills_snapshot"]),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{cycle["final_bills_filename"]}"'},
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{download_filename}"'},
     )
 
 

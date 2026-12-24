@@ -206,7 +206,38 @@ test("locks order submission while the POST is in flight and unlocks after an AP
     await Promise.resolve();
   });
   expect(submit.disabled).toBe(false);
+  expect(mockSession.clearCart).not.toHaveBeenCalled();
+  expect(mockSession.cart).toHaveLength(1);
 
   consoleError.mockRestore();
+  act(() => root.unmount());
+});
+
+test("clears the cart after a successful POST and preserves the confirmation name", async () => {
+  setGetResponses();
+  mockSession.cart = [{ id: "item-1", name: "Chips", category: "Misc", price: 2.5, quantity: 1, current_stock: 5 }];
+  mockSession.cartTotal = 2.5;
+  mockSession.clearCart.mockImplementation(() => {
+    mockSession.cart = [];
+    mockSession.cartTotal = 0;
+  });
+  axios.post.mockResolvedValue({ data: { id: "order-1" } });
+  const { container, root } = renderOrderingScreen();
+
+  await settleEffects();
+
+  await act(async () => {
+    container.querySelector('[data-testid="submit-order-btn"]').click();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  expect(mockSession.clearCart).toHaveBeenCalledTimes(1);
+  expect(mockSession.cart).toHaveLength(0);
+  expect(mockNavigate).toHaveBeenCalledWith("/order-confirmation", {
+    state: { submittedEmployeeName: "Tester, Alex" },
+  });
+  expect(mockSession.clearCart.mock.invocationCallOrder[0]).toBeLessThan(mockNavigate.mock.invocationCallOrder[0]);
+
   act(() => root.unmount());
 });

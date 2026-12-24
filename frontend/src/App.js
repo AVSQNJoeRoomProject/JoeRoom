@@ -48,8 +48,28 @@ function App() {
   useEffect(() => {
     if (setupCompleted !== true) return undefined;
 
+    let themeMode = 'standard';
+    let midnightTimer = null;
+
     const applyTheme = (mode) => {
-      document.documentElement.dataset.theme = resolveSeasonalTheme(mode);
+      themeMode = mode || 'standard';
+      document.documentElement.dataset.theme = resolveSeasonalTheme(themeMode);
+    };
+
+    const scheduleAutomaticRefresh = () => {
+      if (midnightTimer !== null) {
+        window.clearTimeout(midnightTimer);
+        midnightTimer = null;
+      }
+      if (themeMode !== 'auto') return;
+
+      const now = new Date();
+      const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      const delay = Math.max(nextMidnight.getTime() - now.getTime(), 1000);
+      midnightTimer = window.setTimeout(() => {
+        applyTheme(themeMode);
+        scheduleAutomaticRefresh();
+      }, delay);
     };
 
     let storedMode = 'standard';
@@ -59,9 +79,31 @@ function App() {
       storedMode = 'standard';
     }
     applyTheme(storedMode);
-    const handleThemeChange = (event) => applyTheme(event.detail || 'standard');
+    scheduleAutomaticRefresh();
+
+    const refreshAutomaticTheme = () => {
+      if (themeMode !== 'auto') return;
+      applyTheme(themeMode);
+      scheduleAutomaticRefresh();
+    };
+    const handleThemeChange = (event) => {
+      applyTheme(event.detail || 'standard');
+      scheduleAutomaticRefresh();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshAutomaticTheme();
+    };
     window.addEventListener('joeroom-theme-change', handleThemeChange);
-    return () => window.removeEventListener('joeroom-theme-change', handleThemeChange);
+    window.addEventListener('focus', refreshAutomaticTheme);
+    window.addEventListener('pageshow', refreshAutomaticTheme);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('joeroom-theme-change', handleThemeChange);
+      window.removeEventListener('focus', refreshAutomaticTheme);
+      window.removeEventListener('pageshow', refreshAutomaticTheme);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (midnightTimer !== null) window.clearTimeout(midnightTimer);
+    };
   }, [setupCompleted]);
 
   const checkSetupStatus = async () => {

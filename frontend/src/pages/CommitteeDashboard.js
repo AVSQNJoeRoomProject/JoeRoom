@@ -183,8 +183,23 @@ const CommitteeDashboard = () => {
 
   const safeStats = { ...DEFAULT_STATS, ...(stats || {}) };
   const frozenCycle = billingCycle?.pending_frozen_cycle;
-  const waitingOrders = billingCycle?.orders_waiting || 0;
+  const waitingOrders = Number(billingCycle?.orders_waiting || 0);
+  const waitingMerchPurchases = Number(billingCycle?.merch_purchases_waiting || 0);
+  const waitingBeerShoutSettlements = Number(billingCycle?.beer_shout_settlements_waiting || 0);
+  const waitingPieDayEntries = Number(billingCycle?.pie_day_ledger_entries_waiting || 0);
+  const waitingSupplementaryEntries = waitingMerchPurchases + waitingBeerShoutSettlements + waitingPieDayEntries;
+  const waitingEntries = waitingOrders + waitingSupplementaryEntries;
   const waitingValue = Number(billingCycle?.total_amount || 0).toFixed(2);
+  const waitingBreakdown = [
+    waitingOrders > 0 ? `${waitingOrders} order${waitingOrders === 1 ? '' : 's'}` : null,
+    waitingMerchPurchases > 0 ? `${waitingMerchPurchases} Merch purchase${waitingMerchPurchases === 1 ? '' : 's'}` : null,
+    waitingBeerShoutSettlements > 0 ? `${waitingBeerShoutSettlements} Beer Shout settlement${waitingBeerShoutSettlements === 1 ? '' : 's'}` : null,
+    waitingPieDayEntries > 0 ? `${waitingPieDayEntries} Pie Day ledger entr${waitingPieDayEntries === 1 ? 'y' : 'ies'}` : null,
+  ].filter(Boolean).join(', ');
+  const waitingQueueDescription = `${waitingBreakdown} ${waitingEntries === 1 ? 'is' : 'are'} waiting`;
+  const waitingTotalDetail = waitingSupplementaryEntries > 0
+    ? `$${waitingValue} total across current billing entries`
+    : `$${waitingValue} for the next billing cycle`;
 
   const handleExit = () => {
     clearMerchSession();
@@ -196,19 +211,25 @@ const CommitteeDashboard = () => {
         badge: 'warning',
         badgeLabel: 'Needs attention',
         title: 'Import completed Joe Bill Manager totals',
-        description: `${frozenCycle.cycle_name || 'The frozen cycle'} is frozen. ${waitingOrders} new order${waitingOrders === 1 ? ' is' : 's are'} queued for the next cycle.`,
+        description: waitingEntries > 0
+          ? `${frozenCycle.cycle_name || 'The frozen cycle'} is frozen. ${waitingQueueDescription} in the current cycle, totaling $${waitingValue}.`
+          : `${frozenCycle.cycle_name || 'The frozen cycle'} is frozen. No current billing entries are queued for the next cycle.`,
       }
-    : waitingOrders > 0
+    : waitingEntries > 0
       ? {
           badge: 'success',
           badgeLabel: 'Ready to review',
-          title: `${waitingOrders} order${waitingOrders === 1 ? '' : 's'} waiting to freeze`,
-          description: `$${waitingValue} is ready for the tick-transfer workbook.`,
+          title: waitingSupplementaryEntries > 0
+            ? `${waitingEntries} billing entr${waitingEntries === 1 ? 'y' : 'ies'} waiting to freeze`
+            : `${waitingOrders} order${waitingOrders === 1 ? '' : 's'} waiting to freeze`,
+          description: waitingSupplementaryEntries > 0
+            ? `${waitingBreakdown}. $${waitingValue} is ready for the tick-transfer workbook.`
+            : `$${waitingValue} is ready for the tick-transfer workbook.`,
         }
       : {
           badge: 'neutral',
           badgeLabel: 'Up to date',
-          title: 'No orders are waiting to freeze',
+          title: 'No billing entries are waiting to freeze',
           description: 'Review billing cycles when the committee is ready to prepare the next export.',
         };
 
@@ -324,8 +345,8 @@ const CommitteeDashboard = () => {
                 <SummaryRow
                   icon={ShoppingBag}
                   label="Orders waiting"
-                  value={safeStats.orders_waiting}
-                  detail={`$${Number(safeStats.total_sales).toFixed(2)} for the next billing cycle`}
+                  value={waitingOrders}
+                  detail={waitingTotalDetail}
                   tone="success"
                   onClick={() => navigate('/billing-export')}
                   testId="summary-orders-btn"

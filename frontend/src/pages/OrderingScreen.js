@@ -133,7 +133,7 @@ const CartPanel = ({
   isSubmitting,
   handleSubmitOrder,
 }) => (
-  <div className="flex min-h-0 flex-1 flex-col bg-surface">
+  <div className="ordering-cart-panel flex min-h-0 flex-1 flex-col bg-surface">
     <div className="shrink-0 border-b border-border px-4 py-4 sm:px-5">
       <div className="flex items-center gap-3">
         <span className="flex h-11 w-11 items-center justify-center rounded-control bg-primary text-primary-foreground"><ShoppingCart className="h-5 w-5" aria-hidden="true" /></span>
@@ -144,7 +144,7 @@ const CartPanel = ({
       </div>
     </div>
 
-    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
+    <div className="ordering-cart-items min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
       {cart.length === 0 ? (
         <div className="flex min-h-64 flex-col items-center justify-center text-center">
           <ShoppingCart className="h-14 w-14 text-muted-foreground/40" aria-hidden="true" />
@@ -181,7 +181,7 @@ const CartPanel = ({
       )}
     </div>
 
-    <div className="shrink-0 space-y-3 border-t border-border bg-muted p-4 sm:p-5">
+    <div className="ordering-cart-footer shrink-0 space-y-3 border-t border-border bg-muted p-4 sm:p-5">
       {cart.length > 0 ? (
         <Button type="button" data-testid="clear-cart-btn" variant="outline" onClick={clearCart} className="w-full border-overdue/30 text-overdue hover:border-overdue hover:bg-overdue/10">
           <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -438,6 +438,7 @@ const OrderingScreen = () => {
       } else {
         await axios.post(`${API}/orders`, orderData);
       }
+      clearCart();
       navigate("/order-confirmation", {
         state: {
           submittedEmployeeName: currentEmployee.display_name || `${currentEmployee.first_name || ""} ${currentEmployee.last_name || ""}`.trim(),
@@ -554,7 +555,7 @@ const OrderingScreen = () => {
 
   const menuSearch = (testId, id) => (
     <div className="min-w-0 flex-1">
-      <label htmlFor={id} className="mb-2 block text-sm font-bold text-ink">Search menu</label>
+      <label htmlFor={id} className="mb-2 block whitespace-nowrap text-sm font-bold text-ink">Search menu</label>
       <div className="relative">
         <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
         <Input id={id} data-testid={testId} type="search" value={searchQuery} onChange={(event) => handleSearchChange(event.target.value)} placeholder="Search menu items" aria-label="Search menu items" className="pr-14 pl-12" />
@@ -565,16 +566,16 @@ const OrderingScreen = () => {
 
   const menuSort = (testId) => (
     <div data-testid={testId} className="min-w-0 lg:w-[min(100%,360px)]">
-      <span className="mb-2 block text-sm font-bold text-ink">Sort menu items</span>
+      <span className="mb-2 block whitespace-nowrap text-sm font-bold text-ink">Sort menu items</span>
       <SegmentedControl options={SORT_OPTIONS} value={sortBy} onValueChange={setSortBy} ariaLabel="Sort menu items" />
     </div>
   );
 
   return (
     <>
-      <PageContainer as="main" className="ordering-screen-root !h-dvh !min-h-0 !overflow-hidden" contentClassName="!h-full !min-h-0 !max-w-none !p-0">
-        <div className="flex h-full min-h-0 flex-col bg-canvas" onTouchStart={updateActivity} onClick={updateActivity}>
-          <div className="shrink-0 border-b border-border px-3 pt-3 sm:px-4">
+      <PageContainer as="main" className="ordering-screen-root" contentClassName="ordering-screen-container">
+        <div className="ordering-screen-shell flex h-full min-h-0 flex-col bg-canvas" onTouchStart={updateActivity} onClick={updateActivity}>
+          <div className="ordering-screen-header shrink-0 border-b border-border px-3 pt-3 sm:px-4">
             <AppHeader
               title="Order"
               showClock={false}
@@ -583,13 +584,13 @@ const OrderingScreen = () => {
             />
           </div>
 
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            {isBrowseOpen ? <button type="button" aria-label="Close browse menu" onClick={() => setIsBrowseOpen(false)} className="fixed inset-0 z-overlay bg-ink/40 lg:hidden" /> : null}
+          <div className="ordering-screen-body flex min-h-0 flex-1 overflow-hidden">
+            {isBrowseOpen ? <button type="button" aria-label="Close browse menu" onClick={() => setIsBrowseOpen(false)} className="fixed inset-0 z-overlay bg-ink/40 xl:hidden" /> : null}
 
-            <aside className={`h-full overflow-y-auto border-r border-border bg-surface p-3 lg:block lg:w-60 lg:shrink-0 ${isBrowseOpen ? "fixed inset-y-0 left-0 z-modal w-[min(86vw,340px)] shadow-floating" : "hidden"}`} role={isBrowseOpen ? "dialog" : undefined} aria-modal={isBrowseOpen ? "true" : undefined} aria-label="Browse menu categories">
+            <aside className={`h-full overflow-y-auto border-r border-border bg-surface p-3 xl:block xl:w-60 xl:shrink-0 ${isBrowseOpen ? "fixed inset-y-0 left-0 z-modal w-[min(86vw,340px)] shadow-floating xl:static xl:inset-auto xl:z-auto xl:w-60 xl:shadow-none" : "hidden"}`} role={isBrowseOpen ? "dialog" : undefined} aria-modal={isBrowseOpen ? "true" : undefined} aria-label="Browse menu categories">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div><p className="text-xs font-bold uppercase tracking-[0.12em] text-primary">Browse</p><h2 className="mt-1 text-app-h2 font-bold text-ink">Items by</h2></div>
-                <Button type="button" variant="ghost" size="icon" onClick={() => setIsBrowseOpen(false)} className="lg:hidden" aria-label="Close browse menu"><X className="h-5 w-5" aria-hidden="true" /></Button>
+                <Button type="button" variant="ghost" size="icon" onClick={() => setIsBrowseOpen(false)} className="xl:hidden" aria-label="Close browse menu"><X className="h-5 w-5" aria-hidden="true" /></Button>
               </div>
               <SegmentedControl options={[{ value: "category", label: "Item type" }, { value: "price", label: "Price group" }]} value={browseMode} onValueChange={handleBrowseModeChange} ariaLabel="Browse menu by" className="mb-3" />
               <div className="space-y-2">
@@ -600,13 +601,14 @@ const OrderingScreen = () => {
               </div>
             </aside>
 
-            <section className="flex min-w-0 flex-1 flex-col bg-canvas">
-              <div className="shrink-0 border-b border-border bg-surface px-3 py-3 shadow-panel sm:px-4">
+            <section className="ordering-screen-menu flex min-w-0 flex-1 flex-col bg-canvas">
+              <div className="ordering-screen-menu-content">
+                <div className="ordering-screen-toolbar shrink-0 border-b border-border bg-surface px-3 py-3 shadow-panel sm:px-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" variant="outline" onClick={() => setIsBrowseOpen(true)} className="lg:hidden"><LayoutGrid className="h-4 w-4" aria-hidden="true" />Categories</Button>
-                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3 rounded-control border border-border bg-surface px-3 py-2 shadow-control">
+                  <Button type="button" variant="outline" onClick={() => setIsBrowseOpen(true)} className="xl:hidden"><LayoutGrid className="h-4 w-4" aria-hidden="true" />Categories</Button>
+                  <div className="ordering-screen-employee flex min-w-0 flex-1 flex-wrap items-center gap-3 rounded-control border border-border bg-surface px-3 py-2 shadow-control">
                     {currentEmployee.photo ? <img src={currentEmployee.photo} alt={`${currentEmployee.display_name} profile`} className="h-10 w-10 shrink-0 rounded-control object-cover" /> : <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-primary/10 text-sm font-bold text-primary" aria-hidden="true">{currentEmployee.first_name?.charAt(0)}{currentEmployee.last_name?.charAt(0)}</div>}
-                    <div className="min-w-0 flex-1"><span className="block truncate font-bold text-ink">{currentEmployee.display_name}</span><span className="block text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">Your balance</span></div>
+                    <div className="ordering-screen-employee-name flex-1"><span className="block truncate font-bold text-ink">{currentEmployee.display_name}</span><span className="block truncate text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">Your balance</span></div>
                     <StatusBadge variant={balanceStatus.variant} className="shrink-0">{balanceStatus.label}</StatusBadge>
                     {ownActiveShout ? <Button type="button" variant="shout" onClick={() => { rememberDialogTrigger(); setEndShoutConfirmOpen(true); }} className="shrink-0"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-status bg-white/15"><Beer className="h-4 w-4" aria-hidden="true" /></span>My shout {formatMoney(ownActiveShout.remaining_amount)}</Button> : <Button type="button" data-testid="start-beer-shout-btn" variant="shout" onClick={() => { rememberDialogTrigger(); setStartShoutOpen(true); }} className="shrink-0"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-status bg-white/15"><Beer className="h-4 w-4" aria-hidden="true" /></span>Start Beer Shout</Button>}
                     {pieDayVisible ? <Button type="button" data-testid="open-pie-day-btn" variant="pieDay" onClick={() => navigate("/pie-day")} aria-label={pieDayActionLabel} className="shrink-0"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-status bg-white/15"><Utensils className="h-4 w-4" aria-hidden="true" /></span>{pieDayActionLabel}</Button> : null}
@@ -615,11 +617,11 @@ const OrderingScreen = () => {
 
                 {pieDayVisible ? <div data-testid="pie-day-active-banner" className="mt-3 flex items-start gap-3 rounded-control border border-pie-day/25 bg-pie-day/10 px-3 py-3 text-sm text-ink shadow-[0_4px_14px_rgb(var(--pie-day)_/_0.08)]"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-pie-day/15 text-pie-day"><Utensils className="h-4 w-4" aria-hidden="true" /></span><p><strong>Pie Day is open at {pieDayBakeryName}.</strong> {pieDayOrder ? "Use View/edit Pie Day to check or replace this card's order." : "Use Order Pie Day to choose bakery items."}</p></div> : null}
 
-                <div className="mt-3 hidden items-end gap-3 lg:flex">
+                <div className="ordering-screen-filter-row ordering-screen-filter-row--desktop mt-3 hidden items-end gap-3 lg:flex">
                   {menuSearch("menu-search-input-desktop", "menu-search-desktop")}
                   {menuSort("menu-sort-select-desktop")}
                 </div>
-                <div className="mt-3 grid gap-3 lg:hidden">
+                <div className="ordering-screen-filter-row ordering-screen-filter-row--mobile mt-3 grid gap-3 lg:hidden">
                   {menuSearch("menu-search-input", "menu-search")}
                   {menuSort("menu-sort-select")}
                 </div>
@@ -627,9 +629,9 @@ const OrderingScreen = () => {
                   <span className="truncate">{selectedCategory === ALL_ITEMS_KEY ? "All menu items" : selectedCategory}</span>
                   <span className="shrink-0" aria-live="polite">{filteredItems.length} shown</span>
                 </div>
-              </div>
+                </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5">
+                <div className="ordering-screen-menu-scroll min-h-0 flex-1 overflow-y-auto p-3 sm:p-4 lg:p-5">
                 {selectedShout ? <div data-testid="selected-beer-shout-banner" className="mb-4 flex items-center justify-between gap-3 rounded-control border border-shout/25 bg-shout/10 px-4 py-3 text-sm text-ink shadow-[0_4px_14px_rgb(var(--shout)_/_0.08)]"><span className="flex min-w-0 items-center gap-2 font-semibold"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control bg-shout/15 text-shout"><Gift className="h-4 w-4" aria-hidden="true" /></span><span>Using {selectedShout.shouter_name}&apos;s shout. Only Alcoholic drinks are free.</span></span><Button type="button" variant="link" onClick={() => { setSelectedShout(null); setShoutCheckoutId(null); }}>Buy normally</Button></div> : null}
 
                 {quickPickItems.length > 0 && selectedCategory === ALL_ITEMS_KEY && !searchQuery && !loading && !menuError ? (
@@ -642,16 +644,17 @@ const OrderingScreen = () => {
                 ) : null}
 
                 {loading ? <StatePanel variant="loading" title="Loading menu" description="Preparing the current menu and stock levels." className="min-h-64 shadow-none" /> : menuError ? <StatePanel variant="error" title="Menu unavailable" description={menuError} action={<Button type="button" onClick={loadMenuItems}><RefreshCw className="h-4 w-4" aria-hidden="true" />Retry menu</Button>} className="min-h-64 shadow-none" /> : filteredItems.length === 0 ? <StatePanel variant="empty" title={searchQuery ? "No menu items match" : "No menu items available"} description={searchQuery ? "Try another search or clear the current filter." : "The menu is currently empty."} action={searchQuery ? <Button type="button" variant="outline" onClick={() => handleSearchChange("")}>Clear search</Button> : null} className="min-h-64 shadow-none" /> : <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">{filteredItems.map((item) => <MenuItemCard key={item.id} item={item} selectedCategory={selectedCategory} getCartQuantity={getCartQuantity} increaseQuantity={increaseQuantity} decreaseQuantity={decreaseQuantity} canAddItemToSelectedShout={canAddItemToSelectedShout} />)}</div>}
+                </div>
               </div>
 
-              <div className="shrink-0 border-t border-border bg-surface p-3 shadow-panel lg:hidden">
+              <div className="ordering-screen-mobile-cart shrink-0 border-t border-border bg-surface p-3 shadow-panel lg:hidden">
                 <Button type="button" data-testid="open-cart-btn" onClick={openCart} className="h-auto min-h-16 w-full justify-between px-4 text-left" aria-label={`Open cart with ${cartItemCount} item${cartItemCount === 1 ? "" : "s"}`}>
                   <span className="flex min-w-0 items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-primary/20"><ShoppingCart className="h-5 w-5" aria-hidden="true" /></span><span className="min-w-0"><span className="block font-bold">{cartItemCount ? "View cart" : "Your cart"}</span><span className="block text-sm text-primary-foreground/75">{cartItemCount ? `${cartItemCount} item${cartItemCount === 1 ? "" : "s"} ready to order` : "Add menu items to begin"}</span></span></span><span className="flex shrink-0 items-center gap-2"><span className="text-right"><span className="block text-xs font-medium text-primary-foreground/75">Total</span><span className="money block text-xl font-bold">{formatMoney(displayCartTotal)}</span></span><ChevronRight className="h-5 w-5" aria-hidden="true" /></span>
                 </Button>
               </div>
             </section>
 
-            <aside className="hidden h-full w-[22rem] shrink-0 border-l border-border bg-surface lg:flex">
+            <aside className="ordering-screen-cart hidden h-full w-[22rem] shrink-0 border-l border-border bg-surface lg:flex">
               <CartPanel cart={cart} cartItemCount={cartItemCount} displayCartTotal={displayCartTotal} selectedShout={selectedShout} shoutCartBreakdown={shoutCartBreakdown} increaseQuantity={increaseQuantity} removeFromCart={removeFromCart} updateQuantity={updateQuantity} clearCart={clearCart} canAddItemToSelectedShout={canAddItemToSelectedShout} isSubmitting={isSubmitting} handleSubmitOrder={handleSubmitOrder} />
             </aside>
           </div>

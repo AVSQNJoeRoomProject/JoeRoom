@@ -732,7 +732,7 @@ const Settings = () => {
           <div className="grid gap-4">
             <label className="block rounded-panel border border-primary/20 bg-primary/5 p-4">
               <span className="block text-sm font-semibold text-ink">JoeRoom theme</span>
-              <span className="mt-1 block text-sm leading-6 text-muted-foreground">Auto seasonal uses Christmas in December and January, Halloween in October, and Matariki in June and July. Pick a pack to preview it any time.</span>
+              <span className="mt-1 block text-sm leading-6 text-muted-foreground">Auto seasonal uses Good Friday through Easter Monday, Christmas in December and January, Halloween in October, and Matariki in June and July. Pick a pack to preview it any time.</span>
               <select
                 data-testid="theme-mode-select"
                 value={themeMode}
@@ -742,6 +742,7 @@ const Settings = () => {
                 <option value="standard">Standard</option>
                 <option value="auto">Auto seasonal</option>
                 <option value="christmas">Christmas</option>
+                <option value="easter">Easter</option>
                 <option value="halloween">Halloween</option>
                 <option value="matariki">Matariki</option>
               </select>

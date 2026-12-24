@@ -131,6 +131,20 @@
         --ring: 0 108 113;
     }
 
+    :root[data-theme="easter"] {
+        --canvas: 251 247 238;
+        --surface: 255 253 247;
+        --primary: 172 77 125;
+        --secondary: 235 245 239;
+        --secondary-foreground: 67 83 73;
+        --muted: 247 239 228;
+        --muted-foreground: 90 78 83;
+        --accent: 255 226 186;
+        --accent-foreground: 108 61 25;
+        --border: 228 205 194;
+        --ring: 172 77 125;
+    }
+
     *,
     *::before,
     *::after {
